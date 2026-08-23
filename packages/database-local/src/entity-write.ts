@@ -1,11 +1,10 @@
 import { createOutboxEvent, type OutboxOperation, type SyncEventType } from "../../sync/src";
 import type { LocalDbExecutor } from "./bootstrap";
-import { runAtomically } from "./transaction";
+import { runStatements } from "./transaction";
+export type { SqlStatement, SqlValue } from "./transaction";
+import type { SqlStatement, SqlValue } from "./transaction";
 
 export type LocalWriteContext = { deviceId: string; now?: Date };
-
-export type SqlValue = string | number | null;
-export type SqlStatement = { sql: string; params: SqlValue[] };
 
 type WriteWithOutboxInput = {
   table: string;
@@ -23,6 +22,8 @@ type WriteWithOutboxInput = {
   extra?: SqlStatement[];
 };
 
+export { runStatements };
+
 export function outboxInsert(event: ReturnType<typeof createOutboxEvent>): SqlStatement {
   return {
     sql: `INSERT INTO sync_outbox (id, organization_id, device_id, event_type, entity_type, entity_id, operation, payload, created_at, attempts, status)
@@ -39,14 +40,6 @@ export function buildOutboxEvent(
   ctx: LocalWriteContext,
 ) {
   return createOutboxEvent({ ...input, deviceId: ctx.deviceId, now: ctx.now ?? new Date() });
-}
-
-export async function runStatements(db: LocalDbExecutor, statements: SqlStatement[]) {
-  await runAtomically(
-    db,
-    statements.map((s) => s.sql),
-    statements.flatMap((s) => s.params),
-  );
 }
 
 // Pattern for every local write: row(s) + outbox event in one atomic execute.

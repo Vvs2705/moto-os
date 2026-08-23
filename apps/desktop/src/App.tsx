@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { createLocalCustomer, listLocalCustomers, listLocalMedia, type LocalCustomerRow, type LocalDbExecutor, type LocalMediaRow } from "../../../packages/database-local/src";
-import { saveLocalFile } from "./files";
+import { createLocalCustomer, listLocalCustomers, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
 import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./auth";
 import { runDailyBackup } from "./backup";
 import { DEFAULT_API_BASE_URL, openLocalDb, type LocalBoot } from "./local-db";
+import { CashPage } from "./pages/CashPage";
+import { FinancePage } from "./pages/FinancePage";
+import { InventoryPage } from "./pages/InventoryPage";
+import { QuotesPage } from "./pages/QuotesPage";
+import { VehiclesPage } from "./pages/VehiclesPage";
+import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
+import { errorMessage, styles, type PageContext } from "./ui";
 
 type Boot = { status: "loading" } | { status: "ready"; boot: LocalBoot; stored: StoredAuth | null } | { status: "error"; message: string };
-
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const styles = {
-  input: { padding: 6, border: "1px solid #cbd5e1", borderRadius: 4 } as const,
-  button: { padding: "6px 12px", borderRadius: 4, border: "1px solid #0f172a", background: "#0f172a", color: "white", cursor: "pointer" } as const,
-  secondary: { padding: "6px 12px", borderRadius: 4, border: "1px solid #94a3b8", background: "white", cursor: "pointer" } as const,
-};
 
 export function App() {
   const [boot, setBoot] = useState<Boot>({ status: "loading" });
@@ -35,7 +34,7 @@ export function App() {
 }
 
 function Frame({ children }: { children: React.ReactNode }) {
-  return <main style={{ fontFamily: "system-ui", padding: 24, maxWidth: 960, margin: "0 auto" }}><h1>Caio Motos — Desktop</h1>{children}</main>;
+  return <main style={{ fontFamily: "system-ui", padding: 24, maxWidth: 1100, margin: "0 auto" }}><h1>Caio Motos — Desktop</h1>{children}</main>;
 }
 
 function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth | null; onLogin: (a: StoredAuth) => void }) {
@@ -116,70 +115,58 @@ function useSync(db: LocalDbExecutor, auth: StoredAuth) {
   return { state, run, refresh };
 }
 
+const pages = [
+  ["customers", "Clientes"], ["vehicles", "Motos"], ["inventory", "Produtos/Estoque"], ["quotes", "Orçamentos"],
+  ["orders", "OS"], ["finance", "Financeiro"], ["cash", "Caixa"], ["sync", "Sincronização"],
+] as const;
+type PageKey = (typeof pages)[number][0];
+
 function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId: string; auth: StoredAuth; onLogout: () => void }) {
-  const [page, setPage] = useState<"customers" | "sync">("customers");
+  const [page, setPage] = useState<PageKey>("customers");
   const sync = useSync(db, auth);
   const indicator = sync.state?.indicator ?? "VERIFICANDO…";
   const tone = indicator.startsWith("ERRO") ? "#b91c1c" : indicator.startsWith("OFFLINE") ? "#b45309" : indicator.startsWith("SINCRONIZANDO") ? "#1d4ed8" : "#15803d";
+  const ctx: PageContext = { organizationId: auth.session.organizationId, userId: auth.session.userId, deviceId };
+  const onChanged = () => void sync.refresh();
 
   return (
-    <main style={{ fontFamily: "system-ui", maxWidth: 960, margin: "0 auto" }}>
+    <main style={{ fontFamily: "system-ui", maxWidth: 1100, margin: "0 auto" }}>
       <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 24px", background: tone, color: "white" }}>
         <strong>{indicator}</strong>
         <span>{auth.session.name} · <button style={{ ...styles.secondary, padding: "2px 8px" }} onClick={onLogout}>Sair</button></span>
       </header>
-      <nav style={{ display: "flex", gap: 12, padding: "8px 24px", borderBottom: "1px solid #e2e8f0" }}>
-        <button style={page === "customers" ? styles.button : styles.secondary} onClick={() => setPage("customers")}>Clientes</button>
-        <button style={page === "sync" ? styles.button : styles.secondary} onClick={() => setPage("sync")}>Sincronização</button>
+      <nav style={{ display: "flex", gap: 8, padding: "8px 24px", borderBottom: "1px solid #e2e8f0", flexWrap: "wrap" }}>
+        {pages.map(([key, label]) => (
+          <button key={key} style={page === key ? styles.button : styles.secondary} onClick={() => setPage(key)}>{label}</button>
+        ))}
       </nav>
       <section style={{ padding: 24 }}>
-        {page === "customers" && <Customers db={db} deviceId={deviceId} organizationId={auth.session.organizationId} userId={auth.session.userId} onChanged={() => void sync.refresh()} />}
+        {page === "customers" && <Customers db={db} ctx={ctx} onChanged={onChanged} />}
+        {page === "vehicles" && <VehiclesPage db={db} ctx={ctx} onChanged={onChanged} />}
+        {page === "inventory" && <InventoryPage db={db} ctx={ctx} onChanged={onChanged} />}
+        {page === "quotes" && <QuotesPage db={db} ctx={ctx} onChanged={onChanged} />}
+        {page === "orders" && <WorkOrdersPage db={db} ctx={ctx} onChanged={onChanged} />}
+        {page === "finance" && <FinancePage db={db} ctx={ctx} onChanged={onChanged} />}
+        {page === "cash" && <CashPage db={db} ctx={ctx} onChanged={onChanged} />}
         {page === "sync" && <SyncDiagnostics db={db} deviceId={deviceId} auth={auth} state={sync.state} onSyncNow={() => void sync.run()} />}
       </section>
     </main>
   );
 }
 
-function CustomerPhotos({ db, deviceId, organizationId, userId, customerId, onChanged }: { db: LocalDbExecutor; deviceId: string; organizationId: string; userId: string; customerId: string; onChanged: () => void }) {
-  const [media, setMedia] = useState<LocalMediaRow[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(() => listLocalMedia(db, organizationId, "Customer", customerId).then(setMedia), [db, organizationId, customerId]);
-  useEffect(() => { void refresh(); }, [refresh]);
-
-  async function onFile(file: File | undefined) {
-    if (!file) return;
-    try {
-      await saveLocalFile(db, { organizationId, entityType: "Customer", entityId: customerId, category: "DOCUMENTO", userId, file }, { deviceId });
-      setError(null);
-      await refresh();
-      onChanged();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  return (
-    <span style={{ marginLeft: 8 }}>
-      <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" data-customer={customerId} onChange={(e) => void onFile(e.target.files?.[0])} />
-      {media.map((m) => <small key={m.id} style={{ marginLeft: 4, color: m.upload_status === "UPLOADED" ? "#15803d" : "#b45309" }}>📎 {m.original_name} [{m.upload_status}]</small>)}
-      {error && <small style={{ color: "crimson" }}> {error}</small>}
-    </span>
-  );
-}
-
-function Customers({ db, deviceId, organizationId, userId, onChanged }: { db: LocalDbExecutor; deviceId: string; organizationId: string; userId: string; onChanged: () => void }) {
+function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(() => listLocalCustomers(db, organizationId).then(setCustomers).catch((e: unknown) => setError(errorMessage(e))), [db, organizationId]);
+  const refresh = useCallback(() => listLocalCustomers(db, ctx.organizationId).then(setCustomers).catch((e: unknown) => setError(errorMessage(e))), [db, ctx.organizationId]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     try {
-      await createLocalCustomer(db, { organizationId, name: name.trim(), phone: phone.trim() || null }, { deviceId });
+      await createLocalCustomer(db, { organizationId: ctx.organizationId, name: name.trim(), phone: phone.trim() || null }, { deviceId: ctx.deviceId });
       setName(""); setPhone(""); setError(null);
       await refresh();
       onChanged();
@@ -199,9 +186,7 @@ function Customers({ db, deviceId, organizationId, userId, onChanged }: { db: Lo
       {error && <p style={{ color: "crimson" }}>{error}</p>}
       <ul>
         {customers.map((c) => (
-          <li key={c.id}>{c.name} {c.phone ? `— ${c.phone}` : ""} <small style={{ color: c.sync_status === "SYNCED" ? "#15803d" : "#b45309" }}>[{c.sync_status}]</small>
-            <CustomerPhotos db={db} deviceId={deviceId} organizationId={organizationId} userId={userId} customerId={c.id} onChanged={onChanged} />
-          </li>
+          <li key={c.id}>{c.name} {c.phone ? `— ${c.phone}` : ""} <small style={{ color: c.sync_status === "SYNCED" ? "#15803d" : "#b45309" }}>[{c.sync_status}]</small></li>
         ))}
       </ul>
     </>
@@ -233,11 +218,11 @@ function SyncDiagnostics({ db, deviceId, auth, state, onSyncNow }: { db: LocalDb
       </dl>
       <h3>Conflitos de sincronização ({conflicts.length})</h3>
       {conflicts.length === 0 ? <p>Nenhum.</p> : (
-        <table style={{ borderCollapse: "collapse", width: "100%" }}>
+        <table style={styles.table}>
           <thead><tr><th align="left">Evento remoto</th><th align="left">Entidade</th><th align="left">Motivo</th><th align="left">Ação</th></tr></thead>
           <tbody>
             {conflicts.map((c) => (
-              <tr key={c.id} style={{ borderTop: "1px solid #e2e8f0" }}>
+              <tr key={c.id} style={styles.row}>
                 <td>{c.event_type}</td><td>{c.entity_type} <code>{c.entity_id.slice(0, 8)}</code></td><td>{c.reason}</td>
                 <td><button style={styles.secondary} onClick={() => void resolveLocalSyncConflict(db, organizationId, c.id, "KEEP_LOCAL", "Mantido estado local pelo operador").then(reload)}>Manter local</button></td>
               </tr>
@@ -247,11 +232,11 @@ function SyncDiagnostics({ db, deviceId, auth, state, onSyncNow }: { db: LocalDb
       )}
       <h3>Eventos com erro</h3>
       {errors.length === 0 ? <p>Nenhum.</p> : (
-        <table style={{ borderCollapse: "collapse", width: "100%" }}>
+        <table style={styles.table}>
           <thead><tr><th align="left">Evento</th><th align="left">Entidade</th><th align="left">Tentativas</th><th align="left">Erro</th><th align="left">Próxima tentativa</th></tr></thead>
           <tbody>
             {errors.map((e) => (
-              <tr key={e.id} style={{ borderTop: "1px solid #e2e8f0" }}>
+              <tr key={e.id} style={styles.row}>
                 <td>{e.event_type}</td><td>{e.entity_type} <code>{e.entity_id.slice(0, 8)}</code></td><td>{e.attempts}</td><td style={{ color: "crimson" }}>{e.last_error}</td><td>{e.next_retry_at ? new Date(e.next_retry_at).toLocaleTimeString() : "—"}</td>
               </tr>
             ))}

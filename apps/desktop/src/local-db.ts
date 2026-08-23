@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import Database from "@tauri-apps/plugin-sql";
 import { ensureDeviceId, initializeLocalDatabase, type LocalDbExecutor } from "../../../packages/database-local/src";
 
@@ -13,6 +14,7 @@ export async function openLocalDb(): Promise<LocalBoot> {
   const db: LocalDbExecutor = {
     execute: (query, params) => sql.execute(query, params),
     select: (query, params) => sql.select(query, params),
+    transaction: (statements) => invoke("sql_transaction", { db: LOCAL_DB_URL, statements }),
   };
   await initializeLocalDatabase(db);
   const deviceId = await ensureDeviceId(db);

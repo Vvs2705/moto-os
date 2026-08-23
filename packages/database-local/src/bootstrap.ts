@@ -4,6 +4,8 @@ import { localMigrations } from "./migrations";
 export type LocalDbExecutor = {
   execute(sql: string, params?: unknown[]): Promise<unknown>;
   select<T>(sql: string, params?: unknown[]): Promise<T[]>;
+  /** Runs the statements atomically on ONE connection. Required for pool-backed executors. */
+  transaction?(statements: Array<{ sql: string; params: Array<string | number | null> }>): Promise<void>;
 };
 
 export async function initializeLocalDatabase(db: LocalDbExecutor) {

@@ -17,5 +17,18 @@ export function makeNodeExecutor(db: DatabaseSync): LocalDbExecutor {
     async select<T>(sql: string, params: unknown[] = []) {
       return db.prepare(sql).all(...(params as never[])) as T[];
     },
+    async transaction(statements) {
+      db.exec("BEGIN");
+      try {
+        for (const s of statements) {
+          if (s.params.length === 0) db.exec(s.sql);
+          else db.prepare(s.sql).run(...(s.params as never[]));
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
   };
 }

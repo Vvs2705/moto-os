@@ -25,12 +25,54 @@ fn secret_delete(key: String) -> Result<(), String> {
     }
 }
 
+#[derive(serde::Deserialize)]
+pub struct TxStatement {
+    sql: String,
+    params: Vec<serde_json::Value>,
+}
+
+// Real transaction on ONE pooled connection. The plugin's execute() runs each call on any pool
+// connection, so BEGIN/COMMIT batches could poison a connection when a statement fails mid-way.
+#[tauri::command]
+async fn sql_transaction(
+    db_instances: tauri::State<'_, tauri_plugin_sql::DbInstances>,
+    db: String,
+    statements: Vec<TxStatement>,
+) -> Result<(), String> {
+    let instances = db_instances.0.read().await;
+    let pool = match instances.get(&db) {
+        Some(tauri_plugin_sql::DbPool::Sqlite(pool)) => pool,
+        _ => return Err(format!("database not loaded: {db}")),
+    };
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    for statement in &statements {
+        let mut query = sqlx::query(&statement.sql);
+        for value in &statement.params {
+            query = if value.is_null() {
+                query.bind(None::<String>)
+            } else if let Some(s) = value.as_str() {
+                query.bind(s.to_owned())
+            } else if let Some(i) = value.as_i64() {
+                query.bind(i)
+            } else if let Some(f) = value.as_f64() {
+                query.bind(f)
+            } else if let Some(b) = value.as_bool() {
+                query.bind(b)
+            } else {
+                query.bind(value.to_string())
+            };
+        }
+        query.execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    }
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![secret_set, secret_get, secret_delete])
+        .invoke_handler(tauri::generate_handler![secret_set, secret_get, secret_delete, sql_transaction])
         .run(tauri::generate_context!())
         .expect("error while running Caio Motos desktop");
 }

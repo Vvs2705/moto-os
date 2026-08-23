@@ -300,6 +300,8 @@ name = "caio-motos-desktop"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "serde",
+ "serde_json",
  "sqlx",
  "tauri",
  "tauri-build",
