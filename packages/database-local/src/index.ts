@@ -7,3 +7,5 @@ export * from "./customers";
 export * from "./entity-write";
 export * from "./vehicles";
 export * from "./products";
+export * from "./work-orders";
+export * from "./checklists";
