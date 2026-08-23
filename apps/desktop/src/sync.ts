@@ -1,6 +1,7 @@
 import { getLocalSyncSummary, listLocalOutboxErrors, listLocalSyncConflicts, pullRemoteChanges, pushLocalOutbox, resolveLocalSyncConflict, type LocalDbExecutor, type PendingOutboxEvent, type RemoteChange, type SyncPushAck } from "../../../packages/database-local/src";
 import { formatSyncIndicator, type SyncSummary } from "../../../packages/sync/src";
 import { getDeviceToken } from "./auth";
+import { uploadPendingMedia } from "./files";
 
 export const SYNC_INTERVAL_MS = 30_000;
 
@@ -47,7 +48,7 @@ export async function readSyncState(db: LocalDbExecutor, organizationId: string,
 }
 
 // One sync pass: push (drain the outbox) then pull other devices' changes after the cursor.
-export async function syncNow(db: LocalDbExecutor, organizationId: string, apiBaseUrl: string) {
+export async function syncNow(db: LocalDbExecutor, organizationId: string, deviceId: string, apiBaseUrl: string) {
   const transport = httpPushTransport(apiBaseUrl);
   let acked = 0;
   let rejected = 0;
@@ -55,14 +56,15 @@ export async function syncNow(db: LocalDbExecutor, organizationId: string, apiBa
     const result = await pushLocalOutbox(db, organizationId, transport, { now: new Date(), limit: 100 });
     acked += result.acked;
     rejected += result.rejected;
-    if (result.transportError) return { acked, rejected, pulled: 0, conflicts: 0, error: result.transportError };
+    if (result.transportError) return { acked, rejected, pulled: 0, conflicts: 0, uploaded: 0, error: result.transportError };
     if (result.pushed === 0 || result.acked === 0) break;
   }
   try {
     const pulled = await pullRemoteChanges(db, organizationId, httpPullTransport(apiBaseUrl));
-    return { acked, rejected, pulled: pulled.applied, conflicts: pulled.conflicts, error: null as string | null };
+    const files = await uploadPendingMedia(db, organizationId, deviceId, apiBaseUrl);
+    return { acked, rejected, pulled: pulled.applied, conflicts: pulled.conflicts, uploaded: files.uploaded, error: null as string | null };
   } catch (error) {
-    return { acked, rejected, pulled: 0, conflicts: 0, error: error instanceof Error ? error.message : String(error) };
+    return { acked, rejected, pulled: 0, conflicts: 0, uploaded: 0, error: error instanceof Error ? error.message : String(error) };
   }
 }
 

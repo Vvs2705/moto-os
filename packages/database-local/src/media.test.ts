@@ -16,11 +16,11 @@ describe("local media", () => {
     const { mediaId } = await registerLocalMedia(executor, { organizationId: "org-1", entityType: "WorkOrder", entityId: "wo-1", category: "ENTRADA", localPath: "files/wo-1/foto1.jpg", mimeType: "image/jpeg", originalName: "foto1.jpg", sizeBytes: 12345, userId: "user-1" }, { deviceId });
 
     expect(await listLocalMedia(executor, "org-1", "WorkOrder", "wo-1")).toMatchObject([{ id: mediaId, upload_status: "PENDING", remote_url: null, visible_to_customer: 0 }]);
-    expect((await listLocalMediaPendingUpload(executor, "org-1")).map((m) => m.id)).toEqual([mediaId]);
+    expect((await listLocalMediaPendingUpload(executor, "org-1", deviceId)).map((m) => m.id)).toEqual([mediaId]);
     expect(db.prepare("SELECT event_type FROM sync_outbox WHERE entity_id = ?").get(mediaId)).toEqual({ event_type: "FileQueued" });
 
     await markLocalMediaUploaded(executor, "org-1", mediaId, "https://cdn/x.jpg");
     expect(await listLocalMedia(executor, "org-1", "WorkOrder", "wo-1")).toMatchObject([{ upload_status: "UPLOADED", remote_url: "https://cdn/x.jpg" }]);
-    expect(await listLocalMediaPendingUpload(executor, "org-1")).toEqual([]);
+    expect(await listLocalMediaPendingUpload(executor, "org-1", deviceId)).toEqual([]);
   });
 });

@@ -29,6 +29,7 @@ fn secret_delete(key: String) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().build())
+        .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![secret_set, secret_get, secret_delete])
         .run(tauri::generate_context!())
         .expect("error while running Caio Motos desktop");

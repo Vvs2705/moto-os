@@ -69,8 +69,12 @@ export function listLocalMedia(db: LocalDbExecutor, organizationId: string, enti
   );
 }
 
-export function listLocalMediaPendingUpload(db: LocalDbExecutor, organizationId: string, limit = 20) {
-  return db.select<LocalMediaRow>("SELECT * FROM media WHERE organization_id = ? AND upload_status = 'PENDING' AND deleted_at IS NULL ORDER BY created_at LIMIT ?", [organizationId, limit]);
+// Only files captured on THIS device can be uploaded from it; rows pulled from other devices have no local copy here.
+export function listLocalMediaPendingUpload(db: LocalDbExecutor, organizationId: string, deviceId: string, limit = 20) {
+  return db.select<LocalMediaRow>(
+    "SELECT * FROM media WHERE organization_id = ? AND created_by_device_id = ? AND upload_status IN ('PENDING', 'ERROR') AND deleted_at IS NULL ORDER BY created_at LIMIT ?",
+    [organizationId, deviceId, limit],
+  );
 }
 
 export async function markLocalMediaUploaded(db: LocalDbExecutor, organizationId: string, mediaId: string, remoteUrl: string, now = new Date()) {

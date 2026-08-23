@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { createLocalCustomer, listLocalCustomers, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
+import { createLocalCustomer, listLocalCustomers, listLocalMedia, type LocalCustomerRow, type LocalDbExecutor, type LocalMediaRow } from "../../../packages/database-local/src";
+import { saveLocalFile } from "./files";
 import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./auth";
 import { DEFAULT_API_BASE_URL, openLocalDb, type LocalBoot } from "./local-db";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
@@ -72,6 +73,7 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
 }
 
 function useSync(db: LocalDbExecutor, auth: StoredAuth) {
+  const deviceId = auth.session.deviceId;
   const organizationId = auth.session.organizationId;
   const [state, setState] = useState<SyncState | null>(null);
   const running = useRef(false);
@@ -88,14 +90,14 @@ function useSync(db: LocalDbExecutor, auth: StoredAuth) {
     running.current = true;
     try {
       const summary = await readSyncState(db, organizationId, { online: true, lastError: null, lastRunAt: null });
-      const result = await syncNow(db, organizationId, auth.apiBaseUrl);
+      const result = await syncNow(db, organizationId, deviceId, auth.apiBaseUrl);
       lastError.current = result.error;
       lastRunAt.current = new Date().toISOString();
       await refresh(summary.pending + summary.error);
     } finally {
       running.current = false;
     }
-  }, [db, organizationId, auth.apiBaseUrl, refresh]);
+  }, [db, organizationId, deviceId, auth.apiBaseUrl, refresh]);
 
   useEffect(() => {
     void run();
@@ -127,14 +129,41 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
         <button style={page === "sync" ? styles.button : styles.secondary} onClick={() => setPage("sync")}>Sincronização</button>
       </nav>
       <section style={{ padding: 24 }}>
-        {page === "customers" && <Customers db={db} deviceId={deviceId} organizationId={auth.session.organizationId} onChanged={() => void sync.refresh()} />}
+        {page === "customers" && <Customers db={db} deviceId={deviceId} organizationId={auth.session.organizationId} userId={auth.session.userId} onChanged={() => void sync.refresh()} />}
         {page === "sync" && <SyncDiagnostics db={db} deviceId={deviceId} auth={auth} state={sync.state} onSyncNow={() => void sync.run()} />}
       </section>
     </main>
   );
 }
 
-function Customers({ db, deviceId, organizationId, onChanged }: { db: LocalDbExecutor; deviceId: string; organizationId: string; onChanged: () => void }) {
+function CustomerPhotos({ db, deviceId, organizationId, userId, customerId, onChanged }: { db: LocalDbExecutor; deviceId: string; organizationId: string; userId: string; customerId: string; onChanged: () => void }) {
+  const [media, setMedia] = useState<LocalMediaRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useCallback(() => listLocalMedia(db, organizationId, "Customer", customerId).then(setMedia), [db, organizationId, customerId]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      await saveLocalFile(db, { organizationId, entityType: "Customer", entityId: customerId, category: "DOCUMENTO", userId, file }, { deviceId });
+      setError(null);
+      await refresh();
+      onChanged();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  return (
+    <span style={{ marginLeft: 8 }}>
+      <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" data-customer={customerId} onChange={(e) => void onFile(e.target.files?.[0])} />
+      {media.map((m) => <small key={m.id} style={{ marginLeft: 4, color: m.upload_status === "UPLOADED" ? "#15803d" : "#b45309" }}>📎 {m.original_name} [{m.upload_status}]</small>)}
+      {error && <small style={{ color: "crimson" }}> {error}</small>}
+    </span>
+  );
+}
+
+function Customers({ db, deviceId, organizationId, userId, onChanged }: { db: LocalDbExecutor; deviceId: string; organizationId: string; userId: string; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -166,7 +195,9 @@ function Customers({ db, deviceId, organizationId, onChanged }: { db: LocalDbExe
       {error && <p style={{ color: "crimson" }}>{error}</p>}
       <ul>
         {customers.map((c) => (
-          <li key={c.id}>{c.name} {c.phone ? `— ${c.phone}` : ""} <small style={{ color: c.sync_status === "SYNCED" ? "#15803d" : "#b45309" }}>[{c.sync_status}]</small></li>
+          <li key={c.id}>{c.name} {c.phone ? `— ${c.phone}` : ""} <small style={{ color: c.sync_status === "SYNCED" ? "#15803d" : "#b45309" }}>[{c.sync_status}]</small>
+            <CustomerPhotos db={db} deviceId={deviceId} organizationId={organizationId} userId={userId} customerId={c.id} onChanged={onChanged} />
+          </li>
         ))}
       </ul>
     </>
