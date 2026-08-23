@@ -1,0 +1,281 @@
+# Memoria do Projeto - Caio Motos Offline-First
+
+Este arquivo e o checkpoint vivo do projeto. A cada stack ou fase concluida, atualizar:
+
+1. o que foi feito;
+2. como foi feito;
+3. por que foi feito;
+4. validacoes executadas;
+5. onde estamos agora;
+6. o que falta fazer em seguida.
+
+## Regra de continuidade
+
+- Antes de iniciar uma nova stack/fase, ler este arquivo.
+- Ao finalizar uma stack/fase, atualizar este arquivo antes de seguir.
+- Se houver commit, registrar hash, branch e remoto.
+- Se houver validacao, registrar o comando e o resultado.
+- Se houver bloqueio, registrar o motivo e a proxima acao objetiva.
+
+## Historico executado
+
+### 2026-08-23 - Leitura inicial e diagnostico
+
+**O que foi feito**
+
+- Lido `CHATGPT_OFFLINE_FIRST_PROMPT.md`.
+- Lido `README.md`.
+- Inspecionada a estrutura do projeto.
+- Inspecionado `package.json`.
+- Inspecionado `prisma/schema.prisma`.
+- Inspecionadas as Server Actions em `app/actions.ts`.
+- Inspecionadas regras de sessao/RBAC em `lib/session.ts`.
+- Inspecionada maquina de estados de OS em `lib/workflow.ts`.
+- Inspecionados estoque, auditoria, banco e formatacao em `lib/`.
+- Inspecionadas paginas principais em `app/`.
+- Confirmado que o projeto ainda nao era um repositorio Git.
+
+**Como foi feito**
+
+- Leitura direta dos arquivos locais do checkout.
+- Validacao do estado Git com `git status --short --branch` e `git log --oneline -5`.
+- Verificacao da CLI do GitHub com `gh --version` e `gh auth status`.
+
+**Por que foi feito**
+
+- O prompt oficial exige ler o repositorio antes de alterar arquivos.
+- A nova direcao do produto e desktop instalavel, hibrido e offline-first.
+- Era necessario separar o que ja existe do que precisa migrar para local-first.
+
+**Conclusoes**
+
+- O MVP atual e uma aplicacao Next.js/React/TypeScript com Prisma e PostgreSQL.
+- As regras criticas estao acopladas a Server Actions e Prisma.
+- O app atual funciona como web-first; ainda nao existe Tauri, SQLite local, device identity, outbox ou sync incremental.
+- Ha logica reaproveitavel: RBAC, workflow de OS, estoque por ledger, aprovacao de orcamento, reserva/consumo de pecas, caixa e auditoria.
+
+### 2026-08-23 - Fase 1: plano de migracao offline-first
+
+**O que foi feito**
+
+- Criado `docs/offline-first-migration-plan.md`.
+
+**Como foi feito**
+
+- O documento mapeia estado atual, stack, modulos funcionais, dependencias online, regras reutilizaveis, mudancas obrigatorias, estrategia de migracao, sequencia P0, criterios de aceite e riscos.
+
+**Por que foi feito**
+
+- O prompt oficial exige criar `/docs/offline-first-migration-plan.md` antes de iniciar a Fase 2.
+- O plano evita reescrita destrutiva e define a migracao gradual para desktop/offline-first.
+
+**Validacao**
+
+- Documento criado e depois incluido no commit base.
+
+### 2026-08-23 - Git local, validacao e repositorio GitHub
+
+**O que foi feito**
+
+- Inicializado Git local na branch `main`.
+- Executado `npm install`, gerando `package-lock.json`.
+- Executado `npx prisma generate`.
+- Corrigido erro de TypeScript em `app/actions.ts`.
+- Atualizado `.gitignore` para ignorar `tsconfig.tsbuildinfo`.
+- Criado commit base.
+- Criado repositorio privado no GitHub.
+- Enviado `main` para o remoto.
+
+**Como foi feito**
+
+- `git init -b main`.
+- `npm install`.
+- `npx prisma generate`.
+- `npx tsc --noEmit`.
+- `npm run build`.
+- Correcao minima: criada lista tipada `approvableQuoteStatuses: QuoteStatus[]` para evitar erro de inferencia no `includes`.
+- `git add .`.
+- `git commit -m "chore: initial offline-first mvp baseline"`.
+- `gh repo create Vvs2705/caio-motos-mvp-offline-first --private --source . --remote origin --push`.
+
+**Por que foi feito**
+
+- O usuario pediu historico de versionamento no GitHub.
+- O commit base registra o estado atual antes de iniciar a migracao desktop/offline-first.
+- A correcao de TypeScript era necessaria para o build ficar verde.
+
+**Validacao**
+
+- `npx tsc --noEmit`: passou.
+- `npm run build`: passou.
+- Build gerou aviso de `outputFileTracingRoot` porque existe outro `package-lock.json` em `C:\Users\VINICIUS`.
+- `npm audit --omit=dev`: encontrou 6 vulnerabilidades altas vindas de Prisma/Next/PostCSS/Sharp; nao foi aplicado `audit fix --force` porque faria alteracoes potencialmente breaking.
+
+**Commit**
+
+- Branch local: `main`.
+- Commit: `c25f55e chore: initial offline-first mvp baseline`.
+- Remoto: `https://github.com/Vvs2705/caio-motos-mvp-offline-first.git`.
+- Repositorio GitHub: `Vvs2705/caio-motos-mvp-offline-first`.
+
+### 2026-08-23 - Inicio da Fase 2: fundacao desktop/offline
+
+**O que foi feito**
+
+- Criada branch `phase-2-desktop-offline-foundation`.
+- Criado plano de implementacao em `docs/superpowers/plans/2026-08-23-phase-2-desktop-offline-foundation.md`.
+
+**Como foi feito**
+
+- `git checkout -b phase-2-desktop-offline-foundation`.
+- Plano dividido em tarefas:
+  - pacote de dominio puro;
+  - contrato de sync/outbox;
+  - contrato de identidade de dispositivo;
+  - ponto de decisao para scaffold Tauri.
+
+**Por que foi feito**
+
+- A Fase 2 precisa comecar por fundacao testavel antes de Tauri/SQLite.
+- Regras criticas devem sair do acoplamento Next/Prisma antes de serem usadas no desktop.
+- A migracao precisa preservar o MVP atual sem reescrever tudo do zero.
+
+**Validacao**
+
+- Ainda nao concluida nesta fase.
+- O plano esta criado, mas ainda nao commitado.
+
+### 2026-08-23 - Fase 2 / Stack 1: dominio compartilhado
+
+**O que foi feito**
+
+- Instalado Vitest como test runner.
+- Adicionado script `npm test`.
+- Criado pacote `packages/domain`.
+- Criados testes para:
+  - transicoes de ordem de servico;
+  - RBAC;
+  - disponibilidade de estoque por movimentos menos reservas.
+- Criadas regras puras em:
+  - `packages/domain/src/work-order.ts`;
+  - `packages/domain/src/rbac.ts`;
+  - `packages/domain/src/stock.ts`;
+  - `packages/domain/src/index.ts`.
+- Atualizado `lib/workflow.ts` para reaproveitar `workOrderTransitions` e `canTransitionWorkOrder` do dominio compartilhado.
+
+**Como foi feito**
+
+- Primeiro foram criados testes RED em `packages/domain/src/*.test.ts`.
+- O primeiro comando com glob `packages/domain/src/*.test.ts` nao encontrou testes no Windows porque o filtro foi passado literalmente.
+- O comando correto usado foi `npm test -- --run packages/domain/src`.
+- RED confirmado: os testes falharam por ausencia dos modulos `./rbac`, `./stock` e `./work-order`.
+- Depois foi implementado o minimo para os testes passarem.
+- Ao rodar typecheck, apareceu erro de tipagem no RBAC porque `PermissionValue[] | ["*"]` fazia `includes` virar `never`.
+- Corrigido o tipo para `Array<PermissionValue | "*">`.
+
+**Por que foi feito**
+
+- As regras criticas precisam ser compartilhadas pelo app web atual, pelo futuro desktop Tauri e pela futura API de sync.
+- Importar enums Prisma no desktop/local criaria acoplamento indevido com PostgreSQL/Prisma.
+- A extracao reduz duplicacao e prepara a migracao offline-first sem reescrever o MVP.
+
+**Validacao**
+
+- `npm test -- --run packages/domain/src`: passou, 3 arquivos e 7 testes.
+- `npx tsc --noEmit`: passou.
+- `npm run build`: passou.
+- O aviso de `outputFileTracingRoot` do Next continua existindo e ainda nao bloqueia.
+
+**Status da stack**
+
+- Stack 1 da Fase 2 concluida.
+- Commit: `4c05f0c feat: extract shared domain rules`.
+- Proximo passo: commit da stack e inicio da Stack 2 (`packages/sync` / outbox contract).
+
+## Estamos aqui
+
+Estamos na branch:
+
+```text
+phase-2-desktop-offline-foundation
+```
+
+Estado atual:
+
+- `main` esta commitada e enviada para GitHub.
+- Fase 1 esta concluida.
+- Fase 2 foi iniciada.
+- Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `4c05f0c`.
+- O proximo passo tecnico e executar a Stack 2: criar `packages/sync` com contrato de outbox e idempotencia.
+- A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
+
+## O que falta fazer
+
+### Stack/Fase atual - Fase 2: fundacao desktop/offline
+
+- [x] Criar testes do pacote `packages/domain`.
+- [x] Ver testes falharem por ausencia da implementacao.
+- [x] Implementar regras puras:
+  - [x] OS transitions;
+  - [x] RBAC;
+  - [x] calculo de disponibilidade de estoque.
+- [x] Integrar `lib/workflow.ts` com o dominio compartilhado sem quebrar a API atual.
+- [x] Rodar `npm test`, `npx tsc --noEmit` e `npm run build`.
+- [x] Atualizar `memoria.md`.
+- [x] Commitar a stack de dominio.
+
+### Proxima stack - Sync/outbox
+
+- [ ] Criar `packages/sync`.
+- [ ] Definir tipos de eventos.
+- [ ] Definir contrato `OutboxEvent`.
+- [ ] Criar `createOutboxEvent`.
+- [ ] Criar `makeIdempotencyKey(deviceId, eventId)`.
+- [ ] Testar RED/GREEN.
+- [ ] Atualizar `memoria.md`.
+- [ ] Commitar a stack.
+
+### Proxima stack - Device identity
+
+- [ ] Criar `packages/device`.
+- [ ] Definir `DeviceRecord`.
+- [ ] Criar `createDeviceRecord`.
+- [ ] Testar UUID, `organizationId`, plataforma, nome, versao e revogacao.
+- [ ] Atualizar `memoria.md`.
+- [ ] Commitar a stack.
+
+### Proxima fase - Tauri/SQLite
+
+- [ ] Verificar documentacao atual oficial do Tauri antes de adicionar dependencias.
+- [ ] Definir estrutura `apps/desktop`.
+- [ ] Definir diretorio local de dados.
+- [ ] Definir estrategia de SQLite/migracoes.
+- [ ] Criar device_id persistente.
+- [ ] Criar banco local e outbox persistente.
+- [ ] Atualizar `memoria.md`.
+- [ ] Commitar a fase quando validada.
+
+## Riscos conhecidos
+
+- Vulnerabilidades altas no `npm audit`; correcao automatica exige upgrades breaking.
+- Build Next avisa sobre root inferido por lockfile externo em `C:\Users\VINICIUS`.
+- Login offline ainda nao existe e deve usar armazenamento seguro do SO, nao localStorage.
+- IDs atuais usam `cuid()`; sync offline-first deve migrar para UUID sincronizavel.
+- Fotos hoje ficam em `public/uploads`; desktop deve usar app-data local e upload posterior.
+- Ainda nao existe instalador Windows `CaioMotos-Setup.exe`.
+
+## Regra operacional daqui em diante
+
+Ao concluir cada stack:
+
+1. rodar validacoes aplicaveis;
+2. atualizar esta memoria;
+3. fazer commit;
+4. seguir para a proxima stack.
+
+Ao concluir cada fase:
+
+1. atualizar status da fase nesta memoria;
+2. registrar commits e validacoes;
+3. registrar riscos restantes;
+4. abrir a proxima fase em nova secao.
