@@ -1,7 +1,35 @@
+const SERVICE: &str = "br.com.caiomotos.desktop";
+
+// Secrets (device token, offline credential hash) live in the OS credential store, never in SQLite or localStorage.
+#[tauri::command]
+fn secret_set(key: String, value: String) -> Result<(), String> {
+    keyring::Entry::new(SERVICE, &key)
+        .and_then(|e| e.set_password(&value))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn secret_get(key: String) -> Result<Option<String>, String> {
+    match keyring::Entry::new(SERVICE, &key).and_then(|e| e.get_password()) {
+        Ok(v) => Ok(Some(v)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn secret_delete(key: String) -> Result<(), String> {
+    match keyring::Entry::new(SERVICE, &key).and_then(|e| e.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_sql::Builder::default().build())
+        .invoke_handler(tauri::generate_handler![secret_set, secret_get, secret_delete])
         .run(tauri::generate_context!())
         .expect("error while running Caio Motos desktop");
 }
