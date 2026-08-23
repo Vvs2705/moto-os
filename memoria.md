@@ -580,7 +580,7 @@ cl
 
 **O que foi feito**
 
-- `packages/sync/src/status.ts`: `outboxBackoffMs` (5s dobrando ate 10min) e `formatSyncIndicator` (ONLINE — SINCRONIZADO / OFFLINE — N ALTERACOES PENDENTES / SINCRONIZANDO — x DE y / ERRO DE SINCRONIZACAO — n ITENS).
+- `packages/sync/src/status.ts`: `outboxBackoffMs` (5s dobrando ate 10min) e `formatSyncIndicator` (ONLINE â€” SINCRONIZADO / OFFLINE â€” N ALTERACOES PENDENTES / SINCRONIZANDO â€” x DE y / ERRO DE SINCRONIZACAO â€” n ITENS).
 - Migracao v3 `outbox-retry`: coluna `sync_outbox.next_retry_at` + indice.
 - `packages/database-local/src/outbox.ts`: `listPendingOutbox` (PENDING ou ERROR vencido, ordem de criacao, chave `device_id:event_id`), `SyncPushTransport` (interface `push(events) -> acks`), `pushLocalOutbox` (marca SYNCING, envia, ACK => SYNCED + `sync_status` da entidade; REJECTED => ERROR com backoff; falha de rede => volta PENDING com `last_error`), `getLocalSyncSummary`, `listLocalOutboxErrors`.
 
@@ -604,7 +604,7 @@ cl
 - `lib/sync/apply-event.ts`: handlers zod-validados para todos os eventos emitidos localmente (Customer/Vehicle/Product/WorkOrder/Status/Checklist/Quote/QuoteApproved/StockMovement/StockReserved/FinancialAccount/PaymentReceived/Reversed/CashOpened/Movement/Closed/FileQueued); cada evento aplicado grava `AuditLog sync.<EventType>`; conflitos (status divergente, conta ja paga, caixa fechado) => REJECTED com mensagem.
 - `POST /api/v1/sync/push`: um evento por transacao; `device_id:event_id` unico => reenvio devolve ACK sem reaplicar; rejeicoes ficam registradas.
 - `GET /api/v1/sync/pull?cursor=`: eventos APPLIED de outros dispositivos da mesma organizacao, `next_cursor`, `has_more`.
-- `outbox.ts`: ACK marca tambem entidades derivadas (OS/reservas/conta da aprovacao, conta do pagamento, etc.) como SYNCED — bug encontrado pelo E2E.
+- `outbox.ts`: ACK marca tambem entidades derivadas (OS/reservas/conta da aprovacao, conta do pagamento, etc.) como SYNCED â€” bug encontrado pelo E2E.
 - `tests/e2e/sync.e2e.test.ts` (+ `vitest.e2e.config.mts`, `npm run test:e2e`): cenario de aceite do prompt automatizado (login online, 14 operacoes offline, reinicio, push, reenvio idempotente, verificacao Postgres/auditoria/estoque/financeiro, pull).
 - Vitest unitario restrito a `packages/**` via `vitest.config.mts`.
 
@@ -626,7 +626,7 @@ cl
 **O que foi feito**
 
 - Rust (`src-tauri/src/lib.rs`): comandos `secret_set/secret_get/secret_delete` com crate `keyring` (Windows Credential Manager); CSP com `connect-src` para a API.
-- `apps/desktop/src/auth.ts`: `loginOnline` (POST `/api/v1/auth/login`, token no Credential Manager, hash PBKDF2-SHA256 210k da senha para verificacao offline — senha nunca armazenada; sessao nao sensivel em `app_settings.auth`; vincula device), `loginOffline` (exige login online previo, mesmo usuario, janela `offline_login_days` default 30, verifica hash), `getDeviceToken`.
+- `apps/desktop/src/auth.ts`: `loginOnline` (POST `/api/v1/auth/login`, token no Credential Manager, hash PBKDF2-SHA256 210k da senha para verificacao offline â€” senha nunca armazenada; sessao nao sensivel em `app_settings.auth`; vincula device), `loginOffline` (exige login online previo, mesmo usuario, janela `offline_login_days` default 30, verifica hash), `getDeviceToken`.
 - `apps/desktop/src/sync.ts`: transporte HTTP com Bearer, `syncNow` drena a outbox em lotes, `readSyncState` com `formatSyncIndicator`.
 - `App.tsx`: tela de login (online/offline), header permanente com indicador (cor por estado), paginas Clientes e Sincronizacao (servidor, dispositivo, organizacao, pendentes/enviando/erros, ultima sync, ultimo erro, login online, expiracao do token, tabela de eventos com erro, botao Sincronizar agora); sync automatico a cada 30s e nos eventos online/offline. "Online" = servidor respondeu ao ultimo push.
 - `middleware.ts` (Next): CORS apenas em `/api/v1/*` para origens do Tauri (`http://tauri.localhost` etc.) + `API_CORS_ORIGINS`.
@@ -636,7 +636,7 @@ cl
 **Validacao (app instalado, binario real)**
 
 - `CaioMotos_0.1.0_x64-setup.exe /S`: exit 0; instalado em `%LOCALAPPDATA%\CaioMotos`, atalho no Menu Iniciar, registrado em Apps e Recursos.
-- App dirigido via CDP do WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, script `drive.mjs` no scratchpad): login online OK -> cliente salvo -> "Sincronizar agora" -> indicador `ONLINE — SINCRONIZADO`; Postgres recebeu o cliente e `SyncEvent APPLIED`.
+- App dirigido via CDP do WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, script `drive.mjs` no scratchpad): login online OK -> cliente salvo -> "Sincronizar agora" -> indicador `ONLINE â€” SINCRONIZADO`; Postgres recebeu o cliente e `SyncEvent APPLIED`.
 - Com a API derrubada: senha errada rejeitada offline; login offline OK; cliente offline salvo com `PENDING` (1 na outbox); `app_settings` contem apenas `auth`(nao sensivel), `device_id`, `organization_id`.
 - Bug encontrado/corrigido no caminho: CORS bloqueava o WebView (origem `http://tauri.localhost`).
 - Obs.: para derrubar a API usei `taskkill node.exe` (matou todos os node do usuario); dev server precisa ser reiniciado para novos testes.
@@ -732,7 +732,7 @@ Estado atual:
 - Login offline implementado (token + hash PBKDF2 no Credential Manager); revogacao remota acontece no proximo contato online (device.revokedAt => 403).
 - IDs atuais usam `cuid()`; sync offline-first deve migrar para UUID sincronizavel.
 - Fotos hoje ficam em `public/uploads`; desktop deve usar app-data local e upload posterior.
-- Instalador NSIS testado (instalacao silenciosa + app real); binario nao assinado (SmartScreen pode alertar) — assinatura e auto-update sao roadmap.
+- Instalador NSIS testado (instalacao silenciosa + app real); binario nao assinado (SmartScreen pode alertar) â€” assinatura e auto-update sao roadmap.
 
 ## Regra operacional daqui em diante
 

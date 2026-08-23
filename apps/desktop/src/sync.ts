@@ -27,7 +27,7 @@ export function httpPullTransport(apiBaseUrl: string) {
   return {
     async pull(cursor: number): Promise<{ changes: RemoteChange[]; next_cursor: number; has_more: boolean }> {
       const token = await getDeviceToken();
-      if (!token) throw new Error("Sem token de dispositivo; faça login online.");
+      if (!token) throw new Error("Sem token de dispositivo; faÃ§a login online.");
       const res = await fetch(`${apiBaseUrl}/api/v1/sync/pull?cursor=${cursor}`, { headers: { authorization: `Bearer ${token}` } });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };

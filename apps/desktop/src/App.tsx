@@ -196,10 +196,10 @@ function SyncDiagnostics({ db, deviceId, auth, state, onSyncNow }: { db: LocalDb
         <dt>Ãšltimo login online</dt><dd>{new Date(auth.lastOnlineLoginAt).toLocaleString()}</dd>
         <dt>Token expira em</dt><dd>{new Date(auth.tokenExpiresAt).toLocaleString()}</dd>
       </dl>
-      <h3>Conflitos de sincronização ({conflicts.length})</h3>
+      <h3>Conflitos de sincronizaÃ§Ã£o ({conflicts.length})</h3>
       {conflicts.length === 0 ? <p>Nenhum.</p> : (
         <table style={{ borderCollapse: "collapse", width: "100%" }}>
-          <thead><tr><th align="left">Evento remoto</th><th align="left">Entidade</th><th align="left">Motivo</th><th align="left">Ação</th></tr></thead>
+          <thead><tr><th align="left">Evento remoto</th><th align="left">Entidade</th><th align="left">Motivo</th><th align="left">AÃ§Ã£o</th></tr></thead>
           <tbody>
             {conflicts.map((c) => (
               <tr key={c.id} style={{ borderTop: "1px solid #e2e8f0" }}>
