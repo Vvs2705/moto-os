@@ -76,3 +76,11 @@ Integração fiscal real, WhatsApp API oficial, anexos em object storage, compra
 ## Produção
 
 Antes de publicar comercialmente: configurar HTTPS, banco gerenciado com backups/restores testados, observabilidade, rate limiting, MFA, storage privado e política LGPD.
+
+## Desktop offline-first (Tauri)
+
+- Dev: `cd apps/desktop && npm install && npm run tauri dev` (exige Rust + VS Build Tools C++ + WebView2).
+- Instalador Windows: `npm run tauri build` gera `apps/desktop/src-tauri/target/release/bundle/nsis/CaioMotos_0.1.0_x64-setup.exe` (defina `VITE_API_BASE_URL` para o servidor padrão do login).
+- Dados locais: `%APPDATA%/br.com.caiomotos.desktop/` (`oficina.db`, `files/`, `backups/`). Restore: ver `docs/offline-first.md`.
+- Testes: `npm test` (unitários dos pacotes) e `npm run test:e2e` (aceite offline->sync; requer Postgres migrado/semeado e `next dev` ativo).
+- Docs: `docs/offline-first.md`, `docs/sync.md`, `docs/conflicts.md`, `docs/database.md`, `docs/security.md`.
