@@ -665,6 +665,25 @@ cl
 - Stack 17 concluida. Commit: `feat: apply pulled remote changes locally with cursor and explicit conflicts`.
 - Proximo: Stack 18 - upload de arquivos (`POST /api/v1/sync/files`) + captura de fotos no desktop (arquivo em app-data); Stack 19 - backup SQLite diario com retencao.
 
+### 2026-08-23 - Fase 8 / Stack 18: fotos offline + upload binario
+
+**O que foi feito**
+
+- API: `POST /api/v1/sync/files` (multipart `mediaId` + `file`; exige Media criada pelo evento `FileQueued`; valida mime allowlist e tamanho contra a fila; grava em `public/uploads/<org>/<mediaId>.<ext>`; atualiza `Media.url`; idempotente — reupload retorna a URL existente; auditoria `sync.FileUploaded`).
+- Desktop: `tauri-plugin-fs` (permissoes minimas: mkdir/write/read/exists + escopo appdata) e `files.ts`: `saveLocalFile` (arquivo em `<AppData>/files/<entidade>/<id>/<uuid>.<ext>` + `registerLocalMedia`) e `uploadPendingMedia` (so mídia criada NESTE dispositivo, so apos `FileQueued` ACK; sucesso => `markLocalMediaUploaded`; falha => `upload_status=ERROR` e re-tentativa no proximo ciclo).
+- `syncNow` = push -> pull -> upload de arquivos. UI: anexo de arquivo por cliente com status do upload.
+- Fix de design: `listLocalMediaPendingUpload` filtra `created_by_device_id` (midia puxada de outro device nao tem copia local).
+
+**Validacao (app instalado)**
+
+- CDP: login -> cliente -> anexa PNG -> arquivo real criado em `%APPDATA%/br.com.caiomotos.desktop/files/Customer/<id>/<uuid>.png` -> 2 ciclos de sync -> `UPLOADED`; Postgres `Media.url=/uploads/caio-motos-demo/<mediaId>.png`; arquivo presente em `public/uploads/`.
+- `npm test -- --run`: 43; typechecks OK; `tauri build` OK.
+
+**Status**
+
+- Stack 18 concluida. Commit: `feat: offline photos with queued binary upload to cloud`.
+- Proximo: Stack 19 - backup SQLite (diario, retencao, sem copia inconsistente) + docs de restore.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -694,7 +713,8 @@ Estado atual:
 - Stacks 14-15 concluidas: midia local, API cloud push/pull idempotente, E2E de aceite verde.
 - Stack 16 concluida: desktop instalado com login online/offline, token no Credential Manager, sync automatico, indicador e diagnostico.
 - Stack 17 concluida: pull aplicado localmente com cursor e conflitos explicitos.
-- Proximo passo tecnico: Stack 18 upload de arquivos/fotos, Stack 19 backup, depois telas restantes no desktop.
+- Stack 18 concluida: fotos offline com upload binario validado de ponta a ponta.
+- Proximo passo tecnico: Stack 19 backup SQLite, depois telas restantes no desktop.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -751,7 +771,7 @@ Estado atual:
 - Build Next avisa sobre root inferido por lockfile externo em `C:\Users\VINICIUS`.
 - Login offline implementado (token + hash PBKDF2 no Credential Manager); revogacao remota acontece no proximo contato online (device.revokedAt => 403).
 - IDs atuais usam `cuid()`; sync offline-first deve migrar para UUID sincronizavel.
-- Fotos hoje ficam em `public/uploads`; desktop deve usar app-data local e upload posterior.
+- Fotos no desktop ficam em app-data local com upload posterior (implementado); na nuvem continuam em `public/uploads` (object storage e roadmap SaaS).
 - Instalador NSIS testado (instalacao silenciosa + app real); binario nao assinado (SmartScreen pode alertar) — assinatura e auto-update sao roadmap.
 
 ## Regra operacional daqui em diante
