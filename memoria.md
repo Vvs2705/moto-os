@@ -484,6 +484,25 @@ cl
 - Stack 7 concluida. Commit: `feat: add local customers repository with transactional outbox`.
 - Proximo: Stack 8 - repositorios locais de motos e produtos (mesmo padrao), depois OS/orcamento.
 
+### 2026-08-23 - Fase 2 / Stack 8: motos e produtos locais + writer generico
+
+**O que foi feito**
+
+- `packages/database-local/src/entity-write.ts`: `insertWithOutbox` (linha da entidade + evento na outbox em um unico execute atomico). Clientes refatorado para usa-lo.
+- `vehicles.ts`: `createLocalVehicle` (FK para cliente, evento `VehicleCreated`) e `listLocalVehicles` (por tenant e opcionalmente por cliente).
+- `products.ts`: `createLocalProduct` (valida centavos inteiros, `sku` unico por organizacao, evento `ProductCreated`) e `listLocalProducts`.
+- `packages/sync`: adicionados `ProductCreated` e `ProductUpdated` ao catalogo.
+
+**Validacao**
+
+- `npm test -- --run packages`: 21 testes (FK de cliente inexistente rejeitada; sku duplicado rejeitado; float em centavos rejeitado; isolamento de tenant).
+- `npx tsc --noEmit` raiz OK; `apps/desktop` typecheck OK.
+
+**Status**
+
+- Stack 8 concluida. Commit: `feat: add local vehicles and products repositories via shared outbox writer`.
+- Proximo: Stack 9 - OS local (criacao, transicao de status com `packages/domain`, historico) e checklist.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -504,7 +523,8 @@ Estado atual:
 - Stack 5 da Fase 2, schema SQLite local minimo, esta concluida e commitada em `6b59873`.
 - Stack 6 concluida: migracoes versionadas e schema P0 completo no SQLite local.
 - Stack 7 concluida: clientes offline com outbox transacional + UI minima no desktop.
-- Proximo passo tecnico: Stack 8, repositorios locais de motos e produtos.
+- Stack 8 concluida: motos e produtos locais com writer generico.
+- Proximo passo tecnico: Stack 9, OS local + checklist.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
