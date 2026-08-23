@@ -1,0 +1,1 @@
+export default function NotFound(){return <div className="login"><div className="card"><h1>Registro não encontrado</h1><a className="btn" href="/">Voltar ao dashboard</a></div></div>}

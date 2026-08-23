@@ -1,0 +1,217 @@
+"use server";
+import { compare, hash } from "bcryptjs";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
+import { createSession, destroySession, requireSession, assertPermission } from "@/lib/session";
+import { audit } from "@/lib/audit";
+import { canTransition } from "@/lib/workflow";
+import { AccountType, CashMovementType, ItemType, QuoteStatus, StockMovementType, WorkOrderStatus, Role, Prisma } from "@prisma/client";
+import { z } from "zod";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+const text = (v: FormDataEntryValue | null) => String(v ?? "").trim();
+const num = (v: FormDataEntryValue | null) => Number(String(v ?? "0").replace(",", "."));
+const optional = (v: FormDataEntryValue | null) => text(v) || undefined;
+const approvableQuoteStatuses: QuoteStatus[] = [QuoteStatus.DRAFT, QuoteStatus.SENT];
+
+export async function loginAction(formData: FormData) {
+  const email = text(formData.get("email")).toLowerCase();
+  const password = text(formData.get("password"));
+  const user = await db.user.findUnique({ where:{email}, include:{memberships:{include:{organization:true}}} });
+  if (!user || !user.active || !(await compare(password, user.passwordHash)) || !user.memberships[0]) redirect("/login?error=1");
+  const m = user.memberships[0];
+  await createSession({ userId:user.id, organizationId:m.organizationId, role:m.role, name:user.name });
+  redirect("/");
+}
+export async function logoutAction() { await destroySession(); redirect("/login"); }
+
+export async function createCustomer(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"customers");
+  const name=text(formData.get("name")); if(!name) throw new Error("Nome obrigatório.");
+  const row=await db.customer.create({data:{organizationId:s.organizationId,name,document:optional(formData.get("document")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),email:optional(formData.get("email")),city:optional(formData.get("city")),notes:optional(formData.get("notes")),marketingConsent:formData.get("marketingConsent")==="on"}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"customer.create",entity:"Customer",entityId:row.id,after:{name:row.name}});
+  revalidatePath("/customers");
+}
+export async function createVehicle(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"vehicles");
+  const data={customerId:text(formData.get("customerId")),brand:text(formData.get("brand")),model:text(formData.get("model")),plate:optional(formData.get("plate"))?.toUpperCase(),modelYear:num(formData.get("modelYear"))||undefined,currentKm:num(formData.get("currentKm")),color:optional(formData.get("color")),displacementCc:num(formData.get("displacementCc"))||undefined,notes:optional(formData.get("notes"))};
+  const owner=await db.customer.findFirst({where:{id:data.customerId,organizationId:s.organizationId}}); if(!owner) throw new Error("Cliente inválido.");
+  const row=await db.vehicle.create({data:{organizationId:s.organizationId,...data}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"vehicle.create",entity:"Vehicle",entityId:row.id,after:{plate:row.plate,model:row.model}});
+  revalidatePath("/vehicles");
+}
+export async function createProduct(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"inventory");
+  const schema=z.object({sku:z.string().min(1),name:z.string().min(1),cost:z.number().nonnegative(),price:z.number().nonnegative()});
+  const v=schema.parse({sku:text(formData.get("sku")),name:text(formData.get("name")),cost:num(formData.get("cost")),price:num(formData.get("price"))});
+  const row=await db.product.create({data:{organizationId:s.organizationId,...v,barcode:optional(formData.get("barcode")),category:optional(formData.get("category")),minStock:num(formData.get("minStock"))}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"product.create",entity:"Product",entityId:row.id,after:{sku:row.sku,name:row.name}});
+  revalidatePath("/inventory");
+}
+export async function addStock(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"inventory");
+  const productId=text(formData.get("productId")), quantity=num(formData.get("quantity")), unitCost=num(formData.get("unitCost"));
+  if(quantity===0) throw new Error("Quantidade inválida.");
+  const product=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}}); if(!product) throw new Error("Produto inválido.");
+  await db.$transaction(async tx=>{
+    await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,type:quantity>0?StockMovementType.PURCHASE:StockMovementType.ADJUSTMENT,quantity,unitCost:unitCost||product.cost,reference:optional(formData.get("reference")),userId:s.userId}});
+    if(unitCost>0) await tx.product.update({where:{id:productId},data:{cost:unitCost}});
+  });
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"stock.movement",entity:"Product",entityId:productId,after:{quantity,unitCost}});
+  revalidatePath("/inventory");
+}
+async function nextNumber(orgId:string, kind:"quote"|"order") {
+  const year=new Date().getUTCFullYear();
+  const count=kind==="quote"?await db.quote.count({where:{organizationId:orgId,createdAt:{gte:new Date(`${year}-01-01T00:00:00Z`)}}}):await db.workOrder.count({where:{organizationId:orgId,createdAt:{gte:new Date(`${year}-01-01T00:00:00Z`)}}});
+  return `${kind==="quote"?"ORC":"OS"}-${year}-${String(count+1).padStart(6,"0")}`;
+}
+export async function createQuote(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"quotes");
+  const customerId=text(formData.get("customerId")), vehicleId=text(formData.get("vehicleId"));
+  const customer=await db.customer.findFirst({where:{id:customerId,organizationId:s.organizationId}});
+  const vehicle=await db.vehicle.findFirst({where:{id:vehicleId,customerId,organizationId:s.organizationId}});
+  if(!customer||!vehicle) throw new Error("Cliente/moto inválido.");
+  const types=formData.getAll("itemType").map(String), descriptions=formData.getAll("description").map(String), qtys=formData.getAll("quantity").map(x=>num(x)), prices=formData.getAll("unitPrice").map(x=>num(x)), productIds=formData.getAll("productId").map(String);
+  const items=descriptions.map((description,i)=>({type:(types[i]||"SERVICE") as ItemType,description:description.trim(),quantity:qtys[i]||1,unitPrice:prices[i]||0,productId:productIds[i]||undefined})).filter(x=>x.description);
+  if(!items.length) throw new Error("Inclua ao menos um item.");
+  let total=0;
+  for (const item of items) total += item.quantity*item.unitPrice;
+  const org=await db.organization.findUniqueOrThrow({where:{id:s.organizationId}});
+  const validUntil=new Date(Date.now()+org.quoteValidityDays*86400000);
+  const number=await nextNumber(s.organizationId,"quote");
+  const row=await db.$transaction(async tx=>{
+    const q=await tx.quote.create({data:{organizationId:s.organizationId,customerId,vehicleId,number,validUntil,notes:optional(formData.get("notes")),total}});
+    for(const item of items){
+      let unitCost=0;
+      if(item.productId){
+        const p=await tx.product.findFirst({where:{id:item.productId,organizationId:s.organizationId}}); if(!p) throw new Error("Produto inválido."); unitCost=Number(p.cost);
+      }
+      await tx.quoteItem.create({data:{quoteId:q.id,version:1,type:item.type,description:item.description,quantity:item.quantity,unitPrice:item.unitPrice,unitCost,productId:item.productId}});
+    }
+    return q;
+  });
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"quote.create",entity:"Quote",entityId:row.id,after:{number,total}});
+  revalidatePath("/quotes"); redirect(`/quotes/${row.id}`);
+}
+export async function approveQuote(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"quotes"); const quoteId=text(formData.get("quoteId"));
+  const q=await db.quote.findFirst({where:{id:quoteId,organizationId:s.organizationId},include:{items:true}});
+  if(!q||!approvableQuoteStatuses.includes(q.status)) throw new Error("Orçamento não pode ser aprovado.");
+  const number=await nextNumber(s.organizationId,"order");
+  await db.$transaction(async tx=>{
+    await tx.quote.update({where:{id:q.id},data:{status:QuoteStatus.APPROVED,approvedVersion:q.currentVersion,approvedAt:new Date(),approvalChannel:"INTERNO"}});
+    const wo=await tx.workOrder.create({data:{organizationId:s.organizationId,customerId:q.customerId,vehicleId:q.vehicleId,quoteId:q.id,number,status:WorkOrderStatus.APPROVED,entryKm:await currentKm(tx,q.vehicleId),total:q.total,items:{create:q.items.filter(i=>i.version===q.currentVersion).map(i=>({type:i.type,description:i.description,productId:i.productId,quantity:i.quantity,unitPrice:i.unitPrice,unitCost:i.unitCost}))},statusHistory:{create:{toStatus:WorkOrderStatus.APPROVED,userId:s.userId,note:"OS criada a partir de orçamento aprovado"}}}});
+    for(const i of q.items.filter(i=>i.version===q.currentVersion&&i.type===ItemType.PART&&i.productId)){
+      await tx.stockReservation.create({data:{organizationId:s.organizationId,productId:i.productId!,quoteId:q.id,quantity:i.quantity}});
+    }
+    await tx.financialAccount.create({data:{organizationId:s.organizationId,customerId:q.customerId,type:AccountType.RECEIVABLE,description:`OS ${number}`,amount:q.total,dueDate:new Date(),originType:"WORK_ORDER",originId:wo.id}});
+  });
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"quote.approve",entity:"Quote",entityId:q.id,after:{approvedVersion:q.currentVersion}});
+  revalidatePath("/quotes"); revalidatePath("/orders"); redirect("/orders");
+}
+async function currentKm(tx: Prisma.TransactionClient, vehicleId:string){ const v=await tx.vehicle.findUnique({where:{id:vehicleId}}); return v?.currentKm??0; }
+
+export async function transitionOrder(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"orders"); const id=text(formData.get("id")), to=text(formData.get("to")) as WorkOrderStatus;
+  const wo=await db.workOrder.findFirst({where:{id,organizationId:s.organizationId}}); if(!wo) throw new Error("OS não encontrada.");
+  if(!canTransition(wo.status,to)) throw new Error(`Transição inválida: ${wo.status} → ${to}`);
+  await db.$transaction([
+    db.workOrder.update({where:{id},data:{status:to,completedAt:to===WorkOrderStatus.COMPLETED?new Date():wo.completedAt,deliveredAt:to===WorkOrderStatus.DELIVERED?new Date():wo.deliveredAt}}),
+    db.workOrderStatusHistory.create({data:{workOrderId:id,fromStatus:wo.status,toStatus:to,userId:s.userId}})
+  ]);
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"work_order.transition",entity:"WorkOrder",entityId:id,before:{status:wo.status},after:{status:to}});
+  revalidatePath(`/orders/${id}`); revalidatePath("/orders");
+}
+export async function saveChecklist(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"orders"); const workOrderId=text(formData.get("workOrderId"));
+  const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}); if(!wo) throw new Error("OS inválida.");
+  const keys=["combustivel","quilometragem","chave","retrovisores","manetes","carenagem","banco","farol","setas","lanterna","pneus","rodas","escapamento","placa","riscos","trincas"];
+  const payload=Object.fromEntries(keys.map(k=>[k,text(formData.get(k))||"NA"]));
+  await db.checklistEntry.create({data:{organizationId:s.organizationId,workOrderId,userId:s.userId,payload,signedName:optional(formData.get("signedName"))}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"checklist.create",entity:"WorkOrder",entityId:workOrderId});
+  revalidatePath(`/orders/${workOrderId}`);
+}
+export async function consumePart(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"orders"); const workOrderId=text(formData.get("workOrderId")), productId=text(formData.get("productId")), quantity=num(formData.get("quantity"));
+  const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}), p=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}});
+  if(!wo||!p||quantity<=0) throw new Error("Dados inválidos.");
+  const sum=await db.stockMovement.aggregate({where:{organizationId:s.organizationId,productId},_sum:{quantity:true}}); if(Number(sum._sum.quantity??0)<quantity) throw new Error("Estoque insuficiente.");
+  await db.$transaction(async tx=>{
+    await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,workOrderId,type:StockMovementType.WORK_ORDER_CONSUMPTION,quantity:-quantity,unitCost:p.cost,userId:s.userId,reference:wo.number}});
+    if(wo.quoteId) {
+      const res=await tx.stockReservation.findFirst({where:{organizationId:s.organizationId,quoteId:wo.quoteId,productId,active:true}});
+      if(res) await tx.stockReservation.update({where:{id:res.id},data:{active:false,releasedAt:new Date()}});
+    }
+  });
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"stock.consume",entity:"WorkOrder",entityId:workOrderId,after:{productId,quantity}});
+  revalidatePath(`/orders/${workOrderId}`); revalidatePath("/inventory");
+}
+export async function createFinancialAccount(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"finance");
+  const type=text(formData.get("type")) as AccountType, amount=num(formData.get("amount")); if(!Object.values(AccountType).includes(type)||amount<=0) throw new Error("Conta inválida.");
+  const row=await db.financialAccount.create({data:{organizationId:s.organizationId,type,description:text(formData.get("description")),amount,dueDate:new Date(text(formData.get("dueDate"))+"T12:00:00Z"),customerId:optional(formData.get("customerId"))}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.create",entity:"FinancialAccount",entityId:row.id,after:{type,amount}});
+  revalidatePath("/finance");
+}
+export async function markAccountPaid(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"finance"); const id=text(formData.get("id"));
+  const row=await db.financialAccount.findFirst({where:{id,organizationId:s.organizationId}}); if(!row||row.status!=="OPEN") throw new Error("Conta inválida.");
+  await db.financialAccount.update({where:{id},data:{status:"PAID",paidAt:new Date()}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.paid",entity:"FinancialAccount",entityId:id});
+  revalidatePath("/finance");
+}
+export async function openCash(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"cash");
+  const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(active) throw new Error("Já existe caixa aberto.");
+  const row=await db.cashSession.create({data:{organizationId:s.organizationId,openedById:s.userId,openingAmount:num(formData.get("openingAmount"))}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"cash.open",entity:"CashSession",entityId:row.id});
+  revalidatePath("/cash");
+}
+export async function cashMovement(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw new Error("Abra o caixa primeiro.");
+  const type=text(formData.get("type")) as CashMovementType, amount=num(formData.get("amount")); if(!Object.values(CashMovementType).includes(type)||amount===0) throw new Error("Movimento inválido.");
+  await db.cashMovement.create({data:{cashSessionId:active.id,type,description:text(formData.get("description")),amount,userId:s.userId}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"cash.movement",entity:"CashSession",entityId:active.id,after:{type,amount}});
+  revalidatePath("/cash");
+}
+export async function closeCash(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw new Error("Sem caixa aberto.");
+  await db.cashSession.update({where:{id:active.id},data:{closedAt:new Date(),closedById:s.userId,closingCounted:num(formData.get("closingCounted"))}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"cash.close",entity:"CashSession",entityId:active.id});
+  revalidatePath("/cash");
+}
+
+export async function createOrganizationUser(formData: FormData) {
+  const s=await requireSession(); if(s.role!=="OWNER") throw new Error("Somente o proprietário pode gerenciar usuários.");
+  const email=text(formData.get("email")).toLowerCase(), name=text(formData.get("name")), password=text(formData.get("password")), role=text(formData.get("role")) as Role;
+  if(!email||!name||password.length<8||!Object.values(Role).includes(role)) throw new Error("Dados de usuário inválidos.");
+  const existing=await db.user.findUnique({where:{email}});
+  const user=existing ?? await db.user.create({data:{name,email,passwordHash:await hash(password,12)}});
+  await db.organizationUser.upsert({where:{organizationId_userId:{organizationId:s.organizationId,userId:user.id}},update:{role},create:{organizationId:s.organizationId,userId:user.id,role}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"user.membership.upsert",entity:"User",entityId:user.id,after:{email,role}});
+  revalidatePath("/settings/users");
+}
+export async function updateOrganization(formData: FormData) {
+  const s=await requireSession(); if(s.role!=="OWNER") throw new Error("Somente o proprietário pode alterar a empresa.");
+  const before=await db.organization.findUniqueOrThrow({where:{id:s.organizationId}});
+  const after=await db.organization.update({where:{id:s.organizationId},data:{name:text(formData.get("name")),legalName:optional(formData.get("legalName")),taxId:optional(formData.get("taxId")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),address:optional(formData.get("address")),quoteValidityDays:num(formData.get("quoteValidityDays"))||7}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"organization.update",entity:"Organization",entityId:s.organizationId,before:{name:before.name},after:{name:after.name}});
+  revalidatePath("/settings");
+}
+export async function uploadWorkOrderPhoto(formData: FormData) {
+  const s=await requireSession(); assertPermission(s.role,"orders");
+  const workOrderId=text(formData.get("workOrderId")), category=text(formData.get("category"))||"EXECUCAO";
+  const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}); if(!wo) throw new Error("OS inválida.");
+  const file=formData.get("photo"); if(!(file instanceof File)||file.size===0) throw new Error("Selecione uma foto.");
+  if(file.size>6*1024*1024) throw new Error("Foto excede 6 MB.");
+  if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new Error("Formato não permitido.");
+  const ext=file.type==="image/png"?"png":file.type==="image/webp"?"webp":"jpg";
+  const safeOrg=s.organizationId.replace(/[^a-zA-Z0-9_-]/g,"_"), dir=path.join(process.cwd(),"public","uploads",safeOrg);
+  await mkdir(dir,{recursive:true}); const filename=`${Date.now()}-${crypto.randomUUID()}.${ext}`;
+  await writeFile(path.join(dir,filename),Buffer.from(await file.arrayBuffer()));
+  const media=await db.media.create({data:{organizationId:s.organizationId,entityType:"WORK_ORDER",entityId:workOrderId,category,url:`/uploads/${safeOrg}/${filename}`,mimeType:file.type,originalName:file.name,sizeBytes:file.size,visibleToCustomer:formData.get("visibleToCustomer")==="on",uploadedById:s.userId}});
+  await audit({organizationId:s.organizationId,userId:s.userId,action:"media.upload",entity:"WorkOrder",entityId:workOrderId,after:{mediaId:media.id,category}});
+  revalidatePath(`/orders/${workOrderId}`);
+}

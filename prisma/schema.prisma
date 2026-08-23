@@ -1,0 +1,457 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  MANAGER
+  ATTENDANT
+  MECHANIC
+  STOCK
+  FINANCE
+  ACCOUNTANT
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum WorkOrderStatus {
+  OPEN
+  DIAGNOSIS
+  QUOTE
+  WAITING_APPROVAL
+  WAITING_PARTS
+  APPROVED
+  IN_PROGRESS
+  PAUSED
+  QUALITY_CHECK
+  COMPLETED
+  READY
+  DELIVERED
+  CANCELED
+}
+
+enum ItemType {
+  SERVICE
+  PART
+  SUPPLY
+}
+
+enum StockMovementType {
+  PURCHASE
+  WORK_ORDER_CONSUMPTION
+  POS_SALE
+  RETURN
+  WARRANTY
+  ADJUSTMENT
+  LOSS
+  TRANSFER
+  INVENTORY
+}
+
+enum AccountStatus {
+  OPEN
+  PAID
+  CANCELED
+  OVERDUE
+}
+
+enum AccountType {
+  RECEIVABLE
+  PAYABLE
+}
+
+enum CashMovementType {
+  SALE
+  RECEIPT
+  WITHDRAWAL
+  SUPPLY
+  EXPENSE
+  CORRECTION
+}
+
+model Organization {
+  id              String   @id @default(cuid())
+  name            String
+  legalName       String?
+  taxId           String?
+  phone           String?
+  whatsapp        String?
+  address         String?
+  timezone        String   @default("America/Sao_Paulo")
+  quoteValidityDays Int    @default(7)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  memberships     OrganizationUser[]
+  customers       Customer[]
+  vehicles        Vehicle[]
+  products        Product[]
+  quotes          Quote[]
+  workOrders      WorkOrder[]
+  stockMovements  StockMovement[]
+  stockReservations StockReservation[]
+  financialAccounts FinancialAccount[]
+  cashSessions    CashSession[]
+  auditLogs       AuditLog[]
+  checklistEntries ChecklistEntry[]
+  media           Media[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  memberships  OrganizationUser[]
+  auditLogs    AuditLog[]
+  checklistEntries ChecklistEntry[]
+}
+
+model OrganizationUser {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  role           Role
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([organizationId, userId])
+  @@index([organizationId, role])
+}
+
+model Customer {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  document       String?
+  phone          String?
+  whatsapp       String?
+  email          String?
+  birthDate      DateTime?
+  address        String?
+  city           String?
+  notes          String?
+  marketingConsent Boolean @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  deletedAt      DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  vehicles       Vehicle[]
+  quotes         Quote[]
+  workOrders     WorkOrder[]
+  financialAccounts FinancialAccount[]
+  @@index([organizationId, name])
+  @@index([organizationId, document])
+  @@index([organizationId, phone])
+}
+
+model Vehicle {
+  id             String       @id @default(cuid())
+  organizationId String
+  customerId     String
+  plate          String?
+  chassis        String?
+  renavam        String?
+  engineNumber   String?
+  brand          String
+  model          String
+  version        String?
+  manufactureYear Int?
+  modelYear      Int?
+  color          String?
+  fuel           String?
+  displacementCc Int?
+  currentKm      Int          @default(0)
+  type           String       @default("MOTO")
+  oilSpec        String?
+  oilVolume      String?
+  oilFilter      String?
+  sparkPlug      String?
+  battery        String?
+  frontTire      String?
+  rearTire       String?
+  chainKit       String?
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  deletedAt      DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer @relation(fields: [customerId], references: [id])
+  quotes         Quote[]
+  workOrders     WorkOrder[]
+  @@index([organizationId, plate])
+  @@index([organizationId, chassis])
+  @@index([organizationId, customerId])
+}
+
+model Product {
+  id             String       @id @default(cuid())
+  organizationId String
+  sku            String
+  barcode        String?
+  oemCode        String?
+  manufacturerCode String?
+  name           String
+  category       String?
+  brand          String?
+  unit           String @default("UN")
+  location       String?
+  cost           Decimal @db.Decimal(14,2)
+  price          Decimal @db.Decimal(14,2)
+  minStock       Decimal @default(0) @db.Decimal(14,3)
+  maxStock       Decimal? @db.Decimal(14,3)
+  active         Boolean @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stockMovements StockMovement[]
+  stockReservations StockReservation[]
+  quoteItems     QuoteItem[]
+  workOrderItems WorkOrderItem[]
+  @@unique([organizationId, sku])
+  @@index([organizationId, barcode])
+  @@index([organizationId, oemCode])
+  @@index([organizationId, name])
+}
+
+model Quote {
+  id             String       @id @default(cuid())
+  organizationId String
+  customerId     String
+  vehicleId      String
+  number         String
+  status         QuoteStatus @default(DRAFT)
+  currentVersion Int @default(1)
+  approvedVersion Int?
+  validUntil     DateTime?
+  expectedAt     DateTime?
+  notes          String?
+  total          Decimal @default(0) @db.Decimal(14,2)
+  discount       Decimal @default(0) @db.Decimal(14,2)
+  approvedAt     DateTime?
+  approvalChannel String?
+  approvalIp     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer @relation(fields: [customerId], references: [id])
+  vehicle        Vehicle @relation(fields: [vehicleId], references: [id])
+  items          QuoteItem[]
+  workOrder      WorkOrder?
+  @@unique([organizationId, number])
+  @@index([organizationId, status])
+}
+
+model QuoteItem {
+  id        String @id @default(cuid())
+  quoteId   String
+  version   Int
+  type      ItemType
+  description String
+  productId String?
+  quantity  Decimal @db.Decimal(14,3)
+  unitPrice Decimal @db.Decimal(14,2)
+  unitCost  Decimal @default(0) @db.Decimal(14,2)
+  discount  Decimal @default(0) @db.Decimal(14,2)
+  quote     Quote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  product   Product? @relation(fields: [productId], references: [id])
+  @@index([quoteId, version])
+}
+
+model WorkOrder {
+  id             String @id @default(cuid())
+  organizationId String
+  customerId     String
+  vehicleId      String
+  quoteId        String? @unique
+  number         String
+  status         WorkOrderStatus @default(OPEN)
+  entryKm        Int
+  exitKm         Int?
+  complaint      String?
+  diagnosis      String?
+  notes          String?
+  entryAt        DateTime @default(now())
+  expectedAt     DateTime?
+  completedAt    DateTime?
+  deliveredAt    DateTime?
+  total          Decimal @default(0) @db.Decimal(14,2)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer @relation(fields: [customerId], references: [id])
+  vehicle        Vehicle @relation(fields: [vehicleId], references: [id])
+  quote          Quote? @relation(fields: [quoteId], references: [id])
+  items          WorkOrderItem[]
+  statusHistory  WorkOrderStatusHistory[]
+  checklistEntries ChecklistEntry[]
+  stockMovements StockMovement[]
+  @@unique([organizationId, number])
+  @@index([organizationId, status])
+}
+
+model WorkOrderItem {
+  id          String @id @default(cuid())
+  workOrderId String
+  type        ItemType
+  description String
+  productId   String?
+  quantity    Decimal @db.Decimal(14,3)
+  unitPrice   Decimal @db.Decimal(14,2)
+  unitCost    Decimal @default(0) @db.Decimal(14,2)
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  product     Product? @relation(fields: [productId], references: [id])
+  @@index([workOrderId])
+}
+
+model WorkOrderStatusHistory {
+  id          String @id @default(cuid())
+  workOrderId String
+  fromStatus  WorkOrderStatus?
+  toStatus    WorkOrderStatus
+  userId      String
+  note        String?
+  createdAt   DateTime @default(now())
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  @@index([workOrderId, createdAt])
+}
+
+model ChecklistEntry {
+  id             String @id @default(cuid())
+  organizationId String
+  workOrderId    String
+  userId         String
+  templateName   String @default("Entrada padrão")
+  payload        Json
+  signedName     String?
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workOrder      WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  user           User @relation(fields: [userId], references: [id])
+  @@index([organizationId, workOrderId])
+}
+
+model StockMovement {
+  id             String @id @default(cuid())
+  organizationId String
+  productId      String
+  workOrderId    String?
+  type           StockMovementType
+  quantity       Decimal @db.Decimal(14,3)
+  unitCost       Decimal @db.Decimal(14,2)
+  reference      String?
+  note           String?
+  userId         String
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  product        Product @relation(fields: [productId], references: [id])
+  workOrder      WorkOrder? @relation(fields: [workOrderId], references: [id])
+  @@index([organizationId, productId, createdAt])
+  @@index([organizationId, workOrderId])
+}
+
+model StockReservation {
+  id             String @id @default(cuid())
+  organizationId String
+  productId      String
+  quoteId        String
+  quantity       Decimal @db.Decimal(14,3)
+  active         Boolean @default(true)
+  createdAt      DateTime @default(now())
+  releasedAt     DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  product        Product @relation(fields: [productId], references: [id])
+  @@index([organizationId, productId, active])
+  @@index([quoteId])
+}
+
+model FinancialAccount {
+  id             String @id @default(cuid())
+  organizationId String
+  customerId     String?
+  type           AccountType
+  description    String
+  amount         Decimal @db.Decimal(14,2)
+  dueDate        DateTime
+  paidAt         DateTime?
+  status         AccountStatus @default(OPEN)
+  originType     String?
+  originId       String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer? @relation(fields: [customerId], references: [id])
+  @@index([organizationId, type, status, dueDate])
+}
+
+model CashSession {
+  id             String @id @default(cuid())
+  organizationId String
+  openedById     String
+  closedById     String?
+  openingAmount  Decimal @db.Decimal(14,2)
+  closingCounted Decimal? @db.Decimal(14,2)
+  openedAt       DateTime @default(now())
+  closedAt       DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  movements      CashMovement[]
+  @@index([organizationId, openedAt])
+}
+
+model CashMovement {
+  id          String @id @default(cuid())
+  cashSessionId String
+  type        CashMovementType
+  description String
+  amount      Decimal @db.Decimal(14,2)
+  userId      String
+  createdAt   DateTime @default(now())
+  cashSession CashSession @relation(fields: [cashSessionId], references: [id], onDelete: Cascade)
+  @@index([cashSessionId, createdAt])
+}
+
+model AuditLog {
+  id             String @id @default(cuid())
+  organizationId String
+  userId         String?
+  action         String
+  entity         String
+  entityId       String?
+  before         Json?
+  after          Json?
+  ip             String?
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User? @relation(fields: [userId], references: [id])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, entity, entityId])
+}
+
+model Media {
+  id             String @id @default(cuid())
+  organizationId String
+  entityType     String
+  entityId       String
+  category       String
+  url            String
+  mimeType       String
+  originalName   String
+  sizeBytes      Int
+  visibleToCustomer Boolean @default(false)
+  uploadedById   String
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@index([organizationId, entityType, entityId, createdAt])
+}
