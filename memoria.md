@@ -503,6 +503,28 @@ cl
 - Stack 8 concluida. Commit: `feat: add local vehicles and products repositories via shared outbox writer`.
 - Proximo: Stack 9 - OS local (criacao, transicao de status com `packages/domain`, historico) e checklist.
 
+### 2026-08-23 - Fase 2 / Stack 9: OS local + checklist
+
+**O que foi feito**
+
+- `entity-write.ts` generalizado: `kind: "entity" | "event"`, `id` pre-gerado, `extra` statements, `buildOutboxEvent`, `outboxInsert`, `runStatements`.
+- `work-orders.ts`: `createLocalWorkOrder` (numero por dispositivo `OS-AAAA-XXXX-000001`, status `OPEN`, historico inicial e outbox `WorkOrderCreated` no mesmo batch), `changeLocalWorkOrderStatus` (transicao validada por `packages/domain`, update otimista por `version`, historico + outbox `WorkOrderStatusChanged` atomicos, deteccao de conflito), `getLocalWorkOrder`, `listLocalWorkOrders`, `listLocalWorkOrderHistory`.
+- `checklists.ts`: `createLocalChecklistEntry` (evento imutavel `ChecklistCompleted`, payload JSON), `listLocalChecklistEntries`.
+
+**Validacao**
+
+- `npm test -- --run packages`: 25 testes (numeracao sequencial por device, transicao invalida bloqueada sem efeitos colaterais, tenant errado => not found, checklist persistido).
+- `npx tsc --noEmit` raiz OK; desktop typecheck OK.
+
+**Decisao**
+
+- Numeracao offline e por dispositivo; numero oficial pode ser atribuido pelo servidor no sync mantendo o local como referencia.
+
+**Status**
+
+- Stack 9 concluida. Commit: `feat: add local work orders with domain-validated transitions and checklist events`.
+- Proximo: Stack 10 - estoque local (movimentos imutaveis, reservas, consumo em OS, saldo via `packages/domain`).
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -524,7 +546,8 @@ Estado atual:
 - Stack 6 concluida: migracoes versionadas e schema P0 completo no SQLite local.
 - Stack 7 concluida: clientes offline com outbox transacional + UI minima no desktop.
 - Stack 8 concluida: motos e produtos locais com writer generico.
-- Proximo passo tecnico: Stack 9, OS local + checklist.
+- Stack 9 concluida: OS local com maquina de estados do dominio + checklist.
+- Proximo passo tecnico: Stack 10, estoque local (ledger imutavel).
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
