@@ -702,6 +702,26 @@ cl
 - Stack 19 concluida. Commit: `feat: daily consistent sqlite backup with retention`.
 - Proximo: Stack 20 - documentacao (README + docs/ do prompt: offline-first, sync, conflicts, database, security; restore documentado) e consolidacao; depois telas restantes do desktop (motos, produtos, orcamento, OS, estoque, financeiro, caixa).
 
+### 2026-08-23 - Stacks 20-21: docs + telas P0 completas no desktop + transacao Rust
+
+**O que foi feito**
+
+- Docs criadas: `docs/offline-first.md` (inclui restore do backup), `docs/sync.md`, `docs/conflicts.md`, `docs/database.md`, `docs/security.md`; README com secao do desktop.
+- Telas do desktop (`apps/desktop/src/pages/`): Motos, Produtos/Estoque (cadastro, entrada de compra, disponibilidade), Orcamentos (itens com produto, aprovacao presencial), OS (abrir, transicoes validas do dominio, consumo de peca, checklist de entrada, fotos, historico), Financeiro (contas, receber, estornar), Caixa (abrir, lancar, esperado, fechar). Shell com nav completa; helpers em `ui.ts` (dinheiro em centavos via `parseCents`).
+- BUG REAL encontrado pelo smoke: INSERT falhando no meio do batch `BEGIN;...;COMMIT` (SKU duplicado vindo do pull) envenenava uma conexao do pool ("cannot start a transaction within a transaction").
+  Correcao definitiva: comando Rust `sql_transaction` (acessa `tauri_plugin_sql::DbInstances`, `pool.begin()` em UMA conexao, bind por tipo, commit/rollback). `LocalDbExecutor` ganhou `transaction?` — desktop usa Rust; testes usam BEGIN/COMMIT do node:sqlite; fallback multi-statement mantido para executores sem pool.
+
+**Validacao**
+
+- Smoke UI completo no app INSTALADO via CDP (`smoke.mjs` no scratchpad): LOGIN, MOTO, PRODUTO_ESTOQUE, ORCAMENTO (aprovacao), OS (IN_PROGRESS + consumo + checklist), FINANCEIRO (PAID), CAIXA (abrir/lancar/fechar, esperado 170,00), SYNC_ALL (`ONLINE — SINCRONIZADO`, 0/0/0) — 8/8.
+- `npm test -- --run`: 45; `npm run test:e2e`: 5/5; `npx tsc --noEmit` OK; `tauri build` OK.
+- Smoke usa nomes/SKU unicos por run (dados anteriores persistem no servidor).
+
+**Status**
+
+- Commit: `feat: complete desktop P0 screens and rust-side pooled transactions`.
+- Proximo: merge em `phase-2-desktop-offline-foundation` e push; consolidar checkpoint final.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -733,7 +753,8 @@ Estado atual:
 - Stack 17 concluida: pull aplicado localmente com cursor e conflitos explicitos.
 - Stack 18 concluida: fotos offline com upload binario validado de ponta a ponta.
 - Stack 19 concluida: backup diario consistente com retencao.
-- Proximo passo tecnico: Stack 20 documentacao; depois telas restantes do desktop.
+- Stacks 20-21 concluidas: docs completas e todas as telas P0 no desktop; transacoes locais agora rodam em conexao unica no Rust.
+- Proximo passo: merge na branch phase-2-desktop-offline-foundation.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
