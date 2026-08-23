@@ -244,6 +244,7 @@ Este arquivo e o checkpoint vivo do projeto. A cada stack ou fase concluida, atu
 **Status da stack**
 
 - Stack 2 da Fase 2 concluida localmente.
+- Commit: `2e86674 feat: add sync outbox contract`.
 - Proximo passo: commit da Stack 2 e inicio da Stack 3 (`packages/device` / identidade de dispositivo).
 
 ## Estamos aqui
@@ -260,8 +261,8 @@ Estado atual:
 - Fase 1 esta concluida.
 - Fase 2 foi iniciada.
 - Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `a20c1be`.
-- Stack 2 da Fase 2, contrato sync/outbox, esta concluida localmente e pronta para commit.
-- O proximo passo tecnico e commit da Stack 2 e depois executar a Stack 3: criar `packages/device` com identidade persistente de dispositivo.
+- Stack 2 da Fase 2, contrato sync/outbox, esta concluida e commitada em `2e86674`.
+- O proximo passo tecnico e executar a Stack 3: criar `packages/device` com identidade persistente de dispositivo.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -288,7 +289,7 @@ Estado atual:
 - [x] Criar `makeIdempotencyKey(deviceId, eventId)`.
 - [x] Testar RED/GREEN.
 - [x] Atualizar `memoria.md`.
-- [ ] Commitar a stack.
+- [x] Commitar a stack.
 
 ### Proxima stack - Device identity
 
