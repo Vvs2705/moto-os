@@ -10,3 +10,4 @@ export * from "./products";
 export * from "./work-orders";
 export * from "./checklists";
 export * from "./stock";
+export * from "./quotes";

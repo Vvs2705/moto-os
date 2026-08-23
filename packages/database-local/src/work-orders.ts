@@ -1,6 +1,6 @@
 import { assertWorkOrderTransition, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
-import { buildOutboxEvent, insertWithOutbox, outboxInsert, runStatements, type LocalWriteContext } from "./entity-write";
+import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext, type SqlStatement, type SqlValue } from "./entity-write";
 
 export type LocalWorkOrderInput = {
   organizationId: string;
@@ -59,42 +59,62 @@ function historyInsert(input: { id: string; organizationId: string; workOrderId:
   };
 }
 
-export async function createLocalWorkOrder(db: LocalDbExecutor, input: LocalWorkOrderInput, ctx: LocalWriteContext) {
+export type WorkOrderItemInput = {
+  type: string;
+  description: string;
+  productId?: string | null;
+  quantityThousandths: number;
+  unitPriceCents: number;
+  unitCostCents: number;
+};
+
+export type WorkOrderCreateSpec = LocalWorkOrderInput & {
+  status?: WorkOrderStatusValue;
+  items?: WorkOrderItemInput[];
+  totalCents?: number;
+  historyNote?: string | null;
+};
+
+// Statements for a new work order (row + items + initial history). Shared by createLocalWorkOrder and quote approval
+// so both paths commit in one batch. Outbox event is NOT included: the caller decides which event describes the write.
+export async function buildWorkOrderCreateStatements(db: LocalDbExecutor, input: WorkOrderCreateSpec, ctx: LocalWriteContext) {
   const now = ctx.now ?? new Date();
+  const nowIso = now.toISOString();
   const number = await nextLocalWorkOrderNumber(db, input.organizationId, ctx.deviceId, now);
-  const historyId = globalThis.crypto.randomUUID();
-  const status: WorkOrderStatusValue = "OPEN";
-
   const workOrderId = globalThis.crypto.randomUUID();
-  const { id, outboxEventId } = await insertWithOutbox(
-    db,
-    {
-      table: "work_orders",
-      entityType: "WorkOrder",
-      eventType: "WorkOrderCreated",
-      organizationId: input.organizationId,
-      id: workOrderId,
-      row: {
-        customer_id: input.customerId,
-        vehicle_id: input.vehicleId,
-        quote_id: input.quoteId ?? null,
-        number,
-        status,
-        entry_km: input.entryKm,
-        complaint: input.complaint ?? null,
-        entry_at: now.toISOString(),
-        expected_at: input.expectedAt ?? null,
-        total_cents: 0,
-      },
-      payload: { ...input, number, status, historyId },
-      extra: [
-        historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId, from: null, to: status, userId: input.userId, note: null, deviceId: ctx.deviceId, now: now.toISOString() }),
-      ],
-    },
-    { ...ctx, now },
-  );
+  const historyId = globalThis.crypto.randomUUID();
+  const status: WorkOrderStatusValue = input.status ?? "OPEN";
+  const items = input.items ?? [];
 
-  return { workOrderId: id, number, outboxEventId };
+  const statements: SqlStatement[] = [
+    {
+      sql: `INSERT INTO work_orders (id, organization_id, customer_id, vehicle_id, quote_id, number, status, entry_km, complaint, entry_at, expected_at, total_cents,
+              version, sync_status, device_id, created_by_device_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
+      params: [workOrderId, input.organizationId, input.customerId, input.vehicleId, input.quoteId ?? null, number, status, input.entryKm, input.complaint ?? null,
+        nowIso, input.expectedAt ?? null, input.totalCents ?? 0, ctx.deviceId, ctx.deviceId, nowIso, nowIso],
+    },
+    ...items.map((item) => ({
+      sql: `INSERT INTO work_order_items (id, organization_id, work_order_id, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents,
+              version, sync_status, device_id, created_by_device_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
+      params: [globalThis.crypto.randomUUID(), input.organizationId, workOrderId, item.type, item.description, item.productId ?? null, item.quantityThousandths,
+        item.unitPriceCents, item.unitCostCents, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
+    })),
+    historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId, from: null, to: status, userId: input.userId, note: input.historyNote ?? null, deviceId: ctx.deviceId, now: nowIso }),
+  ];
+  return { workOrderId, number, historyId, status, statements };
+}
+
+export async function createLocalWorkOrder(db: LocalDbExecutor, input: LocalWorkOrderInput, ctx: LocalWriteContext) {
+  const built = await buildWorkOrderCreateStatements(db, input, ctx);
+  const event = buildOutboxEvent(
+    { organizationId: input.organizationId, entityType: "WorkOrder", entityId: built.workOrderId, eventType: "WorkOrderCreated", operation: "CREATE",
+      payload: { ...input, id: built.workOrderId, number: built.number, status: built.status, historyId: built.historyId } },
+    ctx,
+  );
+  await runStatements(db, [...built.statements, outboxInsert(event)]);
+  return { workOrderId: built.workOrderId, number: built.number, outboxEventId: event.id };
 }
 
 export async function getLocalWorkOrder(db: LocalDbExecutor, organizationId: string, workOrderId: string) {
