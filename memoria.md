@@ -381,7 +381,7 @@ cl
 **Status da stack**
 
 - Stack 5 da Fase 2 concluida localmente.
-- Proximo passo: commit da Stack 5.
+- Commit: `6b59873 feat: add local sqlite schema foundation`.
 - Depois disso, proxima stack recomendada: expandir schema SQLite para motos/produtos/checklist/orcamentos/OS ou instalar prerequisitos Tauri para criar `apps/desktop`.
 
 ## Estamos aqui
@@ -401,8 +401,8 @@ Estado atual:
 - Stack 2 da Fase 2, contrato sync/outbox, esta concluida e commitada em `2e86674`.
 - Stack 3 da Fase 2, identidade de dispositivo, esta concluida e commitada em `0f6246a`.
 - Stack 4 verificou prerequisitos Tauri e encontrou bloqueio local: Rust/Cargo/MSVC ausentes.
-- Stack 5 da Fase 2, schema SQLite local minimo, esta concluida localmente e pronta para commit.
-- O proximo passo tecnico e commit da Stack 5.
+- Stack 5 da Fase 2, schema SQLite local minimo, esta concluida e commitada em `6b59873`.
+- O proximo passo tecnico e expandir schema SQLite para motos/produtos/checklist/orcamentos/OS ou instalar prerequisitos Tauri para criar `apps/desktop`.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
