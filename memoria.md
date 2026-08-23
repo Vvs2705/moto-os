@@ -384,6 +384,48 @@ cl
 - Commit: `6b59873 feat: add local sqlite schema foundation`.
 - Depois disso, proxima stack recomendada: expandir schema SQLite para motos/produtos/checklist/orcamentos/OS ou instalar prerequisitos Tauri para criar `apps/desktop`.
 
+### 2026-08-23 - Fase 2 / Stack 4 (conclusao): scaffold Tauri + bootstrap SQLite + instalador
+
+**O que foi feito**
+
+- Instalados Rust 1.98 (rustup) e Visual Studio Build Tools (MSVC 14.44, Windows SDK 10.0.26100).
+- Criado `apps/desktop` (Vite 8 + React 19 + TypeScript strict) com `src-tauri` (Tauri 2.11 + `tauri-plugin-sql` sqlite).
+- Criado `packages/database-local/src/bootstrap.ts` com `LocalDbExecutor`, `initializeLocalDatabase` e `ensureDeviceId`.
+- Adicionada tabela `app_settings` ao schema local; `device_id` persistido nela antes do vinculo ao tenant.
+- `packages/device` e `packages/sync` passaram a usar `globalThis.crypto.randomUUID()` (roda no Node e no WebView).
+- Root `tsconfig.json` exclui `apps` (desktop tem typecheck proprio).
+- Icones gerados com `npx tauri icon` a partir de `src-tauri/icon-source.svg`.
+- Capability minima (`core:default`, `sql:default`, `sql:allow-execute`) e CSP restrita.
+- Docs: `docs/offline-first-migration-plan.md` (Marco 5) documenta comandos, diretorio de dados e decisoes.
+
+**Como foi feito**
+
+- RED: `packages/database-local/src/bootstrap.test.ts` (schema + device_id persistente entre "reinicios").
+- GREEN: implementacao minima; `npm test -- --run packages` = 8 arquivos, 13 testes.
+- `cd apps/desktop && npm install && npm run typecheck && npx vite build`.
+- `npx tauri build` (primeiro build Rust ~4 min).
+
+**Por que foi feito**
+
+- Tauri era o bloqueio da Fase 2; com o toolchain instalado, o desktop passa a consumir os pacotes compartilhados sem duplicar regras.
+- O bootstrap abstrai o executor SQL para a mesma logica rodar em `node:sqlite` (teste) e `@tauri-apps/plugin-sql` (desktop).
+- `device_id` precisa existir antes do primeiro login; a linha em `devices` (com `organization_id`) sera criada no login online.
+
+**Validacao**
+
+- `npm test -- --run packages`: 13 testes passaram.
+- `npx tsc --noEmit` (raiz): passou. `npm run build` (Next): passou.
+- `apps/desktop`: `npm run typecheck` passou; `vite build` passou.
+- `npx tauri build`: passou; gerou `apps/desktop/src-tauri/target/release/bundle/nsis/CaioMotos_0.1.0_x64-setup.exe` (2.9 MB).
+- Runtime: executado `caio-motos-desktop.exe`; criado `%APPDATA%/br.com.caiomotos.desktop/oficina.db` com tabelas `app_settings, customers, devices, sync_outbox`; `device_id` identico apos segundo start (persistencia confirmada).
+- Instalador ainda NAO foi executado/instalado de ponta a ponta (apenas gerado).
+
+**Status da stack**
+
+- Stack 4 concluida. Commit: `ca39fb2 feat: add tauri desktop scaffold with local sqlite bootstrap`.
+- Branch de trabalho: `claude/caio-motos-mvp-resume-318084` (worktree `.claude/worktrees/caio-motos-mvp-resume-318084`), baseada em `67b4bdd` de `phase-2-desktop-offline-foundation`.
+- Proximo: Stack 6 - expandir schema SQLite (motos, produtos, checklist, orcamentos, OS) com estrategia de migracoes versionadas.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -400,9 +442,9 @@ Estado atual:
 - Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `a20c1be`.
 - Stack 2 da Fase 2, contrato sync/outbox, esta concluida e commitada em `2e86674`.
 - Stack 3 da Fase 2, identidade de dispositivo, esta concluida e commitada em `0f6246a`.
-- Stack 4 verificou prerequisitos Tauri e encontrou bloqueio local: Rust/Cargo/MSVC ausentes.
+- Stack 4 concluida: toolchain instalado, `apps/desktop` criado, instalador NSIS gerado (`ca39fb2`).
 - Stack 5 da Fase 2, schema SQLite local minimo, esta concluida e commitada em `6b59873`.
-- O proximo passo tecnico e expandir schema SQLite para motos/produtos/checklist/orcamentos/OS ou instalar prerequisitos Tauri para criar `apps/desktop`.
+- Proximo passo tecnico: Stack 6, expandir schema SQLite (motos/produtos/checklist/orcamentos/OS) com migracoes versionadas.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -443,13 +485,13 @@ Estado atual:
 ### Proxima fase - Tauri/SQLite
 
 - [x] Verificar documentacao atual oficial do Tauri antes de adicionar dependencias.
-- [ ] Definir estrutura `apps/desktop`.
-- [ ] Definir diretorio local de dados.
+- [x] Definir estrutura `apps/desktop`.
+- [x] Definir diretorio local de dados (app config dir do Tauri).
 - [x] Definir primeira base de SQLite local: `devices`, `sync_outbox`, `customers`.
 - [ ] Expandir SQLite local para motos/produtos/checklist/orcamentos/OS.
 - [ ] Definir estrategia de migracoes.
-- [ ] Criar device_id persistente.
-- [ ] Criar banco local e outbox persistente.
+- [x] Criar device_id persistente (`app_settings`).
+- [x] Criar banco local e outbox persistente (schema aplicado no boot).
 - [ ] Atualizar `memoria.md`.
 - [ ] Commitar a fase quando validada.
 
@@ -460,7 +502,7 @@ Estado atual:
 - Login offline ainda nao existe e deve usar armazenamento seguro do SO, nao localStorage.
 - IDs atuais usam `cuid()`; sync offline-first deve migrar para UUID sincronizavel.
 - Fotos hoje ficam em `public/uploads`; desktop deve usar app-data local e upload posterior.
-- Ainda nao existe instalador Windows `CaioMotos-Setup.exe`.
+- Instalador `CaioMotos_0.1.0_x64-setup.exe` e gerado mas ainda nao foi testado instalando de ponta a ponta; binario nao assinado.
 
 ## Regra operacional daqui em diante
 
