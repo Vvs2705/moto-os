@@ -192,6 +192,60 @@ Este arquivo e o checkpoint vivo do projeto. A cada stack ou fase concluida, atu
 - Commit: `a20c1be feat: extract shared domain rules`.
 - Proximo passo: commit da stack e inicio da Stack 2 (`packages/sync` / outbox contract).
 
+### 2026-08-23 - Fase 2 / Stack 2: contrato sync/outbox
+
+**O que foi feito**
+
+- Criado pacote `packages/sync`.
+- Criado catalogo de eventos sincronizaveis em `packages/sync/src/events.ts`.
+- Criado contrato puro de outbox em `packages/sync/src/outbox.ts`.
+- Criado export central em `packages/sync/src/index.ts`.
+- Criados testes para:
+  - eventos criticos P0;
+  - criacao de evento pendente;
+  - UUID de evento;
+  - `organizationId`;
+  - `deviceId`;
+  - payload;
+  - `attempts = 0`;
+  - `status = PENDING`;
+  - `lastError = null`;
+  - `syncedAt = null`;
+  - chave idempotente `device_id:event_id`.
+
+**Como foi feito**
+
+- Primeiro foram criados testes RED em `packages/sync/src/*.test.ts`.
+- RED confirmado com `npm test -- --run packages/sync/src`: falha por ausencia de `./events` e `./outbox`.
+- Depois foi criada a implementacao minima:
+  - `syncEventTypes`;
+  - `SyncEventType`;
+  - `OutboxOperation`;
+  - `OutboxStatus`;
+  - `OutboxEvent`;
+  - `CreateOutboxEventInput`;
+  - `makeIdempotencyKey`;
+  - `createOutboxEvent`.
+
+**Por que foi feito**
+
+- O offline-first exige que toda acao local concluida entre em uma fila persistente de sincronizacao.
+- Antes de criar SQLite/Tauri, precisamos de um contrato de eventos e idempotencia que possa ser usado pelo banco local e pela API cloud.
+- A chave `device_id:event_id` e a base para reenvio seguro sem duplicar pagamentos, estoque, caixa, financeiro e auditoria.
+
+**Validacao**
+
+- `npm test -- --run packages/sync/src`: passou, 2 arquivos e 3 testes.
+- `npm test -- --run packages`: passou, 5 arquivos e 10 testes.
+- `npx tsc --noEmit`: passou.
+- `npm run build`: passou.
+- O aviso de `outputFileTracingRoot` do Next continua existindo e ainda nao bloqueia.
+
+**Status da stack**
+
+- Stack 2 da Fase 2 concluida localmente.
+- Proximo passo: commit da Stack 2 e inicio da Stack 3 (`packages/device` / identidade de dispositivo).
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -206,7 +260,8 @@ Estado atual:
 - Fase 1 esta concluida.
 - Fase 2 foi iniciada.
 - Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `a20c1be`.
-- O proximo passo tecnico e executar a Stack 2: criar `packages/sync` com contrato de outbox e idempotencia.
+- Stack 2 da Fase 2, contrato sync/outbox, esta concluida localmente e pronta para commit.
+- O proximo passo tecnico e commit da Stack 2 e depois executar a Stack 3: criar `packages/device` com identidade persistente de dispositivo.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -226,13 +281,13 @@ Estado atual:
 
 ### Proxima stack - Sync/outbox
 
-- [ ] Criar `packages/sync`.
-- [ ] Definir tipos de eventos.
-- [ ] Definir contrato `OutboxEvent`.
-- [ ] Criar `createOutboxEvent`.
-- [ ] Criar `makeIdempotencyKey(deviceId, eventId)`.
-- [ ] Testar RED/GREEN.
-- [ ] Atualizar `memoria.md`.
+- [x] Criar `packages/sync`.
+- [x] Definir tipos de eventos.
+- [x] Definir contrato `OutboxEvent`.
+- [x] Criar `createOutboxEvent`.
+- [x] Criar `makeIdempotencyKey(deviceId, eventId)`.
+- [x] Testar RED/GREEN.
+- [x] Atualizar `memoria.md`.
 - [ ] Commitar a stack.
 
 ### Proxima stack - Device identity

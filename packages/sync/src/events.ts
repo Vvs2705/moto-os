@@ -1,0 +1,30 @@
+export const syncEventTypes = [
+  "CustomerCreated",
+  "CustomerUpdated",
+  "VehicleCreated",
+  "VehicleUpdated",
+  "ChecklistCompleted",
+  "QuoteCreated",
+  "QuoteVersionCreated",
+  "QuoteApproved",
+  "QuoteRejected",
+  "WorkOrderCreated",
+  "WorkOrderStatusChanged",
+  "StockReserved",
+  "StockMovementCreated",
+  "PaymentReceived",
+  "PaymentReversed",
+  "CashOpened",
+  "CashMovementCreated",
+  "CashClosed",
+  "AuditEventCreated",
+  "FileQueued",
+] as const;
+
+export type SyncEventType = (typeof syncEventTypes)[number];
+
+export const outboxOperations = ["CREATE", "UPDATE", "DELETE", "EVENT"] as const;
+export type OutboxOperation = (typeof outboxOperations)[number];
+
+export const outboxStatuses = ["PENDING", "SYNCING", "SYNCED", "ERROR"] as const;
+export type OutboxStatus = (typeof outboxStatuses)[number];

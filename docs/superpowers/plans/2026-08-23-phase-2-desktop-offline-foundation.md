@@ -81,21 +81,21 @@ Run: `npx tsc --noEmit` and `npm run build`.
 - Produces: `createOutboxEvent(input: CreateOutboxEventInput): OutboxEvent`
 - Produces: `makeIdempotencyKey(deviceId: string, eventId: string): string`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Test that `createOutboxEvent` creates a pending event with UUID, organization ID, device ID, payload, zero attempts and `device_id:event_id` idempotency key.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run: `npm test -- --run packages/sync/src/*.test.ts`
 
 Expected: FAIL because package files do not exist.
 
-- [ ] **Step 3: Implement minimal sync contract**
+- [x] **Step 3: Implement minimal sync contract**
 
 Create pure TypeScript event/outbox helpers without database access.
 
-- [ ] **Step 4: Run GREEN**
+- [x] **Step 4: Run GREEN**
 
 Run: `npm test -- --run packages/sync/src/*.test.ts`
 
