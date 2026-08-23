@@ -1,4 +1,4 @@
-import { localDatabaseSchema } from "./schema";
+import { localMigrations } from "./migrations";
 
 // Minimal async executor so the same bootstrap runs on node:sqlite (tests) and @tauri-apps/plugin-sql (desktop).
 export type LocalDbExecutor = {
@@ -7,7 +7,24 @@ export type LocalDbExecutor = {
 };
 
 export async function initializeLocalDatabase(db: LocalDbExecutor) {
-  await db.execute(localDatabaseSchema);
+  await db.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  )`);
+  const applied = new Set(
+    (await db.select<{ version: number }>("SELECT version FROM schema_migrations")).map((r) => r.version),
+  );
+
+  for (const migration of localMigrations) {
+    if (applied.has(migration.version)) continue;
+    await db.execute(migration.sql);
+    await db.execute("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)", [
+      migration.version,
+      migration.name,
+      new Date().toISOString(),
+    ]);
+  }
 }
 
 const DEVICE_ID_KEY = "device_id";
