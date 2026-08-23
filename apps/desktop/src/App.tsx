@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { createLocalCustomer, listLocalCustomers, listLocalMedia, type LocalCustomerRow, type LocalDbExecutor, type LocalMediaRow } from "../../../packages/database-local/src";
 import { saveLocalFile } from "./files";
 import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./auth";
+import { runDailyBackup } from "./backup";
 import { DEFAULT_API_BASE_URL, openLocalDb, type LocalBoot } from "./local-db";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
 
@@ -20,7 +21,10 @@ export function App() {
 
   useEffect(() => {
     openLocalDb()
-      .then(async (b) => setBoot({ status: "ready", boot: b, stored: await loadStoredAuth(b.db) }))
+      .then(async (b) => {
+        runDailyBackup(b.db).catch((error: unknown) => console.error("backup failed", error));
+        setBoot({ status: "ready", boot: b, stored: await loadStoredAuth(b.db) });
+      })
       .catch((error: unknown) => setBoot({ status: "error", message: errorMessage(error) }));
   }, []);
 

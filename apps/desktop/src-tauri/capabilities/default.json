@@ -11,6 +11,9 @@
     "fs:allow-write-file",
     "fs:allow-read-file",
     "fs:allow-exists",
+    "fs:allow-read-dir",
+    "fs:allow-remove",
+    "fs:scope-appconfig-recursive",
     "fs:scope-appdata-recursive"
   ]
 }
