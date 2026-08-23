@@ -593,6 +593,34 @@ cl
 - Stack 13 concluida (Fase 5 outbox: tabela, servico, retry, status, logs). Commit: `feat: add outbox push service with retry backoff and sync indicator`.
 - Proximo: Stack 14 - midia local (arquivo em app-data + metadata + `FileQueued`), depois Stack 15 - API cloud `POST /api/v1/sync/push`.
 
+### 2026-08-23 - Fase 2 / Stacks 14-15: midia local + API cloud de sync + teste de aceite E2E
+
+**O que foi feito**
+
+- Stack 14 `media.ts`: `registerLocalMedia` (metadata + `FileQueued`), `listLocalMedia`, `listLocalMediaPendingUpload`, `markLocalMediaUploaded`. Commit `1a36a07`.
+- Prisma: modelos `Device`, `SyncEvent` (sequence autoincrement = cursor, `idempotencyKey` unique, status APPLIED/REJECTED) e `Payment` (pagamento imutavel com `reversesPaymentId`). Migracao inicial `prisma/migrations/20260823000000_init` gerada por `prisma migrate diff`.
+- `lib/api-auth.ts`: token Bearer JWT de dispositivo (30 dias), `authenticateDevice` valida membership ativa + dispositivo nao revogado; `organization_id` sempre do token.
+- `POST /api/v1/auth/login`: credenciais + registro/upsert do dispositivo; retorna token e sessao.
+- `lib/sync/apply-event.ts`: handlers zod-validados para todos os eventos emitidos localmente (Customer/Vehicle/Product/WorkOrder/Status/Checklist/Quote/QuoteApproved/StockMovement/StockReserved/FinancialAccount/PaymentReceived/Reversed/CashOpened/Movement/Closed/FileQueued); cada evento aplicado grava `AuditLog sync.<EventType>`; conflitos (status divergente, conta ja paga, caixa fechado) => REJECTED com mensagem.
+- `POST /api/v1/sync/push`: um evento por transacao; `device_id:event_id` unico => reenvio devolve ACK sem reaplicar; rejeicoes ficam registradas.
+- `GET /api/v1/sync/pull?cursor=`: eventos APPLIED de outros dispositivos da mesma organizacao, `next_cursor`, `has_more`.
+- `outbox.ts`: ACK marca tambem entidades derivadas (OS/reservas/conta da aprovacao, conta do pagamento, etc.) como SYNCED — bug encontrado pelo E2E.
+- `tests/e2e/sync.e2e.test.ts` (+ `vitest.e2e.config.mts`, `npm run test:e2e`): cenario de aceite do prompt automatizado (login online, 14 operacoes offline, reinicio, push, reenvio idempotente, verificacao Postgres/auditoria/estoque/financeiro, pull).
+- Vitest unitario restrito a `packages/**` via `vitest.config.mts`.
+
+**Validacao**
+
+- Postgres local deste projeto: `docker compose -p caio-motos` com override de porta 5433 (5432 ocupada por outro projeto); `.env` local (gitignored) aponta para 5433. `prisma migrate deploy` + `npm run db:seed` OK.
+- `npm run test:e2e` contra `next dev -p 3077`: 5/5 passaram (14 eventos ACK, reenvio 14 ACK, zero duplicacao).
+- `npm test -- --run`: 40. `npx tsc --noEmit` OK. `npx next build` OK (rotas `/api/v1/*` presentes).
+- Obs.: `npm run build` falha em `prisma generate` apenas enquanto o dev server segura a DLL do engine; `node_modules` e resolvido do checkout pai (worktree nao tem o proprio).
+
+**Status**
+
+- Stack 15 concluida (Fase 6 push/pull; Fase 10 teste de aceite automatizado). Commit: `feat: add cloud sync API (device login, idempotent push, cursor pull) and e2e acceptance test`.
+- Pendente de Fase 6: `POST /api/v1/sync/files` (upload binario).
+- Proximo: Stack 16 - desktop: login online via API, token em armazenamento seguro do SO, sync automatico em background, indicador permanente e tela de diagnostico.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -619,7 +647,8 @@ Estado atual:
 - Stack 11 concluida: orcamentos locais com aprovacao manual atomica.
 - Stack 12 concluida: financeiro/caixa locais com eventos imutaveis e auditoria.
 - Stack 13 concluida: servico de outbox com retry/backoff e indicador.
-- Proximo passo tecnico: Stack 14, midia local; Stack 15, API cloud de sync.
+- Stacks 14-15 concluidas: midia local, API cloud push/pull idempotente, E2E de aceite verde.
+- Proximo passo tecnico: Stack 16, desktop conectado (login online, token seguro, sync automatico, indicador, diagnostico).
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
