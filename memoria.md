@@ -557,6 +557,25 @@ cl
 - Stack 11 concluida. Commit: `feat: add local quotes with atomic manual approval creating work order, reservations and receivable`.
 - Proximo: Stack 12 - financeiro e caixa locais (pagamento imutavel + estorno, sessao de caixa, movimentos, fechamento).
 
+### 2026-08-23 - Fase 2 / Stack 12: financeiro e caixa locais + auditoria
+
+**O que foi feito**
+
+- `audit.ts`: `auditInsert` (statement de auditoria imutavel para compor batches) e `listLocalAuditLogs`.
+- `finance.ts`: `createLocalFinancialAccount` (valida tipo/valor, audita), `receiveLocalPayment` (pagamento = evento imutavel em `payments`; conta vira PAID; auditoria; outbox `PaymentReceived`), `reverseLocalPayment` (estorno = pagamento negativo com `reverses_payment_id`; conta reabre; bloqueia estorno duplo/estorno de estorno; `PaymentReversed`), listagens.
+- `cash.ts`: `openLocalCash` (um caixa aberto por organizacao; `CashOpened` + auditoria), `createLocalCashMovement` (so com caixa aberto, valor != 0, `CashMovementCreated`), `getLocalCashExpectedCents`, `closeLocalCash` (esperado/diferenca, `CashClosed` + auditoria; caixa fechado nao recebe movimentos).
+- `packages/sync`: evento `FinancialAccountCreated`.
+
+**Validacao**
+
+- `npm test -- --run packages`: 34 testes. `npx tsc --noEmit` raiz OK; desktop typecheck OK.
+
+**Status**
+
+- Stack 12 concluida. Commit: `feat: add local finance (immutable payments with reversal) and cash sessions with audit`.
+- Fase 4 (persistencia local) coberta para clientes, motos, produtos, checklist, orcamento, OS, estoque, financeiro, caixa e auditoria. Falta midia/fotos (Fase 8).
+- Proximo: Stack 13 - servico de outbox (fila pendente, SYNCING/SYNCED/ERROR, retry com backoff, resumo para indicador).
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -581,7 +600,8 @@ Estado atual:
 - Stack 9 concluida: OS local com maquina de estados do dominio + checklist.
 - Stack 10 concluida: estoque local por ledger imutavel.
 - Stack 11 concluida: orcamentos locais com aprovacao manual atomica.
-- Proximo passo tecnico: Stack 12, financeiro e caixa locais.
+- Stack 12 concluida: financeiro/caixa locais com eventos imutaveis e auditoria.
+- Proximo passo tecnico: Stack 13, servico de outbox e resumo de sync.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
