@@ -426,6 +426,36 @@ cl
 - Branch de trabalho: `claude/caio-motos-mvp-resume-318084` (worktree `.claude/worktrees/caio-motos-mvp-resume-318084`), baseada em `67b4bdd` de `phase-2-desktop-offline-foundation`.
 - Proximo: Stack 6 - expandir schema SQLite (motos, produtos, checklist, orcamentos, OS) com estrategia de migracoes versionadas.
 
+### 2026-08-23 - Fase 2 / Stack 6: migracoes versionadas + schema SQLite P0 completo
+
+**O que foi feito**
+
+- Criado `packages/database-local/src/migrations.ts` com `localMigrations` (v1 `foundation`, v2 `p0-entities`).
+- `initializeLocalDatabase` agora cria `schema_migrations` e aplica apenas versoes pendentes, em ordem.
+- Schema P0 completo: `vehicles`, `products`, `quotes`, `quote_items`, `work_orders`, `work_order_items`, `work_order_status_history`, `checklist_entries`, `stock_movements`, `stock_reservations`, `financial_accounts`, `payments`, `cash_sessions`, `cash_movements`, `audit_logs`, `media`.
+- Entidades mutaveis: `version, sync_status, synced_at, device_id, created_by_device_id, deleted_at, created_at, updated_at`.
+- Eventos imutaveis (ledger): sem `updated_at/deleted_at`; `stock_movements.compensates_movement_id`, `payments.reverses_payment_id`, `cash_movements.corrects_movement_id` para compensacao.
+- Dinheiro em INTEGER centavos (`*_cents`); quantidades em INTEGER milesimos (`*_thousandths`).
+- `media` guarda `local_path`, `remote_url`, `upload_status`.
+
+**Como foi feito**
+
+- RED: `migrations.test.ts` (idempotencia da aplicacao, tabelas P0, colunas de sync).
+- GREEN: 15 testes em `npm test -- --run packages`.
+- `npx tsc --noEmit` raiz OK; `apps/desktop` typecheck + `vite build` OK.
+- `npx tauri build` OK; exe executado sobre o `oficina.db` v1 existente: `schema_migrations = [(1,foundation),(2,p0-entities)]`, 21 tabelas, `device_id` preservado.
+
+**Por que foi feito**
+
+- Fase 4 do prompt exige persistencia local de todas as entidades P0 e migracoes versionadas.
+- Ledger imutavel + compensacao atende "nunca editar saldo", "nunca apagar pagamento", "caixa fechado nao editavel".
+- Inteiros evitam erro de ponto flutuante em dinheiro/estoque no SQLite.
+
+**Status da stack**
+
+- Stack 6 concluida. Commit: `feat: add versioned local migrations with full p0 sqlite schema`.
+- Proximo: Stack 7 - repositorio local de clientes (CRUD offline + outbox na mesma transacao) como padrao para as demais entidades.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -444,7 +474,8 @@ Estado atual:
 - Stack 3 da Fase 2, identidade de dispositivo, esta concluida e commitada em `0f6246a`.
 - Stack 4 concluida: toolchain instalado, `apps/desktop` criado, instalador NSIS gerado (`ca39fb2`).
 - Stack 5 da Fase 2, schema SQLite local minimo, esta concluida e commitada em `6b59873`.
-- Proximo passo tecnico: Stack 6, expandir schema SQLite (motos/produtos/checklist/orcamentos/OS) com migracoes versionadas.
+- Stack 6 concluida: migracoes versionadas e schema P0 completo no SQLite local.
+- Proximo passo tecnico: Stack 7, repositorio local de clientes com outbox transacional (padrao para demais entidades).
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -488,8 +519,8 @@ Estado atual:
 - [x] Definir estrutura `apps/desktop`.
 - [x] Definir diretorio local de dados (app config dir do Tauri).
 - [x] Definir primeira base de SQLite local: `devices`, `sync_outbox`, `customers`.
-- [ ] Expandir SQLite local para motos/produtos/checklist/orcamentos/OS.
-- [ ] Definir estrategia de migracoes.
+- [x] Expandir SQLite local para todas as entidades P0.
+- [x] Definir estrategia de migracoes (`schema_migrations` + `localMigrations`).
 - [x] Criar device_id persistente (`app_settings`).
 - [x] Criar banco local e outbox persistente (schema aplicado no boot).
 - [ ] Atualizar `memoria.md`.
