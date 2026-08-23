@@ -541,6 +541,22 @@ cl
 - Stack 10 concluida. Commit: `feat: add local immutable stock ledger with reservations and work order consumption`.
 - Proximo: Stack 11 - orcamentos locais (versoes, itens, aprovacao manual imutavel, reserva de pecas).
 
+### 2026-08-23 - Fase 2 / Stack 11: orcamentos locais + aprovacao manual atomica
+
+**O que foi feito**
+
+- `work-orders.ts`: `buildWorkOrderCreateStatements` (OS + itens + historico como statements reutilizaveis; `createLocalWorkOrder` usa isso).
+- `quotes.ts`: `createLocalQuote` (DRAFT, itens versao 1, total em centavos por `lineTotalCents`, custo unitario do produto, validacao cliente/moto/produto, numero `ORC-AAAA-XXXX-000001`), `getLocalQuote`, `listLocalQuotes`, `listLocalQuoteItems`, `approveLocalQuote` (UM batch: congela orcamento APPROVED + OS APPROVED com itens e historico + reservas de PART + conta a receber; payload `QuoteApproved` carrega ids derivados para replay idempotente no servidor; reaprovacao bloqueada).
+
+**Validacao**
+
+- `npm test -- --run packages`: 31 testes. `npx tsc --noEmit` raiz OK; desktop typecheck OK.
+
+**Status**
+
+- Stack 11 concluida. Commit: `feat: add local quotes with atomic manual approval creating work order, reservations and receivable`.
+- Proximo: Stack 12 - financeiro e caixa locais (pagamento imutavel + estorno, sessao de caixa, movimentos, fechamento).
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -564,7 +580,8 @@ Estado atual:
 - Stack 8 concluida: motos e produtos locais com writer generico.
 - Stack 9 concluida: OS local com maquina de estados do dominio + checklist.
 - Stack 10 concluida: estoque local por ledger imutavel.
-- Proximo passo tecnico: Stack 11, orcamentos locais.
+- Stack 11 concluida: orcamentos locais com aprovacao manual atomica.
+- Proximo passo tecnico: Stack 12, financeiro e caixa locais.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
