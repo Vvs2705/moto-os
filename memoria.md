@@ -724,86 +724,37 @@ cl
 
 ## Estamos aqui
 
-Estamos na branch:
+Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), commit `fcead5f`, enviada ao GitHub.
 
-```text
-phase-2-desktop-offline-foundation
-```
+Estado consolidado (2026-08-23):
 
-Estado atual:
+- Fase 1 (analise/plano): concluida.
+- Fase 2 (desktop Tauri + SQLite + device_id): concluida — app instalavel `CaioMotos_0.1.0_x64-setup.exe` (NSIS, testado com instalacao silenciosa e app real).
+- Fase 3 (dominio compartilhado): concluida (`packages/domain`).
+- Fase 4 (persistencia local P0): concluida — clientes, motos, produtos, checklist, orcamentos, OS, estoque (ledger), financeiro, caixa, auditoria, midia em SQLite com migracoes versionadas.
+- Fase 5 (outbox): concluida — fila transacional, retry/backoff, status, erros.
+- Fase 6 (sync API): concluida — `POST /api/v1/auth/login`, `POST /api/v1/sync/push` (idempotente), `GET /api/v1/sync/pull` (cursor), `POST /api/v1/sync/files`.
+- Fase 7 (conflitos): concluida — versionamento otimista + `sync_conflicts` com resolucao explicita; servidor rejeita conflito com razao.
+- Fase 8 (arquivos offline): concluida — fotos em app-data + upload posterior validado de ponta a ponta.
+- Fase 9 (interface de sync): concluida — indicador permanente + tela de diagnostico (pendencias, erros, conflitos, sincronizar agora).
+- Fase 10 (testes): 45 unitarios + E2E de aceite (5/5, roteiro do prompt automatizado) + smoke de UI no app instalado (8/8).
+- Login offline seguro: concluido (token + hash PBKDF2 no Credential Manager, janela configuravel, revogacao no proximo contato online).
+- Backup local: concluido (VACUUM INTO diario, retencao 14, restore documentado).
+- Telas desktop P0: Clientes, Motos, Produtos/Estoque, Orcamentos, OS (transicoes/consumo/checklist/fotos), Financeiro, Caixa, Sincronizacao.
 
-- `main` esta commitada e enviada para GitHub.
-- Fase 1 esta concluida.
-- Fase 2 foi iniciada.
-- Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `a20c1be`.
-- Stack 2 da Fase 2, contrato sync/outbox, esta concluida e commitada em `2e86674`.
-- Stack 3 da Fase 2, identidade de dispositivo, esta concluida e commitada em `0f6246a`.
-- Stack 4 concluida: toolchain instalado, `apps/desktop` criado, instalador NSIS gerado (`ca39fb2`).
-- Stack 5 da Fase 2, schema SQLite local minimo, esta concluida e commitada em `6b59873`.
-- Stack 6 concluida: migracoes versionadas e schema P0 completo no SQLite local.
-- Stack 7 concluida: clientes offline com outbox transacional + UI minima no desktop.
-- Stack 8 concluida: motos e produtos locais com writer generico.
-- Stack 9 concluida: OS local com maquina de estados do dominio + checklist.
-- Stack 10 concluida: estoque local por ledger imutavel.
-- Stack 11 concluida: orcamentos locais com aprovacao manual atomica.
-- Stack 12 concluida: financeiro/caixa locais com eventos imutaveis e auditoria.
-- Stack 13 concluida: servico de outbox com retry/backoff e indicador.
-- Stacks 14-15 concluidas: midia local, API cloud push/pull idempotente, E2E de aceite verde.
-- Stack 16 concluida: desktop instalado com login online/offline, token no Credential Manager, sync automatico, indicador e diagnostico.
-- Stack 17 concluida: pull aplicado localmente com cursor e conflitos explicitos.
-- Stack 18 concluida: fotos offline com upload binario validado de ponta a ponta.
-- Stack 19 concluida: backup diario consistente com retencao.
-- Stacks 20-21 concluidas: docs completas e todas as telas P0 no desktop; transacoes locais agora rodam em conexao unica no Rust.
-- Proximo passo: merge na branch phase-2-desktop-offline-foundation.
-- A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
+Infra local de desenvolvimento nesta maquina:
 
-## O que falta fazer
+- Postgres deste projeto: container `caio-motos-db-1` na porta 5433 (`docker compose -p caio-motos -f docker-compose.yml -f <scratchpad>/compose.override.yml`), `.env` local aponta para 5433.
+- E2E: `DATABASE_URL=... E2E_BASE_URL=http://localhost:3077 npm run test:e2e` com `npx next dev -p 3077` ativo.
+- Scripts de teste do app instalado (CDP/WebView2) no scratchpad da sessao: `drive.mjs`, `photo.mjs`, `smoke.mjs`.
 
-### Stack/Fase atual - Fase 2: fundacao desktop/offline
+## O que falta fazer (proximas fases)
 
-- [x] Criar testes do pacote `packages/domain`.
-- [x] Ver testes falharem por ausencia da implementacao.
-- [x] Implementar regras puras:
-  - [x] OS transitions;
-  - [x] RBAC;
-  - [x] calculo de disponibilidade de estoque.
-- [x] Integrar `lib/workflow.ts` com o dominio compartilhado sem quebrar a API atual.
-- [x] Rodar `npm test`, `npx tsc --noEmit` e `npm run build`.
-- [x] Atualizar `memoria.md`.
-- [x] Commitar a stack de dominio.
-
-### Proxima stack - Sync/outbox
-
-- [x] Criar `packages/sync`.
-- [x] Definir tipos de eventos.
-- [x] Definir contrato `OutboxEvent`.
-- [x] Criar `createOutboxEvent`.
-- [x] Criar `makeIdempotencyKey(deviceId, eventId)`.
-- [x] Testar RED/GREEN.
-- [x] Atualizar `memoria.md`.
-- [x] Commitar a stack.
-
-### Proxima stack - Device identity
-
-- [x] Criar `packages/device`.
-- [x] Definir `DeviceRecord`.
-- [x] Criar `createDeviceRecord`.
-- [x] Testar UUID, `organizationId`, plataforma, nome, versao e revogacao.
-- [x] Atualizar `memoria.md`.
-- [x] Commitar a stack.
-
-### Proxima fase - Tauri/SQLite
-
-- [x] Verificar documentacao atual oficial do Tauri antes de adicionar dependencias.
-- [x] Definir estrutura `apps/desktop`.
-- [x] Definir diretorio local de dados (app config dir do Tauri).
-- [x] Definir primeira base de SQLite local: `devices`, `sync_outbox`, `customers`.
-- [x] Expandir SQLite local para todas as entidades P0.
-- [x] Definir estrategia de migracoes (`schema_migrations` + `localMigrations`).
-- [x] Criar device_id persistente (`app_settings`).
-- [x] Criar banco local e outbox persistente (schema aplicado no boot).
-- [ ] Atualizar `memoria.md`.
-- [ ] Commitar a fase quando validada.
+- [ ] Portar UX completa das telas web restantes (relatorios locais, edicao de cliente/moto/produto, versoes de orcamento alem da v1, reabertura de OS com log).
+- [ ] `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` (updates offline com merge otimista) — hoje so criacao offline.
+- [ ] Multiusuario no desktop (login offline por usuario alem do ultimo online).
+- [ ] Assinatura do binario + auto-update; object storage na nuvem; rate limiting nas rotas de sync.
+- [ ] Emissao fiscal/WhatsApp/consulta de placa (dependentes de internet, fora do P0).
 
 ## Riscos conhecidos
 
