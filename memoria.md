@@ -525,6 +525,22 @@ cl
 - Stack 9 concluida. Commit: `feat: add local work orders with domain-validated transitions and checklist events`.
 - Proximo: Stack 10 - estoque local (movimentos imutaveis, reservas, consumo em OS, saldo via `packages/domain`).
 
+### 2026-08-23 - Fase 2 / Stack 10: estoque local (ledger imutavel)
+
+**O que foi feito**
+
+- `stock.ts`: `createLocalStockMovement` (evento imutavel com sinal validado por tipo: PURCHASE/RETURN/WARRANTY positivos, WORK_ORDER_CONSUMPTION/POS_SALE/LOSS negativos; `compensates_movement_id` para correcoes), `reserveLocalStock` (`StockReserved`), `getLocalStockAvailability` (saldo = SUM(movimentos) - reservas ativas via `packages/domain`), `consumeLocalStockForWorkOrder` (espelha `consumePart` online: bloqueia estoque insuficiente, movimento negativo com custo do produto, libera reserva do orcamento).
+
+**Validacao**
+
+- `npm test -- --run packages`: 28 testes.
+- `npx tsc --noEmit` raiz OK.
+
+**Status**
+
+- Stack 10 concluida. Commit: `feat: add local immutable stock ledger with reservations and work order consumption`.
+- Proximo: Stack 11 - orcamentos locais (versoes, itens, aprovacao manual imutavel, reserva de pecas).
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -547,7 +563,8 @@ Estado atual:
 - Stack 7 concluida: clientes offline com outbox transacional + UI minima no desktop.
 - Stack 8 concluida: motos e produtos locais com writer generico.
 - Stack 9 concluida: OS local com maquina de estados do dominio + checklist.
-- Proximo passo tecnico: Stack 10, estoque local (ledger imutavel).
+- Stack 10 concluida: estoque local por ledger imutavel.
+- Proximo passo tecnico: Stack 11, orcamentos locais.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
