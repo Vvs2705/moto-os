@@ -684,6 +684,24 @@ cl
 - Stack 18 concluida. Commit: `feat: offline photos with queued binary upload to cloud`.
 - Proximo: Stack 19 - backup SQLite (diario, retencao, sem copia inconsistente) + docs de restore.
 
+### 2026-08-23 - Stack 19: backup local do SQLite
+
+**O que foi feito**
+
+- `packages/database-local/src/backup.ts`: politica pura (`backupFileName`, `isBackupDoneForDay`, `selectBackupsToDelete`).
+- `apps/desktop/src/backup.ts`: `runDailyBackup` no start do app — `VACUUM INTO` (snapshot consistente mesmo com o banco em uso) para `<AppConfig>/backups/backup-AAAA-MM-DD-HHMM.db`, 1x/dia, retencao 14.
+- Permissoes fs adicionais minimas: read-dir, remove, escopo appconfig.
+
+**Validacao**
+
+- App instalado: primeiro start criou `backups/backup-2026-08-23-1659.db`; `PRAGMA integrity_check = ok`; contagem de clientes correta.
+- 45 testes; typechecks e `tauri build` OK.
+
+**Status**
+
+- Stack 19 concluida. Commit: `feat: daily consistent sqlite backup with retention`.
+- Proximo: Stack 20 - documentacao (README + docs/ do prompt: offline-first, sync, conflicts, database, security; restore documentado) e consolidacao; depois telas restantes do desktop (motos, produtos, orcamento, OS, estoque, financeiro, caixa).
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -714,7 +732,8 @@ Estado atual:
 - Stack 16 concluida: desktop instalado com login online/offline, token no Credential Manager, sync automatico, indicador e diagnostico.
 - Stack 17 concluida: pull aplicado localmente com cursor e conflitos explicitos.
 - Stack 18 concluida: fotos offline com upload binario validado de ponta a ponta.
-- Proximo passo tecnico: Stack 19 backup SQLite, depois telas restantes no desktop.
+- Stack 19 concluida: backup diario consistente com retencao.
+- Proximo passo tecnico: Stack 20 documentacao; depois telas restantes do desktop.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
