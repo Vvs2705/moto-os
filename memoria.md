@@ -576,6 +576,23 @@ cl
 - Fase 4 (persistencia local) coberta para clientes, motos, produtos, checklist, orcamento, OS, estoque, financeiro, caixa e auditoria. Falta midia/fotos (Fase 8).
 - Proximo: Stack 13 - servico de outbox (fila pendente, SYNCING/SYNCED/ERROR, retry com backoff, resumo para indicador).
 
+### 2026-08-23 - Fase 2 / Stack 13: servico de outbox + indicador de sync
+
+**O que foi feito**
+
+- `packages/sync/src/status.ts`: `outboxBackoffMs` (5s dobrando ate 10min) e `formatSyncIndicator` (ONLINE — SINCRONIZADO / OFFLINE — N ALTERACOES PENDENTES / SINCRONIZANDO — x DE y / ERRO DE SINCRONIZACAO — n ITENS).
+- Migracao v3 `outbox-retry`: coluna `sync_outbox.next_retry_at` + indice.
+- `packages/database-local/src/outbox.ts`: `listPendingOutbox` (PENDING ou ERROR vencido, ordem de criacao, chave `device_id:event_id`), `SyncPushTransport` (interface `push(events) -> acks`), `pushLocalOutbox` (marca SYNCING, envia, ACK => SYNCED + `sync_status` da entidade; REJECTED => ERROR com backoff; falha de rede => volta PENDING com `last_error`), `getLocalSyncSummary`, `listLocalOutboxErrors`.
+
+**Validacao**
+
+- `npm test -- --run packages`: 39 testes. `npx tsc --noEmit` raiz OK; desktop typecheck OK.
+
+**Status**
+
+- Stack 13 concluida (Fase 5 outbox: tabela, servico, retry, status, logs). Commit: `feat: add outbox push service with retry backoff and sync indicator`.
+- Proximo: Stack 14 - midia local (arquivo em app-data + metadata + `FileQueued`), depois Stack 15 - API cloud `POST /api/v1/sync/push`.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -601,7 +618,8 @@ Estado atual:
 - Stack 10 concluida: estoque local por ledger imutavel.
 - Stack 11 concluida: orcamentos locais com aprovacao manual atomica.
 - Stack 12 concluida: financeiro/caixa locais com eventos imutaveis e auditoria.
-- Proximo passo tecnico: Stack 13, servico de outbox e resumo de sync.
+- Stack 13 concluida: servico de outbox com retry/backoff e indicador.
+- Proximo passo tecnico: Stack 14, midia local; Stack 15, API cloud de sync.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
