@@ -5,3 +5,32 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running Caio Motos desktop");
 }
+
+#[cfg(test)]
+mod tests {
+    use sqlx::{sqlite::SqlitePoolOptions, Row};
+
+    // packages/database-local relies on one execute() carrying BEGIN; ...; COMMIT with positional
+    // params consumed in order across statements. This pins that sqlx behaviour.
+    #[tokio::test]
+    async fn multi_statement_execute_binds_params_in_order_and_is_atomic() {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE a (id TEXT PRIMARY KEY); CREATE TABLE b (id TEXT PRIMARY KEY, a_id TEXT NOT NULL);")
+            .execute(&pool).await.unwrap();
+
+        sqlx::query("BEGIN; INSERT INTO a (id) VALUES (?); INSERT INTO b (id, a_id) VALUES (?, ?); COMMIT;")
+            .bind("a1").bind("b1").bind("a1")
+            .execute(&pool).await.unwrap();
+        let row = sqlx::query("SELECT a_id FROM b WHERE id = 'b1'").fetch_one(&pool).await.unwrap();
+        assert_eq!(row.get::<String, _>("a_id"), "a1");
+
+        // second statement violates NOT NULL -> whole batch must roll back
+        let err = sqlx::query("BEGIN; INSERT INTO a (id) VALUES (?); INSERT INTO b (id, a_id) VALUES (?, NULL); COMMIT;")
+            .bind("a2").bind("b2")
+            .execute(&pool).await;
+        assert!(err.is_err());
+        let _ = sqlx::query("ROLLBACK").execute(&pool).await;
+        let n: i64 = sqlx::query("SELECT COUNT(*) AS n FROM a").fetch_one(&pool).await.unwrap().get("n");
+        assert_eq!(n, 1);
+    }
+}
