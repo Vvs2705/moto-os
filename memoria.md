@@ -621,6 +621,31 @@ cl
 - Pendente de Fase 6: `POST /api/v1/sync/files` (upload binario).
 - Proximo: Stack 16 - desktop: login online via API, token em armazenamento seguro do SO, sync automatico em background, indicador permanente e tela de diagnostico.
 
+### 2026-08-23 - Fase 2 / Stack 16: desktop conectado (login online/offline, token seguro, sync automatico, indicador, diagnostico)
+
+**O que foi feito**
+
+- Rust (`src-tauri/src/lib.rs`): comandos `secret_set/secret_get/secret_delete` com crate `keyring` (Windows Credential Manager); CSP com `connect-src` para a API.
+- `apps/desktop/src/auth.ts`: `loginOnline` (POST `/api/v1/auth/login`, token no Credential Manager, hash PBKDF2-SHA256 210k da senha para verificacao offline — senha nunca armazenada; sessao nao sensivel em `app_settings.auth`; vincula device), `loginOffline` (exige login online previo, mesmo usuario, janela `offline_login_days` default 30, verifica hash), `getDeviceToken`.
+- `apps/desktop/src/sync.ts`: transporte HTTP com Bearer, `syncNow` drena a outbox em lotes, `readSyncState` com `formatSyncIndicator`.
+- `App.tsx`: tela de login (online/offline), header permanente com indicador (cor por estado), paginas Clientes e Sincronizacao (servidor, dispositivo, organizacao, pendentes/enviando/erros, ultima sync, ultimo erro, login online, expiracao do token, tabela de eventos com erro, botao Sincronizar agora); sync automatico a cada 30s e nos eventos online/offline. "Online" = servidor respondeu ao ultimo push.
+- `middleware.ts` (Next): CORS apenas em `/api/v1/*` para origens do Tauri (`http://tauri.localhost` etc.) + `API_CORS_ORIGINS`.
+- `tauri.conf.json`: `mainBinaryName: CaioMotos`.
+- Removida a tela provisoria de "vincular organizacao" (substituida pelo login online).
+
+**Validacao (app instalado, binario real)**
+
+- `CaioMotos_0.1.0_x64-setup.exe /S`: exit 0; instalado em `%LOCALAPPDATA%\CaioMotos`, atalho no Menu Iniciar, registrado em Apps e Recursos.
+- App dirigido via CDP do WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, script `drive.mjs` no scratchpad): login online OK -> cliente salvo -> "Sincronizar agora" -> indicador `ONLINE — SINCRONIZADO`; Postgres recebeu o cliente e `SyncEvent APPLIED`.
+- Com a API derrubada: senha errada rejeitada offline; login offline OK; cliente offline salvo com `PENDING` (1 na outbox); `app_settings` contem apenas `auth`(nao sensivel), `device_id`, `organization_id`.
+- Bug encontrado/corrigido no caminho: CORS bloqueava o WebView (origem `http://tauri.localhost`).
+- Obs.: para derrubar a API usei `taskkill node.exe` (matou todos os node do usuario); dev server precisa ser reiniciado para novos testes.
+
+**Status**
+
+- Stack 16 concluida (Fases 2, 9 e login offline). Commit: `feat: desktop online/offline login with OS credential store, background sync, indicator and diagnostics`.
+- Proximo: Stack 17 - pull aplicado localmente (cursor) + conflitos (Fase 7); Stack 18 - upload de arquivos (`/api/v1/sync/files`) + captura de fotos no desktop; Stack 19 - backup SQLite; depois portar telas restantes (motos, produtos, OS, orcamento, estoque, financeiro, caixa) para o desktop.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -648,7 +673,8 @@ Estado atual:
 - Stack 12 concluida: financeiro/caixa locais com eventos imutaveis e auditoria.
 - Stack 13 concluida: servico de outbox com retry/backoff e indicador.
 - Stacks 14-15 concluidas: midia local, API cloud push/pull idempotente, E2E de aceite verde.
-- Proximo passo tecnico: Stack 16, desktop conectado (login online, token seguro, sync automatico, indicador, diagnostico).
+- Stack 16 concluida: desktop instalado com login online/offline, token no Credential Manager, sync automatico, indicador e diagnostico.
+- Proximo passo tecnico: Stack 17 pull+conflitos, Stack 18 upload de arquivos, Stack 19 backup, depois telas restantes no desktop.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -703,10 +729,10 @@ Estado atual:
 
 - Vulnerabilidades altas no `npm audit`; correcao automatica exige upgrades breaking.
 - Build Next avisa sobre root inferido por lockfile externo em `C:\Users\VINICIUS`.
-- Login offline ainda nao existe e deve usar armazenamento seguro do SO, nao localStorage.
+- Login offline implementado (token + hash PBKDF2 no Credential Manager); revogacao remota acontece no proximo contato online (device.revokedAt => 403).
 - IDs atuais usam `cuid()`; sync offline-first deve migrar para UUID sincronizavel.
 - Fotos hoje ficam em `public/uploads`; desktop deve usar app-data local e upload posterior.
-- Instalador `CaioMotos_0.1.0_x64-setup.exe` e gerado mas ainda nao foi testado instalando de ponta a ponta; binario nao assinado.
+- Instalador NSIS testado (instalacao silenciosa + app real); binario nao assinado (SmartScreen pode alertar) — assinatura e auto-update sao roadmap.
 
 ## Regra operacional daqui em diante
 
