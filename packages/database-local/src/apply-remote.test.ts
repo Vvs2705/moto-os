@@ -1,0 +1,94 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import { makeNodeExecutor } from "../test/executor";
+import { applyRemoteChanges, listLocalSyncConflicts, pullRemoteChanges, type RemoteChange } from "./apply-remote";
+import { ensureDeviceId, initializeLocalDatabase } from "./bootstrap";
+import { createLocalCustomer } from "./customers";
+import { bindDeviceToOrganization } from "./devices";
+import { listPendingOutbox } from "./outbox";
+import { createLocalProduct } from "./products";
+import { approveLocalQuote, createLocalQuote } from "./quotes";
+import { getLocalStockAvailability } from "./stock";
+import { createLocalVehicle } from "./vehicles";
+import { changeLocalWorkOrderStatus, getLocalWorkOrder, listLocalWorkOrderHistory } from "./work-orders";
+
+async function device(name: string) {
+  const db = new DatabaseSync(":memory:");
+  const executor = makeNodeExecutor(db);
+  await initializeLocalDatabase(executor);
+  const deviceId = await ensureDeviceId(executor);
+  await bindDeviceToOrganization(executor, { deviceId, organizationId: "org-1", name, platform: "windows", appVersion: "0.1.0" });
+  return { db, executor, deviceId, ctx: { deviceId } };
+}
+
+// Turns device A's outbox into what the server would return from /pull for device B.
+async function outboxAsRemote(a: Awaited<ReturnType<typeof device>>, fromSequence = 1): Promise<RemoteChange[]> {
+  const events = await listPendingOutbox(a.executor, "org-1", new Date(), 1000);
+  return events.map((e, i) => ({ sequence: fromSequence + i, id: e.id, deviceId: e.deviceId, eventType: e.eventType, entityType: e.entityType, entityId: e.entityId, operation: e.operation, payload: e.payload, createdAt: e.createdAt }));
+}
+
+describe("applying remote changes locally", () => {
+  it("replays another device's events into the local database as SYNCED rows without new outbox entries", async () => {
+    const a = await device("A");
+    const b = await device("B");
+    const customer = await createLocalCustomer(a.executor, { organizationId: "org-1", name: "Cliente A" }, a.ctx);
+    const vehicle = await createLocalVehicle(a.executor, { organizationId: "org-1", customerId: customer.customerId, brand: "Honda", model: "Biz", currentKm: 10 }, a.ctx);
+    const product = await createLocalProduct(a.executor, { organizationId: "org-1", sku: "P1", name: "Peca", costCents: 100, priceCents: 200 }, a.ctx);
+    const quote = await createLocalQuote(a.executor, { organizationId: "org-1", customerId: customer.customerId, vehicleId: vehicle.vehicleId, userId: "u", items: [{ type: "PART", description: "Peca", productId: product.productId, quantityThousandths: 1000, unitPriceCents: 200 }] }, a.ctx);
+    const approval = await approveLocalQuote(a.executor, { organizationId: "org-1", quoteId: quote.quoteId, userId: "u", channel: "PRESENCIAL" }, a.ctx);
+    await changeLocalWorkOrderStatus(a.executor, { organizationId: "org-1", workOrderId: approval.workOrderId, to: "IN_PROGRESS", userId: "u" }, a.ctx);
+
+    const changes = await outboxAsRemote(a);
+    const result = await applyRemoteChanges(b.executor, "org-1", changes);
+    expect(result).toMatchObject({ applied: changes.length, conflicts: 0, skipped: 0 });
+
+    expect(b.db.prepare("SELECT name, sync_status FROM customers").all()).toEqual([{ name: "Cliente A", sync_status: "SYNCED" }]);
+    expect(await getLocalWorkOrder(b.executor, "org-1", approval.workOrderId)).toMatchObject({ status: "IN_PROGRESS", quote_id: quote.quoteId, sync_status: "SYNCED" });
+    expect((await listLocalWorkOrderHistory(b.executor, "org-1", approval.workOrderId)).map((h) => h.to_status)).toEqual(["APPROVED", "IN_PROGRESS"]);
+    expect(await getLocalStockAvailability(b.executor, "org-1", product.productId)).toMatchObject([{ reserved: 1000 }]);
+    expect(b.db.prepare("SELECT COUNT(*) AS n FROM sync_outbox").get()).toEqual({ n: 0 });
+
+    // replay is idempotent
+    expect(await applyRemoteChanges(b.executor, "org-1", changes)).toMatchObject({ applied: 0, skipped: changes.length, conflicts: 0 });
+  });
+
+  it("records a conflict instead of overwriting when a status change does not match the local state", async () => {
+    const a = await device("A");
+    const b = await device("B");
+    const customer = await createLocalCustomer(a.executor, { organizationId: "org-1", name: "C" }, a.ctx);
+    const vehicle = await createLocalVehicle(a.executor, { organizationId: "org-1", customerId: customer.customerId, brand: "H", model: "M" }, a.ctx);
+    const quote = await createLocalQuote(a.executor, { organizationId: "org-1", customerId: customer.customerId, vehicleId: vehicle.vehicleId, userId: "u", items: [{ type: "SERVICE", description: "S", quantityThousandths: 1000, unitPriceCents: 100 }] }, a.ctx);
+    const approval = await approveLocalQuote(a.executor, { organizationId: "org-1", quoteId: quote.quoteId, userId: "u", channel: "PRESENCIAL" }, a.ctx);
+    await applyRemoteChanges(b.executor, "org-1", await outboxAsRemote(a));
+
+    // B moves the OS locally; A (remote) moved it differently from the same starting point.
+    await changeLocalWorkOrderStatus(b.executor, { organizationId: "org-1", workOrderId: approval.workOrderId, to: "WAITING_PARTS", userId: "b" }, b.ctx);
+    b.db.exec("DELETE FROM sync_outbox");
+    await changeLocalWorkOrderStatus(a.executor, { organizationId: "org-1", workOrderId: approval.workOrderId, to: "IN_PROGRESS", userId: "a" }, a.ctx);
+    const remote = (await outboxAsRemote(a, 100)).filter((c) => c.eventType === "WorkOrderStatusChanged");
+
+    const result = await applyRemoteChanges(b.executor, "org-1", remote);
+    expect(result).toMatchObject({ applied: 0, conflicts: 1 });
+    expect(await getLocalWorkOrder(b.executor, "org-1", approval.workOrderId)).toMatchObject({ status: "WAITING_PARTS" });
+    const conflicts = await listLocalSyncConflicts(b.executor, "org-1");
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]).toMatchObject({ entity_type: "WorkOrder", entity_id: approval.workOrderId, event_type: "WorkOrderStatusChanged", status: "OPEN" });
+    expect(JSON.parse(conflicts[0].local_state)).toMatchObject({ status: "WAITING_PARTS" });
+  });
+
+  it("pull persists the cursor only after the whole batch is applied", async () => {
+    const a = await device("A");
+    const b = await device("B");
+    await createLocalCustomer(a.executor, { organizationId: "org-1", name: "X" }, a.ctx);
+    const changes = await outboxAsRemote(a, 41);
+    const calls: number[] = [];
+    const transport = { async pull(cursor: number) { calls.push(cursor); return cursor < 41 ? { changes, next_cursor: 41, has_more: false } : { changes: [], next_cursor: 41, has_more: false }; } };
+
+    const r1 = await pullRemoteChanges(b.executor, "org-1", transport);
+    expect(r1).toMatchObject({ applied: 1, cursor: 41 });
+    expect(b.db.prepare("SELECT value FROM app_settings WHERE key = 'sync_cursor'").get()).toEqual({ value: "41" });
+    const r2 = await pullRemoteChanges(b.executor, "org-1", transport);
+    expect(r2).toMatchObject({ applied: 0, cursor: 41 });
+    expect(calls).toEqual([0, 41]);
+  });
+});

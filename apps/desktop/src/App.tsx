@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { createLocalCustomer, listLocalCustomers, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
 import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./auth";
 import { DEFAULT_API_BASE_URL, openLocalDb, type LocalBoot } from "./local-db";
-import { listLocalOutboxErrors, readSyncState, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
+import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
 
 type Boot = { status: "loading" } | { status: "ready"; boot: LocalBoot; stored: StoredAuth | null } | { status: "error"; message: string };
 
@@ -175,7 +175,10 @@ function Customers({ db, deviceId, organizationId, onChanged }: { db: LocalDbExe
 
 function SyncDiagnostics({ db, deviceId, auth, state, onSyncNow }: { db: LocalDbExecutor; deviceId: string; auth: StoredAuth; state: SyncState | null; onSyncNow: () => void }) {
   const [errors, setErrors] = useState<Awaited<ReturnType<typeof listLocalOutboxErrors>>>([]);
-  useEffect(() => { void listLocalOutboxErrors(db, auth.session.organizationId).then(setErrors); }, [db, auth.session.organizationId, state]);
+  const [conflicts, setConflicts] = useState<Awaited<ReturnType<typeof listLocalSyncConflicts>>>([]);
+  const organizationId = auth.session.organizationId;
+  const reload = useCallback(() => Promise.all([listLocalOutboxErrors(db, organizationId).then(setErrors), listLocalSyncConflicts(db, organizationId).then(setConflicts)]), [db, organizationId]);
+  useEffect(() => { void reload(); }, [reload, state]);
 
   return (
     <>
@@ -193,6 +196,20 @@ function SyncDiagnostics({ db, deviceId, auth, state, onSyncNow }: { db: LocalDb
         <dt>Ãšltimo login online</dt><dd>{new Date(auth.lastOnlineLoginAt).toLocaleString()}</dd>
         <dt>Token expira em</dt><dd>{new Date(auth.tokenExpiresAt).toLocaleString()}</dd>
       </dl>
+      <h3>Conflitos de sincronização ({conflicts.length})</h3>
+      {conflicts.length === 0 ? <p>Nenhum.</p> : (
+        <table style={{ borderCollapse: "collapse", width: "100%" }}>
+          <thead><tr><th align="left">Evento remoto</th><th align="left">Entidade</th><th align="left">Motivo</th><th align="left">Ação</th></tr></thead>
+          <tbody>
+            {conflicts.map((c) => (
+              <tr key={c.id} style={{ borderTop: "1px solid #e2e8f0" }}>
+                <td>{c.event_type}</td><td>{c.entity_type} <code>{c.entity_id.slice(0, 8)}</code></td><td>{c.reason}</td>
+                <td><button style={styles.secondary} onClick={() => void resolveLocalSyncConflict(db, organizationId, c.id, "KEEP_LOCAL", "Mantido estado local pelo operador").then(reload)}>Manter local</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <h3>Eventos com erro</h3>
       {errors.length === 0 ? <p>Nenhum.</p> : (
         <table style={{ borderCollapse: "collapse", width: "100%" }}>

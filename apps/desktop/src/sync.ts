@@ -1,4 +1,4 @@
-import { getLocalSyncSummary, listLocalOutboxErrors, pushLocalOutbox, type LocalDbExecutor, type PendingOutboxEvent, type SyncPushAck } from "../../../packages/database-local/src";
+import { getLocalSyncSummary, listLocalOutboxErrors, listLocalSyncConflicts, pullRemoteChanges, pushLocalOutbox, resolveLocalSyncConflict, type LocalDbExecutor, type PendingOutboxEvent, type RemoteChange, type SyncPushAck } from "../../../packages/database-local/src";
 import { formatSyncIndicator, type SyncSummary } from "../../../packages/sync/src";
 import { getDeviceToken } from "./auth";
 
@@ -23,6 +23,21 @@ export function httpPushTransport(apiBaseUrl: string) {
   };
 }
 
+export function httpPullTransport(apiBaseUrl: string) {
+  return {
+    async pull(cursor: number): Promise<{ changes: RemoteChange[]; next_cursor: number; has_more: boolean }> {
+      const token = await getDeviceToken();
+      if (!token) throw new Error("Sem token de dispositivo; faça login online.");
+      const res = await fetch(`${apiBaseUrl}/api/v1/sync/pull?cursor=${cursor}`, { headers: { authorization: `Bearer ${token}` } });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `pull falhou (${res.status})`);
+      }
+      return res.json();
+    },
+  };
+}
+
 export type SyncState = SyncSummary & { indicator: string; lastError: string | null; lastRunAt: string | null };
 
 export async function readSyncState(db: LocalDbExecutor, organizationId: string, extra: { online: boolean; lastError: string | null; lastRunAt: string | null; batchTotal?: number }): Promise<SyncState> {
@@ -31,7 +46,7 @@ export async function readSyncState(db: LocalDbExecutor, organizationId: string,
   return { ...full, indicator: formatSyncIndicator(full), lastError: extra.lastError, lastRunAt: extra.lastRunAt };
 }
 
-// One sync pass: drains the outbox in batches until nothing is pending or a transport error occurs.
+// One sync pass: push (drain the outbox) then pull other devices' changes after the cursor.
 export async function syncNow(db: LocalDbExecutor, organizationId: string, apiBaseUrl: string) {
   const transport = httpPushTransport(apiBaseUrl);
   let acked = 0;
@@ -40,10 +55,15 @@ export async function syncNow(db: LocalDbExecutor, organizationId: string, apiBa
     const result = await pushLocalOutbox(db, organizationId, transport, { now: new Date(), limit: 100 });
     acked += result.acked;
     rejected += result.rejected;
-    if (result.transportError) return { acked, rejected, error: result.transportError };
+    if (result.transportError) return { acked, rejected, pulled: 0, conflicts: 0, error: result.transportError };
     if (result.pushed === 0 || result.acked === 0) break;
   }
-  return { acked, rejected, error: null as string | null };
+  try {
+    const pulled = await pullRemoteChanges(db, organizationId, httpPullTransport(apiBaseUrl));
+    return { acked, rejected, pulled: pulled.applied, conflicts: pulled.conflicts, error: null as string | null };
+  } catch (error) {
+    return { acked, rejected, pulled: 0, conflicts: 0, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
-export { listLocalOutboxErrors };
+export { listLocalOutboxErrors, listLocalSyncConflicts, resolveLocalSyncConflict };

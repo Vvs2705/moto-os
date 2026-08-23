@@ -320,4 +320,32 @@ export const localMigrations: LocalMigration[] = [
     sql: `ALTER TABLE sync_outbox ADD COLUMN next_retry_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_sync_outbox_retry ON sync_outbox (organization_id, status, next_retry_at);`,
   },
+  {
+    version: 4,
+    name: "sync-inbox-and-conflicts",
+    sql: `CREATE TABLE IF NOT EXISTS sync_inbox (
+  event_id TEXT PRIMARY KEY,
+  sequence INTEGER NOT NULL,
+  device_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_conflicts (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  remote_payload TEXT NOT NULL,
+  local_state TEXT,
+  status TEXT NOT NULL DEFAULT 'OPEN',
+  resolution_note TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_open ON sync_conflicts (organization_id, status, created_at);`,
+  },
 ];
