@@ -155,3 +155,31 @@ Create `apps/desktop` with Tauri/React/TypeScript wiring and no duplicated busin
 - [ ] **Step 3: Verify scaffold**
 
 Run the package tests, typecheck and Tauri build prerequisites check. Do not claim Windows installer readiness until `CaioMotos-Setup.exe` is generated and tested.
+
+### Task 5: Local SQLite Schema Foundation
+
+**Files:**
+- Create: `packages/database-local/src/schema.ts`
+- Create: `packages/database-local/src/schema.test.ts`
+- Create: `packages/database-local/src/index.ts`
+
+**Interfaces:**
+- Produces: `localDatabaseSchema: string`
+
+- [x] **Step 1: Write failing tests**
+
+Use `node:sqlite` `DatabaseSync(":memory:")` to apply the schema and insert a device, a customer and an outbox event.
+
+- [x] **Step 2: Run RED**
+
+Run: `npm test -- --run packages/database-local/src`
+
+Expected: FAIL because `./schema` does not exist.
+
+- [x] **Step 3: Implement minimal SQLite schema**
+
+Create `devices`, `sync_outbox` and `customers` tables with offline-first metadata and indexes.
+
+- [x] **Step 4: Run GREEN and app verification**
+
+Run: `npm test -- --run packages/database-local/src`, `npm test -- --run packages`, `npx tsc --noEmit` and `npm run build`.

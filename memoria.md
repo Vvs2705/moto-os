@@ -344,6 +344,46 @@ cl
 
 - Proximo passo tecnico enquanto isso: seguir com SQLite schema/migracoes locais em TypeScript puro, ou instalar prerequisitos e entao criar `apps/desktop`.
 
+### 2026-08-23 - Fase 2 / Stack 5: schema SQLite local minimo
+
+**O que foi feito**
+
+- Criado pacote `packages/database-local`.
+- Criado `localDatabaseSchema` com tabelas iniciais:
+  - `devices`;
+  - `sync_outbox`;
+  - `customers`.
+- Criados indices para outbox pendente e consultas/sync de clientes.
+- Criado teste com SQLite em memoria usando `node:sqlite`.
+
+**Como foi feito**
+
+- Primeiro foi verificado que o Node local disponibiliza `node:sqlite` com `DatabaseSync`.
+- Criado teste RED em `packages/database-local/src/schema.test.ts`.
+- RED confirmado com `npm test -- --run packages/database-local/src`: falha por ausencia de `./schema`.
+- Implementado SQL minimo em `packages/database-local/src/schema.ts`.
+- Criado export em `packages/database-local/src/index.ts`.
+
+**Por que foi feito**
+
+- Como Tauri build esta bloqueado por falta de Rust/Cargo/MSVC, a melhor continuidade e preparar a persistencia local SQLite em TypeScript puro.
+- O banco local e a fonte persistente real do offline-first, nao cache.
+- `devices`, `sync_outbox` e `customers` sao a base para salvar localmente e sincronizar depois.
+
+**Validacao**
+
+- `npm test -- --run packages/database-local/src`: passou, 1 arquivo e 1 teste.
+- `npm test -- --run packages`: passou, 7 arquivos e 12 testes.
+- `npx tsc --noEmit`: passou.
+- `npm run build`: passou.
+- O aviso de `outputFileTracingRoot` do Next continua existindo e ainda nao bloqueia.
+
+**Status da stack**
+
+- Stack 5 da Fase 2 concluida localmente.
+- Proximo passo: commit da Stack 5.
+- Depois disso, proxima stack recomendada: expandir schema SQLite para motos/produtos/checklist/orcamentos/OS ou instalar prerequisitos Tauri para criar `apps/desktop`.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -361,7 +401,8 @@ Estado atual:
 - Stack 2 da Fase 2, contrato sync/outbox, esta concluida e commitada em `2e86674`.
 - Stack 3 da Fase 2, identidade de dispositivo, esta concluida e commitada em `0f6246a`.
 - Stack 4 verificou prerequisitos Tauri e encontrou bloqueio local: Rust/Cargo/MSVC ausentes.
-- O proximo passo tecnico e instalar prerequisitos Tauri ou seguir com SQLite local em TypeScript puro enquanto o ambiente desktop e preparado.
+- Stack 5 da Fase 2, schema SQLite local minimo, esta concluida localmente e pronta para commit.
+- O proximo passo tecnico e commit da Stack 5.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -404,7 +445,9 @@ Estado atual:
 - [x] Verificar documentacao atual oficial do Tauri antes de adicionar dependencias.
 - [ ] Definir estrutura `apps/desktop`.
 - [ ] Definir diretorio local de dados.
-- [ ] Definir estrategia de SQLite/migracoes.
+- [x] Definir primeira base de SQLite local: `devices`, `sync_outbox`, `customers`.
+- [ ] Expandir SQLite local para motos/produtos/checklist/orcamentos/OS.
+- [ ] Definir estrategia de migracoes.
 - [ ] Criar device_id persistente.
 - [ ] Criar banco local e outbox persistente.
 - [ ] Atualizar `memoria.md`.
