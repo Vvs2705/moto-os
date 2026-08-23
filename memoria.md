@@ -646,6 +646,25 @@ cl
 - Stack 16 concluida (Fases 2, 9 e login offline). Commit: `feat: desktop online/offline login with OS credential store, background sync, indicator and diagnostics`.
 - Proximo: Stack 17 - pull aplicado localmente (cursor) + conflitos (Fase 7); Stack 18 - upload de arquivos (`/api/v1/sync/files`) + captura de fotos no desktop; Stack 19 - backup SQLite; depois portar telas restantes (motos, produtos, OS, orcamento, estoque, financeiro, caixa) para o desktop.
 
+### 2026-08-23 - Fase 7 / Stack 17: pull aplicado localmente + conflitos explicitos
+
+**O que foi feito**
+
+- Migracao v4: `sync_inbox` (eventos remotos ja aplicados, idempotencia do pull) e `sync_conflicts` (evento remoto, motivo, payload remoto, estado local, status OPEN/KEEP_LOCAL/ACKNOWLEDGED).
+- `apply-remote.ts`: `applyRemoteChanges` (espelho SQLite dos handlers do servidor; criacoes `INSERT OR IGNORE`; transicoes de OS/orcamento/conta verificam estado local e registram conflito em vez de sobrescrever; dispositivo remoto registrado em `devices`), `pullRemoteChanges` (cursor em `app_settings.sync_cursor` persistido so apos aplicar o lote), `listLocalSyncConflicts`, `resolveLocalSyncConflict`.
+- Desktop: `syncNow` = push + pull; tela de diagnostico lista conflitos com acao "Manter local".
+- Correcao: 3 arquivos tinham bytes cp1252 inseridos por edits Python sem `encoding="utf-8"`; reparados (commit `fix: restore utf-8 ...`). Regra: toda edicao via Python usa `io.open(..., encoding="utf-8")`.
+
+**Validacao**
+
+- `npm test -- --run`: 43 testes (replay entre dois dispositivos, idempotencia do replay, conflito de status registrado sem sobrescrever, cursor so apos lote).
+- `npx tsc --noEmit` OK; desktop typecheck OK.
+
+**Status**
+
+- Stack 17 concluida. Commit: `feat: apply pulled remote changes locally with cursor and explicit conflicts`.
+- Proximo: Stack 18 - upload de arquivos (`POST /api/v1/sync/files`) + captura de fotos no desktop (arquivo em app-data); Stack 19 - backup SQLite diario com retencao.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -674,7 +693,8 @@ Estado atual:
 - Stack 13 concluida: servico de outbox com retry/backoff e indicador.
 - Stacks 14-15 concluidas: midia local, API cloud push/pull idempotente, E2E de aceite verde.
 - Stack 16 concluida: desktop instalado com login online/offline, token no Credential Manager, sync automatico, indicador e diagnostico.
-- Proximo passo tecnico: Stack 17 pull+conflitos, Stack 18 upload de arquivos, Stack 19 backup, depois telas restantes no desktop.
+- Stack 17 concluida: pull aplicado localmente com cursor e conflitos explicitos.
+- Proximo passo tecnico: Stack 18 upload de arquivos/fotos, Stack 19 backup, depois telas restantes no desktop.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
