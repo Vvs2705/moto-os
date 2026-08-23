@@ -112,21 +112,21 @@ Expected: PASS.
 - Produces: `DeviceRecord`
 - Produces: `createDeviceRecord(input: CreateDeviceRecordInput): DeviceRecord`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Test UUID creation, organization ID preservation, platform/name/app version fields, and empty `revokedAt`.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run: `npm test -- --run packages/device/src/device.test.ts`
 
 Expected: FAIL because package files do not exist.
 
-- [ ] **Step 3: Implement minimal device contract**
+- [x] **Step 3: Implement minimal device contract**
 
 Use `crypto.randomUUID()` and ISO timestamps.
 
-- [ ] **Step 4: Run GREEN**
+- [x] **Step 4: Run GREEN**
 
 Run: `npm test -- --run packages/device/src/device.test.ts`
 

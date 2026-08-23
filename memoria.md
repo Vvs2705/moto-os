@@ -247,6 +247,48 @@ Este arquivo e o checkpoint vivo do projeto. A cada stack ou fase concluida, atu
 - Commit: `2e86674 feat: add sync outbox contract`.
 - Proximo passo: commit da Stack 2 e inicio da Stack 3 (`packages/device` / identidade de dispositivo).
 
+### 2026-08-23 - Fase 2 / Stack 3: identidade de dispositivo
+
+**O que foi feito**
+
+- Criado pacote `packages/device`.
+- Criado contrato `DeviceRecord`.
+- Criada funcao `createDeviceRecord`.
+- Criado export central em `packages/device/src/index.ts`.
+- Criado teste para:
+  - UUID do dispositivo;
+  - `organizationId`;
+  - nome do dispositivo;
+  - plataforma;
+  - versao do app;
+  - `lastSeenAt`;
+  - `createdAt`;
+  - `revokedAt = null`.
+
+**Como foi feito**
+
+- Primeiro foi criado teste RED em `packages/device/src/device.test.ts`.
+- RED confirmado com `npm test -- --run packages/device/src`: falha por ausencia de `./device`.
+- Depois foi criada a implementacao minima com `randomUUID()` e timestamp ISO.
+
+**Por que foi feito**
+
+- Cada instalacao desktop precisa ter uma identidade persistente para compor eventos da outbox, idempotencia, auditoria e revogacao futura.
+- O contrato puro permite implementar depois a persistencia real em SQLite/Tauri sem prender a regra ao banco ou ao runtime.
+
+**Validacao**
+
+- `npm test -- --run packages/device/src`: passou, 1 arquivo e 1 teste.
+- `npm test -- --run packages`: passou, 6 arquivos e 11 testes.
+- `npx tsc --noEmit`: passou.
+- `npm run build`: passou.
+- O aviso de `outputFileTracingRoot` do Next continua existindo e ainda nao bloqueia.
+
+**Status da stack**
+
+- Stack 3 da Fase 2 concluida localmente.
+- Proximo passo: commit da Stack 3 e decisao da Stack 4: scaffold Tauri/SQLite.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -262,7 +304,8 @@ Estado atual:
 - Fase 2 foi iniciada.
 - Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `a20c1be`.
 - Stack 2 da Fase 2, contrato sync/outbox, esta concluida e commitada em `2e86674`.
-- O proximo passo tecnico e executar a Stack 3: criar `packages/device` com identidade persistente de dispositivo.
+- Stack 3 da Fase 2, identidade de dispositivo, esta concluida localmente e pronta para commit.
+- O proximo passo tecnico e commit da Stack 3 e depois preparar a Stack 4: scaffold Tauri/SQLite.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -293,11 +336,11 @@ Estado atual:
 
 ### Proxima stack - Device identity
 
-- [ ] Criar `packages/device`.
-- [ ] Definir `DeviceRecord`.
-- [ ] Criar `createDeviceRecord`.
-- [ ] Testar UUID, `organizationId`, plataforma, nome, versao e revogacao.
-- [ ] Atualizar `memoria.md`.
+- [x] Criar `packages/device`.
+- [x] Definir `DeviceRecord`.
+- [x] Criar `createDeviceRecord`.
+- [x] Testar UUID, `organizationId`, plataforma, nome, versao e revogacao.
+- [x] Atualizar `memoria.md`.
 - [ ] Commitar a stack.
 
 ### Proxima fase - Tauri/SQLite
