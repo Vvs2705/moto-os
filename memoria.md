@@ -290,6 +290,60 @@ Este arquivo e o checkpoint vivo do projeto. A cada stack ou fase concluida, atu
 - Commit: `0f6246a feat: add device identity contract`.
 - Proximo passo: commit da Stack 3 e decisao da Stack 4: scaffold Tauri/SQLite.
 
+### 2026-08-23 - Fase 2 / Stack 4: prerequisitos Tauri verificados
+
+**O que foi feito**
+
+- Verificada a documentacao oficial atual do Tauri v2 para criacao de projeto, prerequisitos Windows e instalador Windows.
+- Checado ambiente local para Rust, Cargo e MSVC.
+
+**Como foi feito**
+
+- Consulta a documentacao oficial do Tauri v2:
+  - `https://v2.tauri.app/start/prerequisites/`;
+  - `https://v2.tauri.app/start/create-project/`;
+  - `https://v2.tauri.app/distribute/windows-installer/`.
+- Comandos locais executados:
+  - `rustc --version`;
+  - `cargo --version`;
+  - `where cl`;
+  - `winget --version`;
+  - `Get-Command cl -ErrorAction SilentlyContinue`.
+
+**Por que foi feito**
+
+- O plano exige verificar requisitos atuais do Tauri antes de adicionar dependencias.
+- Nao podemos afirmar que o desktop/instalador esta validado sem toolchain Rust/MSVC funcionando.
+
+**Resultado**
+
+- `winget` existe: `v1.29.290`.
+- `rustc` nao esta instalado/disponivel no PATH.
+- `cargo` nao esta instalado/disponivel no PATH.
+- `cl`/MSVC nao esta disponivel no PATH.
+- WebView2 normalmente ja vem no Windows 10 1803+ segundo a documentacao, mas ainda nao foi validado por build Tauri.
+
+**Status da stack**
+
+- Stack 4 esta bloqueada para build/instalador por falta de prerequisitos locais.
+- Comandos provaveis para destravar:
+
+```powershell
+winget install --id Rustlang.Rustup -e
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e
+```
+
+- Durante a instalacao do Visual Studio Build Tools, selecionar `Desktop development with C++`.
+- Depois de instalar, abrir novo terminal e validar:
+
+```powershell
+rustc --version
+cargo --version
+cl
+```
+
+- Proximo passo tecnico enquanto isso: seguir com SQLite schema/migracoes locais em TypeScript puro, ou instalar prerequisitos e entao criar `apps/desktop`.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -306,7 +360,8 @@ Estado atual:
 - Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `a20c1be`.
 - Stack 2 da Fase 2, contrato sync/outbox, esta concluida e commitada em `2e86674`.
 - Stack 3 da Fase 2, identidade de dispositivo, esta concluida e commitada em `0f6246a`.
-- O proximo passo tecnico e preparar a Stack 4: scaffold Tauri/SQLite.
+- Stack 4 verificou prerequisitos Tauri e encontrou bloqueio local: Rust/Cargo/MSVC ausentes.
+- O proximo passo tecnico e instalar prerequisitos Tauri ou seguir com SQLite local em TypeScript puro enquanto o ambiente desktop e preparado.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -346,7 +401,7 @@ Estado atual:
 
 ### Proxima fase - Tauri/SQLite
 
-- [ ] Verificar documentacao atual oficial do Tauri antes de adicionar dependencias.
+- [x] Verificar documentacao atual oficial do Tauri antes de adicionar dependencias.
 - [ ] Definir estrutura `apps/desktop`.
 - [ ] Definir diretorio local de dados.
 - [ ] Definir estrategia de SQLite/migracoes.

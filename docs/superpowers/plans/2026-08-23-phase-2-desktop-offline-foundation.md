@@ -142,9 +142,11 @@ Expected: PASS.
 - Consumes: domain, sync and device package contracts.
 - Produces: documented desktop scaffold command and local data directory convention.
 
-- [ ] **Step 1: Verify current Tauri requirements**
+- [x] **Step 1: Verify current Tauri requirements**
 
 Use official Tauri documentation before adding dependencies.
+
+Result on 2026-08-23: official Tauri v2 docs confirm Windows requires Microsoft C++ Build Tools, WebView2 and Rust. This machine has `winget`, but `rustc`, `cargo` and `cl` are not currently available in PATH, so Tauri build/installer validation is blocked until prerequisites are installed.
 
 - [ ] **Step 2: Add scaffold only after packages pass**
 
