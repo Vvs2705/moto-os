@@ -314,4 +314,10 @@ CREATE INDEX IF NOT EXISTS idx_media_org_entity ON media (organization_id, entit
 export const localMigrations: LocalMigration[] = [
   { version: 1, name: "foundation", sql: localDatabaseSchema },
   { version: 2, name: "p0-entities", sql: p0Schema },
+  {
+    version: 3,
+    name: "outbox-retry",
+    sql: `ALTER TABLE sync_outbox ADD COLUMN next_retry_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_sync_outbox_retry ON sync_outbox (organization_id, status, next_retry_at);`,
+  },
 ];
