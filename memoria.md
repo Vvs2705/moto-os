@@ -456,6 +456,34 @@ cl
 - Stack 6 concluida. Commit: `feat: add versioned local migrations with full p0 sqlite schema`.
 - Proximo: Stack 7 - repositorio local de clientes (CRUD offline + outbox na mesma transacao) como padrao para as demais entidades.
 
+### 2026-08-23 - Fase 2 / Stack 7: repositorio local de clientes + outbox transacional
+
+**O que foi feito**
+
+- `packages/database-local/src/transaction.ts`: `runAtomically` monta UM `execute` multi-statement `BEGIN; ...; COMMIT;` (pool do `tauri-plugin-sql` impede BEGIN/COMMIT em chamadas separadas).
+- `packages/database-local/src/devices.ts`: `bindDeviceToOrganization` (upsert da linha `devices` com `organization_id`).
+- `packages/database-local/src/customers.ts`: `createLocalCustomer` (cliente + evento `CustomerCreated` na outbox na mesma transacao) e `listLocalCustomers` (filtrado por tenant).
+- `packages/database-local/test/executor.ts`: executor `node:sqlite` que distribui params entre statements, espelhando o sqlx.
+- `packages/device`: `createDeviceRecord` inalterado; vinculo usa id de `app_settings`.
+- Desktop: tela de vinculo provisorio da organizacao (`app_settings.organization_id`) + formulario/lista de clientes offline.
+- `src-tauri` ganhou teste Rust (`cargo test`) pinando o comportamento do sqlx: params em ordem entre statements e rollback ao falhar.
+
+**Validacao**
+
+- `npm test -- --run packages`: 18 testes (atomicidade, isolamento de tenant, rollback).
+- `npx tsc --noEmit` raiz OK; `apps/desktop` typecheck OK; `npx tauri build` OK.
+- `cargo test --release` em `apps/desktop/src-tauri`: 1 passed.
+
+**Decisoes**
+
+- Vinculo de organizacao e provisorio (digitado) ate existir login online/offline (fase auth); nao envia nada para nuvem.
+- Padrao para as proximas entidades: `create*` = linhas da entidade + outbox em `runAtomically`; `list*` sempre com `organization_id`.
+
+**Status**
+
+- Stack 7 concluida. Commit: `feat: add local customers repository with transactional outbox`.
+- Proximo: Stack 8 - repositorios locais de motos e produtos (mesmo padrao), depois OS/orcamento.
+
 ## Estamos aqui
 
 Estamos na branch:
@@ -475,7 +503,8 @@ Estado atual:
 - Stack 4 concluida: toolchain instalado, `apps/desktop` criado, instalador NSIS gerado (`ca39fb2`).
 - Stack 5 da Fase 2, schema SQLite local minimo, esta concluida e commitada em `6b59873`.
 - Stack 6 concluida: migracoes versionadas e schema P0 completo no SQLite local.
-- Proximo passo tecnico: Stack 7, repositorio local de clientes com outbox transacional (padrao para demais entidades).
+- Stack 7 concluida: clientes offline com outbox transacional + UI minima no desktop.
+- Proximo passo tecnico: Stack 8, repositorios locais de motos e produtos.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
