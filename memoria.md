@@ -287,6 +287,7 @@ Este arquivo e o checkpoint vivo do projeto. A cada stack ou fase concluida, atu
 **Status da stack**
 
 - Stack 3 da Fase 2 concluida localmente.
+- Commit: `0f6246a feat: add device identity contract`.
 - Proximo passo: commit da Stack 3 e decisao da Stack 4: scaffold Tauri/SQLite.
 
 ## Estamos aqui
@@ -304,8 +305,8 @@ Estado atual:
 - Fase 2 foi iniciada.
 - Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `a20c1be`.
 - Stack 2 da Fase 2, contrato sync/outbox, esta concluida e commitada em `2e86674`.
-- Stack 3 da Fase 2, identidade de dispositivo, esta concluida localmente e pronta para commit.
-- O proximo passo tecnico e commit da Stack 3 e depois preparar a Stack 4: scaffold Tauri/SQLite.
+- Stack 3 da Fase 2, identidade de dispositivo, esta concluida e commitada em `0f6246a`.
+- O proximo passo tecnico e preparar a Stack 4: scaffold Tauri/SQLite.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
 ## O que falta fazer
@@ -341,7 +342,7 @@ Estado atual:
 - [x] Criar `createDeviceRecord`.
 - [x] Testar UUID, `organizationId`, plataforma, nome, versao e revogacao.
 - [x] Atualizar `memoria.md`.
-- [ ] Commitar a stack.
+- [x] Commitar a stack.
 
 ### Proxima fase - Tauri/SQLite
 
