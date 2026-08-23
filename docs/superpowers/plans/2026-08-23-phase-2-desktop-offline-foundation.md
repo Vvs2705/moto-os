@@ -148,7 +148,7 @@ Use official Tauri documentation before adding dependencies.
 
 Result on 2026-08-23: official Tauri v2 docs confirm Windows requires Microsoft C++ Build Tools, WebView2 and Rust. This machine has `winget`, but `rustc`, `cargo` and `cl` are not currently available in PATH, so Tauri build/installer validation is blocked until prerequisites are installed.
 
-- [ ] **Step 2: Add scaffold only after packages pass**
+- [x] **Step 2: Add scaffold only after packages pass**
 
 Create `apps/desktop` with Tauri/React/TypeScript wiring and no duplicated business rules.
 

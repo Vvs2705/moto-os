@@ -150,6 +150,16 @@ registro de evento na outbox
 - Manter permissao minima do Tauri.
 - Gerar instalador `CaioMotos-Setup.exe` apenas depois dos testes P0.
 
+**Scaffold realizado (2026-08-23):**
+
+- Local: `apps/desktop` (Vite + React + TypeScript strict; `src-tauri` com Tauri 2 + `tauri-plugin-sql` sqlite).
+- Instalar/rodar: `cd apps/desktop && npm install && npm run tauri dev`.
+- Instalador: `npm run tauri build` gera NSIS em `apps/desktop/src-tauri/target/release/bundle/nsis/`.
+- Banco local: `sqlite:oficina.db` no app config dir do Tauri (Windows: `%APPDATA%/br.com.caiomotos.desktop/oficina.db`).
+- Schema e `device_id` persistente vem de `packages/database-local` (`initializeLocalDatabase`, `ensureDeviceId`); regras de negocio vem de `packages/domain` por import relativo, sem duplicacao.
+- `device_id` fica em `app_settings` antes do vinculo ao tenant; a linha em `devices` (com `organization_id`) e criada no primeiro login online.
+- Capability `default.json`: apenas `core:default` + `sql:default` + `sql:allow-execute`; CSP restrita.
+
 ### Marco 6: sincronizacao cloud
 
 - Criar API TypeScript separada ou modulo dedicado para sync.

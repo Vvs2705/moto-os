@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+const randomUUID = () => globalThis.crypto.randomUUID();
 import type { OutboxOperation, OutboxStatus, SyncEventType } from "./events";
 
 export type JsonPayload = Record<string, unknown> | unknown[];

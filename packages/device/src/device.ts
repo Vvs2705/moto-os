@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+const randomUUID = () => globalThis.crypto.randomUUID();
 
 export type DevicePlatform = "windows" | "macos" | "linux" | "android" | "ios" | "web" | "unknown";
 
