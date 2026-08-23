@@ -3,6 +3,8 @@ export const syncEventTypes = [
   "CustomerUpdated",
   "VehicleCreated",
   "VehicleUpdated",
+  "ProductCreated",
+  "ProductUpdated",
   "ChecklistCompleted",
   "QuoteCreated",
   "QuoteVersionCreated",

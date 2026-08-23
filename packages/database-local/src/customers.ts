@@ -1,6 +1,5 @@
-import { createOutboxEvent } from "../../sync/src";
 import type { LocalDbExecutor } from "./bootstrap";
-import { runAtomically } from "./transaction";
+import { insertWithOutbox, type LocalWriteContext } from "./entity-write";
 
 export type LocalCustomerInput = {
   organizationId: string;
@@ -14,8 +13,6 @@ export type LocalCustomerInput = {
   notes?: string | null;
   marketingConsent?: boolean;
 };
-
-export type LocalWriteContext = { deviceId: string; now?: Date };
 
 export type LocalCustomerRow = {
   id: string;
@@ -36,39 +33,30 @@ export type LocalCustomerRow = {
 };
 
 export async function createLocalCustomer(db: LocalDbExecutor, input: LocalCustomerInput, ctx: LocalWriteContext) {
-  const now = ctx.now ?? new Date();
-  const customerId = globalThis.crypto.randomUUID();
-  const payload = { ...input, id: customerId, marketingConsent: input.marketingConsent ?? false };
-  const event = createOutboxEvent({
-    organizationId: input.organizationId,
-    deviceId: ctx.deviceId,
-    eventType: "CustomerCreated",
-    entityType: "Customer",
-    entityId: customerId,
-    operation: "CREATE",
-    payload,
-    now,
-  });
-
-  await runAtomically(
+  const marketingConsent = input.marketingConsent ?? false;
+  const { id, outboxEventId } = await insertWithOutbox(
     db,
-    [
-      `INSERT INTO customers (id, organization_id, name, document, phone, whatsapp, email, address, city, notes, marketing_consent,
-         version, sync_status, device_id, created_by_device_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
-      `INSERT INTO sync_outbox (id, organization_id, device_id, event_type, entity_type, entity_id, operation, payload, created_at, attempts, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'PENDING')`,
-    ],
-    [
-      customerId, input.organizationId, input.name, input.document ?? null, input.phone ?? null, input.whatsapp ?? null,
-      input.email ?? null, input.address ?? null, input.city ?? null, input.notes ?? null, payload.marketingConsent ? 1 : 0,
-      ctx.deviceId, ctx.deviceId, now.toISOString(), now.toISOString(),
-      event.id, event.organizationId, event.deviceId, event.eventType, event.entityType, event.entityId, event.operation,
-      JSON.stringify(event.payload), event.createdAt,
-    ],
+    {
+      table: "customers",
+      entityType: "Customer",
+      eventType: "CustomerCreated",
+      organizationId: input.organizationId,
+      row: {
+        name: input.name,
+        document: input.document ?? null,
+        phone: input.phone ?? null,
+        whatsapp: input.whatsapp ?? null,
+        email: input.email ?? null,
+        address: input.address ?? null,
+        city: input.city ?? null,
+        notes: input.notes ?? null,
+        marketing_consent: marketingConsent ? 1 : 0,
+      },
+      payload: { ...input, marketingConsent },
+    },
+    ctx,
   );
-
-  return { customerId, outboxEventId: event.id };
+  return { customerId: id, outboxEventId };
 }
 
 export function listLocalCustomers(db: LocalDbExecutor, organizationId: string) {
