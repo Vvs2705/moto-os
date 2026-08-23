@@ -6,3 +6,4 @@ tsconfig.tsbuildinfo
 .DS_Store
 public/uploads/*
 !public/uploads/.gitkeep
+.worktrees/
