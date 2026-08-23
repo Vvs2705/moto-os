@@ -15,3 +15,4 @@ export * from "./audit";
 export * from "./finance";
 export * from "./cash";
 export * from "./outbox";
+export * from "./media";
