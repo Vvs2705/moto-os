@@ -1,0 +1,68 @@
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { authenticateDevice, jsonError } from "@/lib/api-auth";
+import { db } from "@/lib/db";
+import { applySyncEvent } from "@/lib/sync/apply-event";
+
+const eventSchema = z.object({
+  id: z.string().uuid(),
+  deviceId: z.string().uuid(),
+  organizationId: z.string(),
+  eventType: z.string().min(1).max(64),
+  entityType: z.string().min(1).max(64),
+  entityId: z.string().min(1),
+  operation: z.enum(["CREATE", "UPDATE", "DELETE", "EVENT"]),
+  payload: z.unknown(),
+  createdAt: z.string().datetime(),
+  idempotencyKey: z.string().min(1),
+});
+const bodySchema = z.object({ events: z.array(eventSchema).min(1).max(200) });
+
+type Ack = { id: string; status: "ACK" } | { id: string; status: "REJECTED"; error: string };
+
+// POST /api/v1/sync/push — applies each event exactly once (device_id:event_id) inside its own transaction.
+export async function POST(request: Request) {
+  try {
+    const session = await authenticateDevice(request);
+    const { events } = bodySchema.parse(await request.json());
+    const acks: Ack[] = [];
+
+    for (const event of events) {
+      if (event.deviceId !== session.deviceId || event.organizationId !== session.organizationId || event.idempotencyKey !== `${event.deviceId}:${event.id}`) {
+        acks.push({ id: event.id, status: "REJECTED", error: "Evento não pertence a este dispositivo/organização." });
+        continue;
+      }
+
+      const seen = await db.syncEvent.findUnique({ where: { idempotencyKey: event.idempotencyKey } });
+      if (seen) {
+        acks.push(seen.status === "APPLIED" ? { id: event.id, status: "ACK" } : { id: event.id, status: "REJECTED", error: seen.error ?? "Evento rejeitado anteriormente." });
+        continue;
+      }
+
+      const record = {
+        organizationId: session.organizationId, deviceId: session.deviceId, eventId: event.id, idempotencyKey: event.idempotencyKey, eventType: event.eventType,
+        entityType: event.entityType, entityId: event.entityId, operation: event.operation, payload: (event.payload ?? null) as Prisma.InputJsonValue, createdAt: new Date(event.createdAt),
+      };
+      try {
+        await db.$transaction(async (tx) => {
+          await applySyncEvent(tx, event, { organizationId: session.organizationId, deviceId: session.deviceId, userId: session.userId });
+          await tx.syncEvent.create({ data: { ...record, status: "APPLIED" } });
+        });
+        acks.push({ id: event.id, status: "ACK" });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // Unique-key race: another request applied it first — idempotent ACK.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target).includes("idempotencyKey")) {
+          acks.push({ id: event.id, status: "ACK" });
+          continue;
+        }
+        await db.syncEvent.create({ data: { ...record, status: "REJECTED", error: message.slice(0, 1000) } }).catch(() => undefined);
+        acks.push({ id: event.id, status: "REJECTED", error: message });
+      }
+    }
+
+    return Response.json({ acks });
+  } catch (error) {
+    return jsonError(error);
+  }
+}

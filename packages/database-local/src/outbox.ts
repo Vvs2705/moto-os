@@ -48,6 +48,32 @@ const entityTables: Record<string, string> = {
   CashSession: "cash_sessions", CashMovement: "cash_movements", Media: "media",
 };
 
+// Composite events create/update rows beyond their own entity; those must be confirmed on ACK as well.
+function derivedEntities(event: PendingOutboxEvent): Array<{ table: string; id: string }> {
+  const p = event.payload as Record<string, unknown>;
+  switch (event.eventType) {
+    case "QuoteApproved": {
+      const wo = p.workOrder as { id: string } | undefined;
+      const reservations = (p.reservations as Array<{ id: string }> | undefined) ?? [];
+      const receivable = p.receivable as { id: string } | undefined;
+      return [
+        ...(wo ? [{ table: "work_orders", id: wo.id }] : []),
+        ...reservations.map((r) => ({ table: "stock_reservations", id: r.id })),
+        ...(receivable ? [{ table: "financial_accounts", id: receivable.id }] : []),
+      ];
+    }
+    case "PaymentReceived":
+    case "PaymentReversed":
+      return typeof p.accountId === "string" ? [{ table: "financial_accounts", id: p.accountId }] : [];
+    case "WorkOrderStatusChanged":
+      return [{ table: "work_orders", id: event.entityId }];
+    case "CashClosed":
+      return [{ table: "cash_sessions", id: event.entityId }];
+    default:
+      return [];
+  }
+}
+
 export type PushOutboxResult = { pushed: number; acked: number; rejected: number; transportError?: string };
 
 // Push loop step: claim a batch (SYNCING), send it, then persist per-event outcome. SYNCED only after server ACK.
@@ -81,7 +107,10 @@ export async function pushLocalOutbox(db: LocalDbExecutor, organizationId: strin
       acked += 1;
       await db.execute("UPDATE sync_outbox SET status = 'SYNCED', synced_at = ?, attempts = attempts + 1, last_error = NULL WHERE id = ?", [nowIso, event.id]);
       const table = entityTables[event.entityType];
-      if (table) await db.execute(`UPDATE ${table} SET sync_status = 'SYNCED', synced_at = ? WHERE id = ? AND organization_id = ?`, [nowIso, event.entityId, organizationId]);
+      const targets = [...(table ? [{ table, id: event.entityId }] : []), ...derivedEntities(event)];
+      for (const t of targets) {
+        await db.execute(`UPDATE ${t.table} SET sync_status = 'SYNCED', synced_at = ? WHERE id = ? AND organization_id = ?`, [nowIso, t.id, organizationId]);
+      }
     } else {
       rejected += 1;
       const error = ack?.status === "REJECTED" ? ack.error : "no acknowledgement from server";

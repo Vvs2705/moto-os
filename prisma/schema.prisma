@@ -105,6 +105,9 @@ model Organization {
   auditLogs       AuditLog[]
   checklistEntries ChecklistEntry[]
   media           Media[]
+  devices         Device[]
+  syncEvents      SyncEvent[]
+  payments        Payment[]
 }
 
 model User {
@@ -393,6 +396,7 @@ model FinancialAccount {
   updatedAt      DateTime @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   customer       Customer? @relation(fields: [customerId], references: [id])
+  payments       Payment[]
   @@index([organizationId, type, status, dueDate])
 }
 
@@ -454,4 +458,60 @@ model Media {
   createdAt      DateTime @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   @@index([organizationId, entityType, entityId, createdAt])
+}
+
+enum SyncEventStatus {
+  APPLIED
+  REJECTED
+}
+
+model Device {
+  id             String   @id
+  organizationId String
+  name           String
+  platform       String
+  appVersion     String
+  lastSeenAt     DateTime @default(now())
+  revokedAt      DateTime?
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  syncEvents     SyncEvent[]
+  @@index([organizationId])
+}
+
+model SyncEvent {
+  id             String   @id @default(cuid())
+  sequence       Int      @unique @default(autoincrement())
+  organizationId String
+  deviceId       String
+  eventId        String
+  idempotencyKey String   @unique
+  eventType      String
+  entityType     String
+  entityId       String
+  operation      String
+  payload        Json
+  status         SyncEventStatus
+  error          String?
+  createdAt      DateTime
+  receivedAt     DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device         Device @relation(fields: [deviceId], references: [id])
+  @@index([organizationId, sequence])
+  @@index([organizationId, entityType, entityId])
+}
+
+model Payment {
+  id                 String   @id
+  organizationId     String
+  financialAccountId String
+  amount             Decimal  @db.Decimal(14,2)
+  method             String
+  reversesPaymentId  String?
+  userId             String
+  note               String?
+  createdAt          DateTime @default(now())
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  financialAccount   FinancialAccount @relation(fields: [financialAccountId], references: [id])
+  @@index([organizationId, financialAccountId, createdAt])
 }
