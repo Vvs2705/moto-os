@@ -189,7 +189,7 @@ Este arquivo e o checkpoint vivo do projeto. A cada stack ou fase concluida, atu
 **Status da stack**
 
 - Stack 1 da Fase 2 concluida.
-- Commit: `4c05f0c feat: extract shared domain rules`.
+- Commit: `a20c1be feat: extract shared domain rules`.
 - Proximo passo: commit da stack e inicio da Stack 2 (`packages/sync` / outbox contract).
 
 ## Estamos aqui
@@ -205,7 +205,7 @@ Estado atual:
 - `main` esta commitada e enviada para GitHub.
 - Fase 1 esta concluida.
 - Fase 2 foi iniciada.
-- Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `4c05f0c`.
+- Stack 1 da Fase 2, dominio compartilhado, esta concluida e commitada em `a20c1be`.
 - O proximo passo tecnico e executar a Stack 2: criar `packages/sync` com contrato de outbox e idempotencia.
 - A partir deste ponto, este arquivo `memoria.md` deve ser atualizado ao final de cada stack/fase antes de seguir.
 
