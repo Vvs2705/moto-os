@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { partNatureLabels, partNatures, requiresPartAuthorization, type PartNature } from "../../../packages/domain/src";
+import { partNatureLabels, partNatures, requiresPartAuthorization, statusLabel, type PartNature } from "../../../packages/domain/src";
 import { IconAlert, IconInbox } from "./icons";
 
 export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -22,6 +22,25 @@ export function parseThousandths(text: string): number {
 
 export const centsToInput = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
 
+// --- Disciplina de preenchimento (evita símbolo especial que quebra QA) ---
+// Campo de valor inteiro (KM, ano digitado): só dígitos.
+export const onlyDigits = (text: string, maxLen = 9) => text.replace(/\D/g, "").slice(0, maxLen);
+// Valor decimal em reais/quantidade: dígitos + a PRIMEIRA vírgula (o parse* cuida do resto).
+export const decimalInput = (text: string) => {
+  const cleaned = text.replace(/[^\d,]/g, "");
+  const i = cleaned.indexOf(",");
+  return i === -1 ? cleaned : cleaned.slice(0, i + 1) + cleaned.slice(i + 1).replace(/,/g, "");
+};
+// Placa BR (ABC1D23): só letra/dígito, maiúsculo, no máximo 7.
+export const plateInput = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7);
+// Texto livre limpo: letras (com acento), dígitos, espaço, ponto e hífen — remove @#$%<>{} etc.
+export const cleanText = (text: string) => text.replace(/[^\p{L}\p{N} .,'\-]/gu, "");
+// Anos para o seletor de modelo: do próximo ano até 1970 (motos mais antigas são raras no balcão).
+export const modelYears = (): number[] => {
+  const top = new Date().getFullYear() + 1;
+  return Array.from({ length: top - 1969 }, (_, i) => top - i);
+};
+
 export type PageContext = { organizationId: string; userId: string; deviceId: string };
 
 /** Selo do estado de sincronização de uma linha. */
@@ -31,7 +50,7 @@ export function SyncBadge({ status }: { status: string }) {
   return <span className={`badge ${cls}`} title={`Sincronização: ${label}`}>{label}</span>;
 }
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, kind }: { status: string; kind?: "quote" }) {
   const map: Record<string, string> = {
     OPEN: "badge-info", DIAGNOSIS: "badge-info", QUOTE: "badge-info", WAITING_APPROVAL: "badge-pending",
     WAITING_PARTS: "badge-pending", APPROVED: "badge-accent", IN_PROGRESS: "badge-accent", PAUSED: "badge-pending",
@@ -39,7 +58,7 @@ export function StatusBadge({ status }: { status: string }) {
     DRAFT: "badge-mute", SENT: "badge-info", REJECTED: "badge-error", EXPIRED: "badge-mute",
     PAID: "badge-ok",
   };
-  return <span className={`badge ${map[status] ?? "badge-mute"}`}>{status}</span>;
+  return <span className={`badge ${map[status] ?? "badge-mute"}`}>{statusLabel(status, kind)}</span>;
 }
 
 /** Selo da natureza da peça (CDC art. 21/70). Não-original ganha destaque próprio — nunca o fallback mudo. */

@@ -4,6 +4,7 @@ import {
   type LocalDbExecutor, type LocalFinancialAccountRow, type LocalPaymentRow,
 } from "../../../../packages/database-local/src";
 import { IconCheck, IconPlus, IconRotate } from "../icons";
+import { paymentMethodLabel } from "../../../../packages/domain/src";
 import { EmptyState, ErrorLine, PageHead, StatusBadge, SyncBadge, errorMessage, money, parseCents, type PageContext } from "../ui";
 
 const methods = ["PIX", "DINHEIRO", "CARTAO_DEBITO", "CARTAO_CREDITO"] as const;
@@ -57,7 +58,7 @@ export function FinancePage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: 
         <span className="spacer" />
         <span className="mute-2" style={{ fontSize: 11.5 }}>Receber com</span>
         <select className="select input-w-md" value={method} onChange={(e) => setMethod(e.target.value)}>
-          {methods.map((m) => <option key={m} value={m}>{m.replace("_", " ")}</option>)}
+          {methods.map((m) => <option key={m} value={m}>{paymentMethodLabel(m)}</option>)}
         </select>
       </form>
 
@@ -69,7 +70,7 @@ export function FinancePage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: 
         ) : (
           <div className="table-wrap">
             <table className="tbl">
-              <thead><tr><th>Descrição</th><th>Tipo</th><th className="t-right">Valor</th><th>Vencimento</th><th>Status</th><th>Sync</th><th /></tr></thead>
+              <thead><tr><th>Descrição</th><th>Tipo</th><th className="t-right">Valor</th><th>Vencimento</th><th>Status</th><th>Sinc.</th><th /></tr></thead>
               <tbody>
                 {accounts.map((a) => {
                   const list = payments.get(a.id) ?? [];

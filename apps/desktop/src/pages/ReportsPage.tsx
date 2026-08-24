@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { getLocalReport, type LocalDbExecutor, type LocalReport } from "../../../../packages/database-local/src";
+import { statusLabel } from "../../../../packages/domain/src";
 import { IconChart, IconTrend } from "../icons";
 import { EmptyState, ErrorLine, PageHead, errorMessage, money, qty, type PageContext } from "../ui";
 
@@ -84,7 +85,7 @@ export function ReportsPage({ db, ctx }: { db: LocalDbExecutor; ctx: PageContext
                 {statuses.length === 0 ? <EmptyState title="Nenhuma OS no período" /> : statuses.map(([status, n]) => (
                   <div key={status} className="col" style={{ gap: 5 }}>
                     <div className="row" style={{ justifyContent: "space-between" }}>
-                      <span style={{ fontSize: 12.5 }}>{status}</span>
+                      <span style={{ fontSize: 12.5 }}>{statusLabel(status)}</span>
                       <strong className="num">{n}</strong>
                     </div>
                     <div className="bar-track"><div className="bar-fill" style={{ width: `${(n / maxStatus) * 100}%` }} /></div>

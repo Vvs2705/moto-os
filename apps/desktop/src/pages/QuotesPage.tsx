@@ -177,13 +177,13 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
         ) : (
           <div className="table-wrap">
             <table className="tbl">
-              <thead><tr><th>Número</th><th>Cliente</th><th>Status</th><th>Versão</th><th className="t-right">Total</th><th>Sync</th><th /></tr></thead>
+              <thead><tr><th>Número</th><th>Cliente</th><th>Status</th><th>Versão</th><th className="t-right">Total</th><th>Sinc.</th><th /></tr></thead>
               <tbody>
                 {quotes.map((q) => (
                   <tr key={q.id}>
                     <td className="t-strong num">{q.number}</td>
                     <td className="muted">{customerName(q.customer_id)}</td>
-                    <td><StatusBadge status={q.status} /></td>
+                    <td><StatusBadge status={q.status} kind="quote" /></td>
                     <td className="num mute-2">v{q.current_version}{q.approved_version ? ` · aprovada v${q.approved_version}` : ""}</td>
                     <td className="t-right num t-strong">{money(q.total_cents)}</td>
                     <td><SyncBadge status={q.sync_status} /></td>

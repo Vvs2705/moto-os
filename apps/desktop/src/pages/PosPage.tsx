@@ -218,7 +218,7 @@ export function PosPage({ db, ctx, version, onChanged }: { db: LocalDbExecutor; 
         ) : (
           <div className="table-wrap">
             <table className="tbl">
-              <thead><tr><th>Número</th><th>Quando</th><th>Pagamento</th><th className="t-right">Total</th><th>Sync</th></tr></thead>
+              <thead><tr><th>Número</th><th>Quando</th><th>Pagamento</th><th className="t-right">Total</th><th>Sinc.</th></tr></thead>
               <tbody>
                 {sales.map((s) => (
                   <tr key={s.id}>

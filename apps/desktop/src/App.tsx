@@ -17,7 +17,7 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
-import { EmptyState, ErrorLine, PageHead, SyncBadge, errorMessage, type PageContext } from "./ui";
+import { EmptyState, ErrorLine, PageHead, SyncBadge, cleanText, errorMessage, onlyDigits, type PageContext } from "./ui";
 
 type Theme = "dark" | "light";
 
@@ -345,8 +345,8 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
       <PageHead title="Clientes" subtitle={`${customers.length} cadastrado${customers.length === 1 ? "" : "s"} neste computador`} />
 
       <form className="card card-pad form-bar mb" onSubmit={submit}>
-        <input className="input input-grow" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome do cliente" required />
-        <input className="input input-w-md" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Telefone" />
+        <input className="input input-grow" value={name} onChange={(e) => setName(cleanText(e.target.value))} placeholder="Nome do cliente" required />
+        <input className="input input-w-md" inputMode="numeric" value={phone} onChange={(e) => setPhone(onlyDigits(e.target.value, 11))} placeholder="Telefone (só números)" />
         <button className="btn btn-primary" type="submit"><IconPlus size={15} /> Novo cliente</button>
       </form>
 
@@ -361,14 +361,14 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
         ) : (
           <div className="table-wrap">
             <table className="tbl">
-              <thead><tr><th>Cliente</th><th>Telefone</th><th>Versão</th><th>Sync</th><th /></tr></thead>
+              <thead><tr><th>Cliente</th><th>Telefone</th><th>Versão</th><th>Sinc.</th><th /></tr></thead>
               <tbody>
                 {shown.map((c) => (
                   <tr key={c.id}>
                     {editing?.id === c.id ? (
                       <>
-                        <td><input className="input" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} autoFocus /></td>
-                        <td><input className="input input-w-md" value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} placeholder="Telefone" /></td>
+                        <td><input className="input" value={editing.name} onChange={(e) => setEditing({ ...editing, name: cleanText(e.target.value) })} autoFocus /></td>
+                        <td><input className="input input-w-md" inputMode="numeric" value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: onlyDigits(e.target.value, 11) })} placeholder="Telefone" /></td>
                         <td colSpan={2} className="mute-2">editando…</td>
                         <td>
                           <div className="cell-actions">

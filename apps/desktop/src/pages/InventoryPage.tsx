@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createLocalProduct, createLocalStockMovement, getLocalStockAvailability, listLocalProducts, updateLocalProduct, type LocalDbExecutor, type LocalProductRow, type StockAvailabilityRow } from "../../../../packages/database-local/src";
 import { isPartNature, type PartNature } from "../../../../packages/domain/src";
 import { IconCheck, IconPlus, IconX } from "../icons";
-import { EmptyState, ErrorLine, NatureSelect, PageHead, PartNatureBadge, SyncBadge, centsToInput, errorMessage, money, parseCents, parseThousandths, qty, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, NatureSelect, PageHead, PartNatureBadge, SyncBadge, centsToInput, cleanText, decimalInput, errorMessage, money, parseCents, parseThousandths, qty, type PageContext } from "../ui";
 
 export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [products, setProducts] = useState<LocalProductRow[]>([]);
@@ -73,12 +73,12 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
         <form className="card card-pad col" onSubmit={submitProduct}>
           <h4>Novo produto</h4>
           <div className="form-bar">
-            <input className="input input-w-md" placeholder="SKU" required value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
-            <input className="input input-grow" placeholder="Nome" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <input className="input input-w-md" placeholder="SKU" required value={form.sku} onChange={(e) => setForm({ ...form, sku: cleanText(e.target.value) })} />
+            <input className="input input-grow" placeholder="Nome" required value={form.name} onChange={(e) => setForm({ ...form, name: cleanText(e.target.value) })} />
           </div>
           <div className="form-bar">
-            <input className="input input-w-md" placeholder="Custo (R$)" required value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
-            <input className="input input-w-md" placeholder="Preço (R$)" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+            <input className="input input-w-md" placeholder="Custo (R$)" inputMode="decimal" required value={form.cost} onChange={(e) => setForm({ ...form, cost: decimalInput(e.target.value) })} />
+            <input className="input input-w-md" placeholder="Preço (R$)" inputMode="decimal" required value={form.price} onChange={(e) => setForm({ ...form, price: decimalInput(e.target.value) })} />
             <NatureSelect className="input-w-md" value={form.defaultNature} onChange={(defaultNature) => setForm({ ...form, defaultNature })} />
             <button className="btn btn-primary" type="submit"><IconPlus size={15} /> Cadastrar produto</button>
           </div>
@@ -91,8 +91,8 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
             {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
           </select>
           <div className="form-bar">
-            <input className="input input-w-sm" placeholder="Quantidade" required value={entry.quantity} onChange={(e) => setEntry({ ...entry, quantity: e.target.value })} />
-            <input className="input input-w-md" placeholder="Custo unit. (R$)" required value={entry.unitCost} onChange={(e) => setEntry({ ...entry, unitCost: e.target.value })} />
+            <input className="input input-w-sm" placeholder="Quantidade" inputMode="decimal" required value={entry.quantity} onChange={(e) => setEntry({ ...entry, quantity: decimalInput(e.target.value) })} />
+            <input className="input input-w-md" placeholder="Custo unit. (R$)" inputMode="decimal" required value={entry.unitCost} onChange={(e) => setEntry({ ...entry, unitCost: decimalInput(e.target.value) })} />
             <button className="btn btn-ghost" type="submit">Registrar entrada</button>
           </div>
         </form>
@@ -107,7 +107,7 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
           <div className="table-wrap">
             <table className="tbl">
               <thead>
-                <tr><th>SKU</th><th>Produto</th><th className="t-right">Custo</th><th className="t-right">Preço</th><th className="t-right">Saldo</th><th className="t-right">Reservado</th><th className="t-right">Disponível</th><th>Sync</th></tr>
+                <tr><th>SKU</th><th>Produto</th><th className="t-right">Custo</th><th className="t-right">Preço</th><th className="t-right">Saldo</th><th className="t-right">Reservado</th><th className="t-right">Disponível</th><th>Sinc.</th></tr>
               </thead>
               <tbody>
                 {products.map((p) => {
@@ -124,7 +124,7 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
                       <td className="t-right num">
                         {editing?.id === p.id ? (
                           <div className="cell-actions">
-                            <input className="input input-w-sm" value={editing.price} onChange={(e) => setEditing({ ...editing, price: e.target.value })} autoFocus />
+                            <input className="input input-w-sm" inputMode="decimal" value={editing.price} onChange={(e) => setEditing({ ...editing, price: decimalInput(e.target.value) })} autoFocus />
                             <button className="btn btn-primary btn-sm" onClick={() => void saveEdit()}><IconCheck size={13} /> Salvar edição</button>
                             <button className="btn btn-quiet btn-sm" onClick={() => setEditing(null)}><IconX size={13} /></button>
                           </div>

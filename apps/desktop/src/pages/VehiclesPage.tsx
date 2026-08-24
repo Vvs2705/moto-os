@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createLocalVehicle, listLocalCustomers, listLocalVehicles, updateLocalVehicle, type LocalCustomerRow, type LocalDbExecutor, type LocalVehicleRow } from "../../../../packages/database-local/src";
 import { IconCheck, IconEdit, IconPlus, IconX } from "../icons";
-import { EmptyState, ErrorLine, PageHead, SyncBadge, errorMessage, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, PageHead, SyncBadge, cleanText, errorMessage, modelYears, onlyDigits, plateInput, type PageContext } from "../ui";
 
 export function VehiclesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
@@ -60,11 +60,14 @@ export function VehiclesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx:
           <option value="">Cliente…</option>
           {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <input className="input input-w-md" placeholder="Marca" required value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} />
-        <input className="input input-w-md" placeholder="Modelo" required value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
-        <input className="input input-w-sm" placeholder="Placa" value={form.plate} onChange={(e) => setForm({ ...form, plate: e.target.value })} />
-        <input className="input input-w-sm" placeholder="Ano" type="number" value={form.modelYear} onChange={(e) => setForm({ ...form, modelYear: e.target.value })} />
-        <input className="input input-w-sm" placeholder="KM atual" type="number" value={form.currentKm} onChange={(e) => setForm({ ...form, currentKm: e.target.value })} />
+        <input className="input input-w-md" placeholder="Marca" required value={form.brand} onChange={(e) => setForm({ ...form, brand: cleanText(e.target.value) })} />
+        <input className="input input-w-md" placeholder="Modelo" required value={form.model} onChange={(e) => setForm({ ...form, model: cleanText(e.target.value) })} />
+        <input className="input input-w-sm" placeholder="Placa" value={form.plate} onChange={(e) => setForm({ ...form, plate: plateInput(e.target.value) })} />
+        <select className="select input-w-sm" value={form.modelYear} onChange={(e) => setForm({ ...form, modelYear: e.target.value })}>
+          <option value="">Ano…</option>
+          {modelYears().map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+        <input className="input input-w-sm" placeholder="KM atual" inputMode="numeric" value={form.currentKm} onChange={(e) => setForm({ ...form, currentKm: onlyDigits(e.target.value, 7) })} />
         <button className="btn btn-primary" type="submit"><IconPlus size={15} /> Cadastrar moto</button>
       </form>
 
@@ -76,7 +79,7 @@ export function VehiclesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx:
         ) : (
           <div className="table-wrap">
             <table className="tbl">
-              <thead><tr><th>Cliente</th><th>Moto</th><th>Placa</th><th className="t-right">KM</th><th>Cor</th><th>Sync</th><th /></tr></thead>
+              <thead><tr><th>Cliente</th><th>Moto</th><th>Placa</th><th className="t-right">KM</th><th>Cor</th><th>Sinc.</th><th /></tr></thead>
               <tbody>
                 {vehicles.map((v) => (
                   <tr key={v.id}>
@@ -85,12 +88,12 @@ export function VehiclesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx:
                     <td><span className="badge badge-mute">{v.plate ?? "sem placa"}</span></td>
                     <td className="t-right num">
                       {editing?.id === v.id
-                        ? <input className="input input-w-sm" value={editing.currentKm} onChange={(e) => setEditing({ ...editing, currentKm: e.target.value })} autoFocus />
+                        ? <input className="input input-w-sm" inputMode="numeric" value={editing.currentKm} onChange={(e) => setEditing({ ...editing, currentKm: onlyDigits(e.target.value, 7) })} autoFocus />
                         : v.current_km.toLocaleString("pt-BR")}
                     </td>
                     <td className="muted">
                       {editing?.id === v.id
-                        ? <input className="input input-w-sm" placeholder="Cor" value={editing.color} onChange={(e) => setEditing({ ...editing, color: e.target.value })} />
+                        ? <input className="input input-w-sm" placeholder="Cor" value={editing.color} onChange={(e) => setEditing({ ...editing, color: cleanText(e.target.value) })} />
                         : (v.color ?? "—")}
                     </td>
                     <td><SyncBadge status={v.sync_status} /></td>

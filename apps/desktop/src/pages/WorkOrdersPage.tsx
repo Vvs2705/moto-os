@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { reopenableWorkOrderStatuses, workOrderTransitions } from "../../../../packages/domain/src";
+import { reopenableWorkOrderStatuses, statusLabel, workOrderTransitions } from "../../../../packages/domain/src";
 import {
   changeLocalWorkOrderStatus, consumeLocalStockForWorkOrder, createLocalChecklistEntry, createLocalWorkOrder, listLocalChecklistEntries,
   listLocalCustomers, listLocalMedia, listLocalProducts, listLocalVehicles, listLocalWorkOrderHistory, listLocalWorkOrders,
@@ -155,7 +155,7 @@ export function WorkOrdersPage({
           ) : (
             <div className="table-wrap">
               <table className="tbl">
-                <thead><tr><th>Número</th><th>Cliente</th><th>Moto</th><th>Status</th><th className="t-right">Total</th><th>Sync</th><th /></tr></thead>
+                <thead><tr><th>Número</th><th>Cliente</th><th>Moto</th><th>Status</th><th className="t-right">Total</th><th>Sinc.</th><th /></tr></thead>
                 <tbody>
                   {orders.map((o) => (
                     <tr key={o.id} style={o.id === selectedId ? { background: "var(--accent-wash)" } : undefined}>
@@ -271,7 +271,7 @@ function WorkOrderDetail({
           <div className="rail">
             {rail.map((s, i) => (
               <span key={s} className="row" style={{ gap: 5 }}>
-                <span className={`rail-step ${order.status === s ? "is-now" : currentIndex > i ? "is-done" : ""}`}>{s}</span>
+                <span className={`rail-step ${order.status === s ? "is-now" : currentIndex > i ? "is-done" : ""}`}>{statusLabel(s)}</span>
                 {i < rail.length - 1 && <span className="rail-sep">→</span>}
               </span>
             ))}
@@ -285,7 +285,7 @@ function WorkOrderDetail({
               {workOrderTransitions[order.status].length === 0 && <span className="mute-2" style={{ fontSize: 12.5 }}>Estado final — sem transições disponíveis.</span>}
               {workOrderTransitions[order.status].map((to) => (
                 <button key={to} className={`btn ${to === "CANCELED" ? "btn-danger" : "btn-ghost"} btn-sm`} onClick={() => void act(() => changeLocalWorkOrderStatus(db, { organizationId: ctx.organizationId, workOrderId: order.id, to, userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
-                  → {to}
+                  → {statusLabel(to)}
                 </button>
               ))}
             </div>
