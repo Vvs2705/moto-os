@@ -13,6 +13,7 @@ import { createLocalCustomer, updateLocalCustomer } from "./customers";
 import { bindDeviceToOrganization } from "./devices";
 import { createLocalProduct } from "./products";
 import { approveLocalQuote, createLocalQuote, getLocalQuote } from "./quotes";
+import { createLocalStockMovement } from "./stock";
 import { createLocalVehicle } from "./vehicles";
 import { changeLocalWorkOrderStatus, createLocalWorkOrder, getLocalWorkOrder } from "./work-orders";
 
@@ -44,6 +45,15 @@ function bumpVersionAfterRead(db: DatabaseSync, executor: LocalDbExecutor, table
   return () => { executor.select = original as typeof executor.select; };
 }
 
+/** Mata a transação que contiver `marker` — simula a queda de energia no meio da gravação. */
+function failTransactionContaining(executor: LocalDbExecutor, marker: string) {
+  const original = executor.transaction!.bind(executor);
+  executor.transaction = async (statements) => {
+    if (statements.some((s) => s.sql.includes(marker))) throw new Error("queda de energia no meio da gravação");
+    await original(statements);
+  };
+}
+
 describe("guard de escrita otimista", () => {
   it("aborta a aprovação inteira do orçamento quando a versão muda por baixo", async () => {
     const { db, executor, ctx, customerId, vehicleId, productId } = await setup();
@@ -72,6 +82,27 @@ describe("guard de escrita otimista", () => {
     expect((await getLocalWorkOrder(executor, "org-1", workOrderId))!.status).toBe("OPEN");
     expect(db.prepare("SELECT COUNT(*) AS n FROM work_order_status_history WHERE work_order_id = ?").get(workOrderId)).toEqual({ n: 1 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM sync_outbox WHERE event_type = 'WorkOrderStatusChanged'").get()).toEqual({ n: 0 });
+  });
+
+  it("não conclui a OS sem a baixa de estoque: falha no meio não deixa NADA gravado", async () => {
+    const { db, executor, ctx, customerId, vehicleId, productId } = await setup();
+    await createLocalStockMovement(executor, { organizationId: "org-1", productId, type: "PURCHASE", quantityThousandths: 10_000, unitCostCents: 1_000, userId: "u" }, ctx);
+    const quote = await createLocalQuote(executor, { organizationId: "org-1", customerId, vehicleId, userId: "u", items: [{ type: "PART", description: "Peca", productId, quantityThousandths: 2_000, unitPriceCents: 3_500 }] }, ctx);
+    const approval = await approveLocalQuote(executor, { organizationId: "org-1", quoteId: quote.quoteId, userId: "u", channel: "PRESENCIAL" }, ctx);
+    for (const to of ["IN_PROGRESS", "QUALITY_CHECK"] as const) {
+      await changeLocalWorkOrderStatus(executor, { organizationId: "org-1", workOrderId: approval.workOrderId, to, userId: "u" }, ctx);
+    }
+
+    failTransactionContaining(executor, "INSERT INTO stock_movements");
+    await expect(changeLocalWorkOrderStatus(executor, { organizationId: "org-1", workOrderId: approval.workOrderId, to: "COMPLETED", userId: "u" }, ctx)).rejects.toThrow();
+
+    // OS COMPLETED sem movimento é peça cobrada do cliente e prateleira mentindo: ou tudo, ou nada.
+    expect((await getLocalWorkOrder(executor, "org-1", approval.workOrderId))!.status).toBe("QUALITY_CHECK");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE type = 'WORK_ORDER_CONSUMPTION'").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM sync_outbox WHERE event_type = 'StockMovementCreated' AND payload LIKE '%WORK_ORDER_CONSUMPTION%'").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM sync_outbox WHERE event_type = 'WorkOrderStatusChanged' AND payload LIKE '%COMPLETED%'").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM work_order_status_history WHERE work_order_id = ?").get(approval.workOrderId)).toEqual({ n: 3 });
+    expect(db.prepare("SELECT active FROM stock_reservations").get()).toEqual({ active: 1 });
   });
 
   it("não grava linha nem evento quando o baseVersion do update está errado", async () => {

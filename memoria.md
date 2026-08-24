@@ -924,6 +924,127 @@ Pendencia de risco LEGAL levantada pela pesquisa (identificada, NAO implementada
 - Pesquisa aponta link tokenizado como padrao de mercado para portal; CPF + OS foi mantido por pedido
   do dono, com as defesas acima. O token continua como evolucao recomendada.
 
+## Endurecimento: perda silenciosa de dados + seguranca (2026-08-24)
+
+Ativacao do ORQUESTRADOR pedindo continuidade da sessao anterior. Leva 1 com 3 workers de LEITURA em
+paralelo (auditoria arquitetural, recon da feature CDC, security-review estatico) -> sincronizacao ->
+leva 2 com 3 workers de ESCRITA e posse exclusiva de arquivos (SERVIDOR, LOCAL, DESKTOP).
+
+A auditoria inverteu a prioridade: antes da feature nova havia tres bugs de PERDA SILENCIOSA de dados.
+
+### Bloqueadores corrigidos (perda de dado, sem alarme para o operador)
+
+1. `outbox.ts` marcava o lote como SYNCING antes de enviar e nada devolvia a fila. App morto no meio
+   do push (queda de energia na oficina) = venda, pagamento ou OS fora do servidor PARA SEMPRE, com o
+   indicador preso em "SINCRONIZANDO", que o operador le como "esta trabalhando". Agora
+   `recoverStuckOutbox()` roda no boot (`apps/desktop/src/App.tsx`); e seguro porque o push ja e
+   idempotente por `device_id:event_id`.
+2. O cursor do pull filtrava por `sequence` (autoincrement), que e alocado no INSERT mas so fica
+   VISIVEL no commit, enquanto o push abre uma transacao por evento. Dois desktops sincronizando ao
+   mesmo tempo = evento pulado para sempre, sem entrar em `sync_conflicts`. Era pior que o
+   diagnostico: a segunda consulta avancava o cursor ate o topo global mesmo devolvendo lote vazio.
+   Marca d'agua de 5s aplicada as DUAS consultas. Conserto definitivo seria `pg_current_snapshot()`.
+3. A baixa automatica de estoque ao concluir a OS rodava DEPOIS do commit, em 3 transacoes soltas sem
+   `guardChanged()` — a mesma classe do bug critico de 2026-08-23, remontada em outro caminho. Deixava
+   OS COMPLETED com peca cobrada do cliente e nenhum movimento de estoque. Agora
+   `buildWorkOrderStockConsumption` devolve statements e tudo entra num unico `runStatements`. O teste
+   mata a transacao no meio e prova que NADA foi gravado.
+
+### Coluna `consumed_thousandths` apagada (migracao local v8)
+
+Era escrita por `db.execute` cru, sem outbox, sem guarda e sem coluna correspondente no Prisma — dado
+exclusivo daquele dispositivo. A bancada B puxava a OS com o contador zerado e dava BAIXA EM DOBRO no
+estoque. O valor e derivavel do ledger (`SUM(quantity_thousandths)` por OS + produto), que sincroniza
+de graca. Sutileza: a atribuicao materializada era por ITEM e a derivacao so e correta por PRODUTO
+(duas linhas do mesmo produto na OS nao sao distinguiveis pelo ledger), entao
+`listPendingWorkOrderParts` passou a agregar por produto com `HAVING remaining > 0` — e o teto do
+planejado, que o codigo antigo aplicava na mao, sai de graca do `HAVING`.
+
+ATENCAO: `ALTER TABLE ... DROP COLUMN` exige SQLite >= 3.35. E o unico ponto irreversivel do diff em
+bancos ja instalados.
+
+### Seguranca — 14 achados verificados no codigo
+
+As tres correcoes de 2026-08-23 (SESSION_SECRET, midia privada, cross-tenant) foram confirmadas
+integras. O que ficou:
+
+- **ALTO** — a guarda do `SESSION_SECRET` media TAMANHO e nao VALOR: o placeholder versionado no
+  `.env.example` tem 55 caracteres e passava. Um `cp .env.example .env` em producao entregava forja de
+  token de qualquer tenant. Guarda fatorada em `lib/session-secret.ts`, agora recusa os valores
+  conhecidos do repo; `.env.example` esvaziado com o comando de geracao.
+- **ALTO** — o servidor aceitava movimento de estoque sem checar saldo. A invariante existia no
+  cliente local e no web, mas nao na UNICA fonte compartilhada: dois dispositivos offline consumiam a
+  mesma ultima peca e o Postgres aceitava os dois sem uma linha de conflito. So movimento de SAIDA e
+  barrado, senao um estoque ja negativo ficaria impossivel de corrigir por uma compra.
+- **ALTO** — o servidor aceitava DOIS CAIXAS ABERTOS simultaneos. A regra existia no local e no web,
+  nao no sync. Dois desktops abriam caixa na mesma manha, ambos com ACK, e o valor esperado no
+  fechamento ficava errado nos dois. E dinheiro.
+- **MEDIO** — `/api/v1/sync/push` nao aplicava RBAC nenhum: um MECHANIC quitava conta a receber,
+  mudava preco de produto e fechava caixa. Mapa `eventType -> permission` consumindo a matriz que ja
+  existia em `packages/domain/src/rbac.ts`. Excecao deliberada: `StockMovementCreated` de consumo pede
+  `orders` e nao `inventory`, senao todo mecanico perderia a baixa de peca na propria OS.
+- **MEDIO** — a autoria dos eventos vinha do PAYLOAD e nao do token: repudio na trilha de auditoria (o
+  mecanico atribuia a baixa de estoque ou o recebimento de dinheiro ao dono). Trocado por `ctx.userId`
+  nas 13 gravacoes, inclusive no audit log, que acreditava no atacante. Os schemas zod nao eram
+  `.strict()`, entao remover o campo nao quebra dispositivo antigo.
+- **MEDIO** — rate limit chaveado pelo PRIMEIRO elemento do `x-forwarded-for`, que e exatamente o que
+  o cliente escreve: bypass trivial do limite do portal e da forca bruta de login, mais retencao
+  ilimitada de buckets. Passou a usar o ultimo elemento / `x-real-ip`, com poda dos expirados.
+- **MEDIO** — o login web estava FORA do matcher do middleware (e Server Action, nao rota `/api`),
+  sem limite e sem lockout, com `Admin123!` versionado no seed. `/login` entrou no matcher, so o POST.
+- **MEDIO** — o portal publico consultava a OS por `number` sem `organizationId`. Os numeros sao
+  sequenciais e colidem entre oficinas do mesmo SaaS; um cliente das duas (mesmo CPF, normal na mesma
+  cidade) receberia a OS do concorrente — reclamacao, moto, pecas e valor. Agora resolve o cliente
+  pelo CPF primeiro. O contrato de 404 nao-enumeravel foi preservado.
+- **BAIXO** — `assertOwned` faltante em 3 pontos e `entityType` livre no `FileQueued` (virou
+  `z.enum`); guarda de producao no seed; HSTS + nosniff + Referrer-Policy; nome do mecanico mascarado
+  no portal (dado pessoal de funcionario em endpoint com autenticacao fraca); credenciais de OWNER
+  removidas do `defaultValue` da tela de login; PBKDF2 de 210k para 600k (OWASP) com o custo gravado
+  no proprio registro para nao invalidar login offline existente; CSP do desktop deixou de aceitar
+  qualquer host https; `loginOnline` recusa http que nao seja loopback.
+
+Falsos positivos descartados de proposito e documentados: `dangerouslySetInnerHTML` do portal (injeta
+constante do proprio modulo), comparacao nao-constante no hash offline (quem mede o timing ja le o
+hash), `sql_transaction` aceitando SQL da webview (fronteira local do app), CORS do middleware
+(allowlist sem `Allow-Credentials`). Nenhuma injecao de SQL local ou no servidor. Nenhum segredo real
+no repo ou no historico do git. As 6 `high` do npm audit continuam nao alcancaveis (`next/image` nao
+e usado em lugar nenhum).
+
+### A rede de protecao ficou mais forte que o conserto
+
+`lib/sync/apply-event.test.ts` existia justamente para pegar handler faltando, mas so cobria o lado do
+SERVIDOR — o pull ficava fora da rede, e por isso `WorkOrderNotesUpdated` (corrigido na stack
+anterior) ainda estava sem handler no pull. Agora cobre os DOIS lados. E a varredura por regex textual
+sobre `eventType`, que era enganavel com variavel ou aspas simples, foi trocada por cruzamento contra
+o vocabulario `syncEventTypes` que o TypeScript ja obriga todo emissor a usar — nao ha mais regex para
+enganar. Novo `outbox-ack.test.ts` varre `sqlite_master` e falha se qualquer linha de qualquer tabela
+continuar PENDING depois do ACK.
+
+### Validacao
+
+99 unitarios (era 76), 6/6 E2E com Postgres na 5433, `tsc --noEmit` limpo na raiz E no desktop,
+`next dev -p 3077` sobe com o guard novo de segredo e o portal responde o 404 nao-enumeravel correto.
+O `vitest.config.mts` passou a incluir `apps/desktop/src/**/*.test.ts`, que antes nao rodava.
+
+### Distribuicao: assinatura e auto-update
+
+`docs/distribuicao-assinatura-e-autoupdate.md`. Nada foi configurado de proposito — apontar o updater
+para um endpoint inexistente faz o app errar a cada checagem, e a chave de update e do dono (quem gera
+guarda a privada; perde-la mata o canal de update de todas as instalacoes ja distribuidas).
+
+Dois fatos que mudam o plano:
+
+- Desde jun/2023 a regra do CA/Browser Forum exige chave em hardware FIPS 140-2 L2 para TODO
+  certificado de code signing publicamente confiavel, OV inclusive. Nao existe mais comprar OV e
+  baixar `.pfx` — logo o snippet classico de CI do Tauri (importar `.pfx` de um secret base64) nao e
+  o caminho em 2026.
+- Certificado OV NAO zera o alerta do SmartScreen: so troca "Editor desconhecido" pelo nome da
+  empresa. A reputacao acumula por volume de instalacoes e, com 3 a 10 maquinas numa oficina, pode
+  NUNCA acumular. Se o objetivo e o alerta sumir, o caminho e EV ou Azure Trusted Signing.
+
+Pendente de decisao do dono: comprar ou nao certificado (e qual), gerar o par de chaves do updater, e
+escolher o canal de distribuicao (rota no Next.js que ja existe vs. GitHub Releases).
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), enviada ao GitHub. Sessao de 2026-08-23 encerrada com stacks 22-24 (updates offline versionados, relatorios locais, multiusuario offline + rate limiting) e validacao final ALL_GREEN (50 unit, 6 e2e, smoke UI 10/10, multiuser 2/2).
@@ -958,8 +1079,20 @@ Infra local de desenvolvimento nesta maquina:
 - [x] Multiusuario no desktop (credencial offline por usuario).
 - [ ] NF-e / NFS-e — DESPRIORIZADO pelo usuario em 2026-08-24 (o Caio nao emite nota); manter como avanco futuro.
 - [x] Achado ALTO (SESSION_SECRET) e uploads publicos corrigidos e verificados.
-- [ ] Aplicar as 3 telas propostas (Painel, Venda de balcao, Quadro de OS) apos aprovacao.
-- [ ] Assinatura do binario + auto-update; object storage na nuvem (rate limiting feito).
+- [x] As 3 telas propostas (Painel, Venda de balcao, Quadro de OS) JA ESTAO no codigo desde a
+      stack do portal — o checkbox estava desatualizado.
+- [x] Bloqueadores de perda silenciosa de dados (outbox preso em SYNCING, cursor do pull,
+      baixa de estoque fora do lote atomico) — corrigidos em 2026-08-24 com teste nos dois sentidos.
+- [ ] NATUREZA DA PECA (CDC art. 21 / art. 70) — unico item aberto com risco LEGAL. Ver a secao
+      "Pendencia de risco LEGAL" da stack do portal. Duas decisoes travam o inicio: a natureza e
+      atributo do PRODUTO ou do ITEM aplicado, e onde a venda de balcao persiste no servidor
+      (nao existe modelo PartSale no Prisma). ATENCAO: `Receipt.tsx` ja imprime, em texto fixo
+      acima da assinatura do cliente, que as pecas sao novas e originais — no dia em que existir
+      uma peca recondicionada isso vira declaracao falsa assinada, entao o paragrafo condicional
+      entra na MESMA entrega.
+- [ ] Assinatura do binario + auto-update: investigado e documentado em
+      `docs/distribuicao-assinatura-e-autoupdate.md`; travado em decisao de compra do dono.
+      Object storage na nuvem segue pendente (rate limiting feito).
 - [ ] App mobile e portal do cliente (gap vs. lideres: DVI/aprovacao pelo celular).
 - [ ] Emissao fiscal/WhatsApp/consulta de placa (dependentes de internet, fora do P0).
 

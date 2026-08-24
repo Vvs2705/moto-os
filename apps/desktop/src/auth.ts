@@ -41,25 +41,49 @@ export async function getOfflineLoginDays(db: LocalDbExecutor) {
 const toHex = (buf: ArrayBuffer) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 const fromHex = (hex: string) => new Uint8Array(hex.match(/.{2}/g)!.map((h) => parseInt(h, 16)));
 
-async function deriveHash(password: string, salt: Uint8Array) {
+// OWASP Password Storage Cheat Sheet: 600k for PBKDF2-HMAC-SHA256 (210k is the figure for SHA-512).
+const PBKDF2_ITERATIONS = 600_000;
+// Credentials written before the bump have no "iterations" field; they still verify at the old cost and
+// are re-derived at the current cost on the next online login (storeOfflineCredential runs on every one).
+const LEGACY_PBKDF2_ITERATIONS = 210_000;
+
+async function deriveHash(password: string, salt: Uint8Array, iterations: number) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  return toHex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: 210_000 }, key, 256));
+  return toHex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations }, key, 256));
 }
 
 async function storeOfflineCredential(email: string, password: string) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  await secrets.set(offlineSecretKey(email), JSON.stringify({ salt: toHex(salt.buffer), hash: await deriveHash(password, salt) }));
+  const hash = await deriveHash(password, salt, PBKDF2_ITERATIONS);
+  await secrets.set(offlineSecretKey(email), JSON.stringify({ salt: toHex(salt.buffer), iterations: PBKDF2_ITERATIONS, hash }));
 }
 
 async function verifyOfflineCredential(email: string, password: string) {
   const raw = await secrets.get(offlineSecretKey(email));
   if (!raw) return false;
-  const { salt, hash } = JSON.parse(raw) as { salt: string; hash: string };
-  return (await deriveHash(password, fromHex(salt))) === hash;
+  const { salt, hash, iterations } = JSON.parse(raw) as { salt: string; hash: string; iterations?: number };
+  return (await deriveHash(password, fromHex(salt), iterations ?? LEGACY_PBKDF2_ITERATIONS)) === hash;
+}
+
+// The operator types the server address by hand on the login screen and it is reused by every push/pull/upload.
+// Over plain http on the workshop Wi-Fi (the same network customers use) the e-mail, the password and the
+// 30-day bearer token travel in the clear, so anything that is not loopback must be https.
+export function assertSecureApiBaseUrl(apiBaseUrl: string) {
+  let url: URL;
+  try {
+    url = new URL(apiBaseUrl);
+  } catch {
+    throw new Error("Endereço do servidor inválido. Use https://servidor.dominio.com.br");
+  }
+  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !loopback) {
+    throw new Error(`O endereço do servidor precisa começar com https:// (recebido "${url.protocol}//"). Sem isso a senha e o token de acesso trafegam abertos na rede da oficina.`);
+  }
 }
 
 // --- Online login (first login on a device requires the server) ---
 export async function loginOnline(db: LocalDbExecutor, input: { apiBaseUrl: string; email: string; password: string; deviceId: string }): Promise<StoredAuth> {
+  assertSecureApiBaseUrl(input.apiBaseUrl);
   const res = await fetch(`${input.apiBaseUrl.replace(/\/$/, "")}/api/v1/auth/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },

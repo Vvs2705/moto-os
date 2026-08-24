@@ -2,7 +2,7 @@ import { guardChanged } from "./transaction";
 import { assertWorkOrderReopen, assertWorkOrderTransition, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { auditInsert } from "./audit";
-import { consumeLocalStockForWorkOrder, getLocalStockAvailability } from "./stock";
+import { buildWorkOrderStockConsumption, getLocalStockAvailability } from "./stock";
 import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext, type SqlStatement, type SqlValue } from "./entity-write";
 
 export type LocalWorkOrderInput = {
@@ -167,29 +167,30 @@ export type ChangeWorkOrderStatusInput = {
 };
 
 export type PendingWorkOrderPart = {
-  itemId: string;
   productId: string;
   description: string;
   remainingThousandths: number;
   unitCostCents: number;
 };
 
-/** Peças da OS que ainda não saíram do estoque (quantidade do item menos o que já foi consumido). */
+/**
+ * Peças da OS que ainda não saíram do estoque, POR PRODUTO: planejado nos itens menos o que já saiu
+ * pelo ledger daquela OS. O consumido é derivado dos `stock_movements` (que sincronizam) em vez de
+ * um contador na linha do item (que era local do dispositivo) — senão a bancada B puxa a OS com o
+ * contador zerado, conclui, e dá baixa em dobro.
+ */
 export async function listPendingWorkOrderParts(db: LocalDbExecutor, organizationId: string, workOrderId: string): Promise<PendingWorkOrderPart[]> {
-  const rows = await db.select<{ id: string; product_id: string | null; description: string; quantity_thousandths: number; consumed_thousandths: number; unit_cost_cents: number }>(
-    `SELECT id, product_id, description, quantity_thousandths, consumed_thousandths, unit_cost_cents
-     FROM work_order_items
-     WHERE organization_id = ? AND work_order_id = ? AND type = 'PART' AND product_id IS NOT NULL
-       AND quantity_thousandths > consumed_thousandths AND deleted_at IS NULL`,
+  const rows = await db.select<{ product_id: string; description: string; remaining: number; unit_cost_cents: number }>(
+    `SELECT i.product_id AS product_id, MIN(i.description) AS description, MAX(i.unit_cost_cents) AS unit_cost_cents,
+            SUM(i.quantity_thousandths) + COALESCE((SELECT SUM(m.quantity_thousandths) FROM stock_movements m
+              WHERE m.organization_id = i.organization_id AND m.work_order_id = i.work_order_id AND m.product_id = i.product_id), 0) AS remaining
+     FROM work_order_items i
+     WHERE i.organization_id = ? AND i.work_order_id = ? AND i.type = 'PART' AND i.product_id IS NOT NULL AND i.deleted_at IS NULL
+     GROUP BY i.product_id
+     HAVING remaining > 0`,
     [organizationId, workOrderId],
   );
-  return rows.map((r) => ({
-    itemId: r.id,
-    productId: r.product_id as string,
-    description: r.description,
-    remainingThousandths: r.quantity_thousandths - r.consumed_thousandths,
-    unitCostCents: r.unit_cost_cents,
-  }));
+  return rows.map((r) => ({ productId: r.product_id, description: r.description, remainingThousandths: r.remaining, unitCostCents: r.unit_cost_cents }));
 }
 
 // Transition is validated by packages/domain (never only in UI); update + history + outbox commit together.
@@ -225,6 +226,17 @@ export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: Cha
   const completedAt = input.to === "COMPLETED" ? now : null;
   const deliveredAt = input.to === "DELIVERED" ? now : null;
 
+  // A baixa automática entra NO MESMO lote da transição: OS concluída sem o movimento de estoque é
+  // peça cobrada do cliente e prateleira mentindo — falhar no meio não pode deixar metade gravada.
+  const consumptions = [];
+  for (const part of autoParts) {
+    consumptions.push(await buildWorkOrderStockConsumption(
+      db,
+      { organizationId: input.organizationId, productId: part.productId, workOrderId: input.workOrderId, quantityThousandths: part.remainingThousandths, userId: input.userId },
+      ctx,
+    ));
+  }
+
   await runStatements(db, [
     {
       sql: `UPDATE work_orders SET status = ?, version = version + 1, sync_status = 'PENDING', updated_at = ?,
@@ -232,23 +244,15 @@ export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: Cha
             WHERE id = ? AND organization_id = ? AND version = ?`,
       params: [input.to, now, completedAt, deliveredAt, input.workOrderId, input.organizationId, current.version],
     },
-    guardChanged(),
+    guardChanged(), // precisa vir IMEDIATAMENTE após o UPDATE otimista (changes() é da última statement)
     historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId: input.workOrderId, from: current.status, to: input.to, userId: input.userId, note: input.note ?? null, deviceId: ctx.deviceId, now }),
     outboxInsert(event),
+    ...consumptions.flatMap((c) => c.statements),
   ]);
 
   const updated = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
   if (!updated || updated.version !== current.version + 1) {
     throw new Error(`Work order ${input.workOrderId} changed concurrently; reload and retry`);
-  }
-
-  // baixa automática depois que a transição foi aceita
-  for (const part of autoParts) {
-    await consumeLocalStockForWorkOrder(
-      db,
-      { organizationId: input.organizationId, productId: part.productId, workOrderId: input.workOrderId, quantityThousandths: part.remainingThousandths, userId: input.userId, workOrderItemId: part.itemId },
-      ctx,
-    );
   }
 
   return { historyId, outboxEventId: event.id, status: updated.status, autoConsumed: autoParts.length };

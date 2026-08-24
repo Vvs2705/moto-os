@@ -4,7 +4,7 @@ import { makeNodeExecutor } from "../test/executor";
 import { ensureDeviceId, initializeLocalDatabase } from "./bootstrap";
 import { createLocalCustomer } from "./customers";
 import { bindDeviceToOrganization } from "./devices";
-import { getLocalSyncSummary, listPendingOutbox, pushLocalOutbox, type SyncPushTransport } from "./outbox";
+import { getLocalSyncSummary, listPendingOutbox, pushLocalOutbox, recoverStuckOutbox, type SyncPushTransport } from "./outbox";
 
 async function setup() {
   const db = new DatabaseSync(":memory:");
@@ -48,6 +48,23 @@ describe("local outbox service", () => {
     expect(await listPendingOutbox(executor, "org-1", now)).toEqual([]);
     expect((await listPendingOutbox(executor, "org-1", new Date(now.getTime() + 6_000))).map((e) => e.id)).toEqual([b.outboxEventId]);
     expect(await getLocalSyncSummary(executor, "org-1")).toMatchObject({ pending: 0, error: 1, lastSyncedAt: now.toISOString() });
+  });
+
+  it("devolve à fila o que ficou preso em SYNCING quando o app morreu antes do ACK", async () => {
+    const { db, executor, a, b } = await setup();
+    const now = new Date("2026-08-24T09:00:00.000Z");
+
+    // Estado deixado no disco por um push interrompido no meio (fechar o app, queda de energia, WebView morto):
+    // o lote foi marcado antes de enviar e ninguém escreveu o desfecho.
+    db.exec("UPDATE sync_outbox SET status = 'SYNCING'");
+    expect(await listPendingOutbox(executor, "org-1", now)).toEqual([]); // sumiu da fila — a venda nunca mais sobe
+
+    expect(await recoverStuckOutbox(executor)).toBe(2);
+    expect((await listPendingOutbox(executor, "org-1", now)).map((e) => e.id)).toEqual([a.outboxEventId, b.outboxEventId]);
+    expect(await recoverStuckOutbox(executor)).toBe(0); // nada preso, nada a fazer
+
+    const transport: SyncPushTransport = { async push(events) { return events.map((e) => ({ id: e.id, status: "ACK" as const })); } };
+    expect(await pushLocalOutbox(executor, "org-1", transport, { now })).toMatchObject({ pushed: 2, acked: 2 });
   });
 
   it("returns every event to PENDING with an error when the transport itself fails (offline)", async () => {

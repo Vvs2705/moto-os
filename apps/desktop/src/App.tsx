@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { createLocalCustomer, listLocalCustomers, updateLocalCustomer, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
+import { createLocalCustomer, listLocalCustomers, recoverStuckOutbox, updateLocalCustomer, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
 import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./auth";
 import { runDailyBackup } from "./backup";
 import {
@@ -40,6 +40,9 @@ export function App() {
     openLocalDb()
       .then(async (b) => {
         runDailyBackup(b.db).catch((error: unknown) => console.error("backup failed", error));
+        // Events left as SYNCING by a crash/power cut during a push never return to PENDING on their own;
+        // awaited here so the outbox is clean before the first syncNow (which only starts once auth is set).
+        await recoverStuckOutbox(b.db).catch((error: unknown) => console.error("outbox recovery failed", error));
         setBoot({ status: "ready", boot: b, stored: await loadStoredAuth(b.db) });
       })
       .catch((error: unknown) => setBoot({ status: "error", message: errorMessage(error) }));

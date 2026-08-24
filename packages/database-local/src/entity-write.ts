@@ -42,8 +42,9 @@ export function buildOutboxEvent(
   return createOutboxEvent({ ...input, deviceId: ctx.deviceId, now: ctx.now ?? new Date() });
 }
 
-// Pattern for every local write: row(s) + outbox event in one atomic execute.
-export async function insertWithOutbox(db: LocalDbExecutor, input: WriteWithOutboxInput, ctx: LocalWriteContext) {
+// Same write as insertWithOutbox, but returned instead of executed — para quem precisa commitar
+// a linha JUNTO com o lote de outra operação (a baixa de peça na conclusão da OS, por exemplo).
+export function buildInsertWithOutbox(input: WriteWithOutboxInput, ctx: LocalWriteContext) {
   const now = (ctx.now ?? new Date()).toISOString();
   const id = input.id ?? globalThis.crypto.randomUUID();
   const event = buildOutboxEvent(
@@ -59,13 +60,23 @@ export async function insertWithOutbox(db: LocalDbExecutor, input: WriteWithOutb
   const columns = Object.keys(row);
   const placeholders = columns.map(() => "?").join(", ");
 
-  await runStatements(db, [
-    { sql: `INSERT INTO ${input.table} (${columns.join(", ")}) VALUES (${placeholders})`, params: columns.map((c) => row[c]) },
-    ...(input.extra ?? []),
-    outboxInsert(event),
-  ]);
+  return {
+    id,
+    event,
+    createdAt: now,
+    statements: [
+      { sql: `INSERT INTO ${input.table} (${columns.join(", ")}) VALUES (${placeholders})`, params: columns.map((c) => row[c]) },
+      ...(input.extra ?? []),
+      outboxInsert(event),
+    ] as SqlStatement[],
+  };
+}
 
-  return { id, outboxEventId: event.id, createdAt: now };
+// Pattern for every local write: row(s) + outbox event in one atomic execute.
+export async function insertWithOutbox(db: LocalDbExecutor, input: WriteWithOutboxInput, ctx: LocalWriteContext) {
+  const built = buildInsertWithOutbox(input, ctx);
+  await runStatements(db, built.statements);
+  return { id: built.id, outboxEventId: built.event.id, createdAt: built.createdAt };
 }
 
 type UpdateWithOutboxInput = {

@@ -87,11 +87,15 @@ export async function getLocalDashboard(db: LocalDbExecutor, organizationId: str
   );
   for (const product of lowStock) {
     const [blocking] = await db.select<{ n: number; needed: number | null }>(
-      `SELECT COUNT(*) AS n, SUM(i.quantity_thousandths - i.consumed_thousandths) AS needed
-       FROM work_order_items i JOIN work_orders w ON w.id = i.work_order_id
-       WHERE i.organization_id = ? AND i.product_id = ? AND i.type = 'PART'
-         AND i.quantity_thousandths > i.consumed_thousandths
-         AND w.status NOT IN ('DELIVERED','CANCELED') AND w.deleted_at IS NULL`,
+      // o que ainda falta é derivado do ledger (planejado menos o que já saiu naquela OS), não de contador na linha
+      `SELECT COUNT(*) AS n, SUM(needed) AS needed FROM (
+         SELECT SUM(i.quantity_thousandths) + COALESCE((SELECT SUM(m.quantity_thousandths) FROM stock_movements m
+                  WHERE m.organization_id = i.organization_id AND m.work_order_id = i.work_order_id AND m.product_id = i.product_id), 0) AS needed
+         FROM work_order_items i JOIN work_orders w ON w.id = i.work_order_id
+         WHERE i.organization_id = ? AND i.product_id = ? AND i.type = 'PART' AND i.deleted_at IS NULL
+           AND w.status NOT IN ('DELIVERED','CANCELED') AND w.deleted_at IS NULL
+         GROUP BY i.work_order_id
+       ) WHERE needed > 0`,
       [organizationId, product.id],
     );
     const needed = blocking?.needed ?? 0;

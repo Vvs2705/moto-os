@@ -1,6 +1,6 @@
 import { calculateStockAvailability } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
-import { insertWithOutbox, type LocalWriteContext } from "./entity-write";
+import { buildInsertWithOutbox, insertWithOutbox, runStatements, type LocalWriteContext } from "./entity-write";
 
 export const stockMovementTypes = ["PURCHASE", "WORK_ORDER_CONSUMPTION", "POS_SALE", "RETURN", "WARRANTY", "ADJUSTMENT", "LOSS", "TRANSFER", "INVENTORY"] as const;
 export type StockMovementType = (typeof stockMovementTypes)[number];
@@ -23,15 +23,14 @@ export type LocalStockMovementInput = {
   compensatesMovementId?: string | null;
 };
 
-export async function createLocalStockMovement(db: LocalDbExecutor, input: LocalStockMovementInput, ctx: LocalWriteContext) {
+function buildStockMovement(input: LocalStockMovementInput, ctx: LocalWriteContext) {
   const q = input.quantityThousandths;
   if (!Number.isInteger(q) || !Number.isInteger(input.unitCostCents)) throw new Error("quantityThousandths and unitCostCents must be integers");
   if (mustBePositive.includes(input.type) && q <= 0) throw new Error(`${input.type} quantity must be positive`);
   if (mustBeNegative.includes(input.type) && q >= 0) throw new Error(`${input.type} quantity must be negative`);
   if (q === 0) throw new Error("quantity must not be zero");
 
-  const { id, outboxEventId } = await insertWithOutbox(
-    db,
+  return buildInsertWithOutbox(
     {
       table: "stock_movements",
       entityType: "StockMovement",
@@ -53,7 +52,12 @@ export async function createLocalStockMovement(db: LocalDbExecutor, input: Local
     },
     ctx,
   );
-  return { movementId: id, outboxEventId };
+}
+
+export async function createLocalStockMovement(db: LocalDbExecutor, input: LocalStockMovementInput, ctx: LocalWriteContext) {
+  const built = buildStockMovement(input, ctx);
+  await runStatements(db, built.statements);
+  return { movementId: built.id, outboxEventId: built.event.id };
 }
 
 export type LocalStockReservationInput = {
@@ -110,12 +114,16 @@ export type ConsumeStockInput = {
   workOrderId: string;
   quantityThousandths: number;
   userId: string;
-  /** Item da OS que originou o consumo — usado para não dar baixa duas vezes na conclusão. */
-  workOrderItemId?: string | null;
 };
 
-// Mirrors app/actions.ts consumePart: blocks when ledger balance < quantity, writes a negative movement.
-export async function consumeLocalStockForWorkOrder(db: LocalDbExecutor, input: ConsumeStockInput, ctx: LocalWriteContext) {
+/**
+ * Statements da baixa de uma peça na OS: movimento negativo no ledger + evento de sync + baixa da
+ * reserva do orçamento. Devolvido em vez de executado para que a conclusão da OS commite tudo NO
+ * MESMO lote — OS concluída sem movimento de estoque é peça cobrada do cliente e prateleira mentindo.
+ * O quanto já saiu de cada peça é DERIVADO dos movimentos (ver listPendingWorkOrderParts): não há
+ * contador materializado para ficar dessincronizado entre dispositivos.
+ */
+export async function buildWorkOrderStockConsumption(db: LocalDbExecutor, input: ConsumeStockInput, ctx: LocalWriteContext) {
   if (!Number.isInteger(input.quantityThousandths) || input.quantityThousandths <= 0) throw new Error("quantity must be a positive integer");
   const [workOrder] = await db.select<{ number: string; quote_id: string | null }>(
     "SELECT number, quote_id FROM work_orders WHERE organization_id = ? AND id = ? AND deleted_at IS NULL",
@@ -128,8 +136,7 @@ export async function consumeLocalStockForWorkOrder(db: LocalDbExecutor, input: 
   const [availability] = await getLocalStockAvailability(db, input.organizationId, input.productId);
   if ((availability?.stock ?? 0) < input.quantityThousandths) throw new Error("Estoque insuficiente.");
 
-  const result = await createLocalStockMovement(
-    db,
+  const built = buildStockMovement(
     {
       organizationId: input.organizationId,
       productId: input.productId,
@@ -143,51 +150,22 @@ export async function consumeLocalStockForWorkOrder(db: LocalDbExecutor, input: 
     ctx,
   );
 
-  // Abate o que saiu do que estava planejado na OS. Sem isso, o consumo manual não conta
-  // contra o item e a baixa automática da conclusão sairia em DOBRO.
-  await attributeToWorkOrderItems(db, input);
-
+  const statements = [...built.statements];
   if (workOrder.quote_id) {
-    await db.execute(
-      "UPDATE stock_reservations SET active = 0, released_at = ?, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE organization_id = ? AND quote_id = ? AND product_id = ? AND active = 1",
-      [new Date().toISOString(), new Date().toISOString(), input.organizationId, workOrder.quote_id, input.productId],
-    );
+    // sync_status NÃO muda: a baixa da reserva viaja dentro do StockMovementCreated (o servidor
+    // aplica a mesma liberação), então marcar a linha como PENDING criaria um badge que nunca fecha.
+    const now = (ctx.now ?? new Date()).toISOString();
+    statements.push({
+      sql: "UPDATE stock_reservations SET active = 0, released_at = ?, version = version + 1, updated_at = ? WHERE organization_id = ? AND quote_id = ? AND product_id = ? AND active = 1",
+      params: [now, now, input.organizationId, workOrder.quote_id, input.productId],
+    });
   }
-  return result;
+  return { statements, movementId: built.id, outboxEventId: built.event.id };
 }
 
-/**
- * Distribui a quantidade consumida entre os itens da OS daquele produto (em ordem, até o
- * planejado de cada um). O que exceder o planejado não é atribuído — é material extra,
- * que aparece no ledger mas não muda o plano do orçamento.
- */
-async function attributeToWorkOrderItems(db: LocalDbExecutor, input: ConsumeStockInput) {
-  const now = new Date().toISOString();
-
-  if (input.workOrderItemId) {
-    await db.execute(
-      "UPDATE work_order_items SET consumed_thousandths = consumed_thousandths + ?, updated_at = ? WHERE id = ? AND organization_id = ?",
-      [input.quantityThousandths, now, input.workOrderItemId, input.organizationId],
-    );
-    return;
-  }
-
-  const items = await db.select<{ id: string; quantity_thousandths: number; consumed_thousandths: number }>(
-    `SELECT id, quantity_thousandths, consumed_thousandths FROM work_order_items
-     WHERE organization_id = ? AND work_order_id = ? AND product_id = ? AND type = 'PART'
-       AND quantity_thousandths > consumed_thousandths AND deleted_at IS NULL
-     ORDER BY rowid`,
-    [input.organizationId, input.workOrderId, input.productId],
-  );
-
-  let left = input.quantityThousandths;
-  for (const item of items) {
-    if (left <= 0) break;
-    const take = Math.min(left, item.quantity_thousandths - item.consumed_thousandths);
-    await db.execute(
-      "UPDATE work_order_items SET consumed_thousandths = consumed_thousandths + ?, updated_at = ? WHERE id = ? AND organization_id = ?",
-      [take, now, item.id, input.organizationId],
-    );
-    left -= take;
-  }
+// Mirrors app/actions.ts consumePart: blocks when ledger balance < quantity, writes a negative movement.
+export async function consumeLocalStockForWorkOrder(db: LocalDbExecutor, input: ConsumeStockInput, ctx: LocalWriteContext) {
+  const plan = await buildWorkOrderStockConsumption(db, input, ctx);
+  await runStatements(db, plan.statements);
+  return { movementId: plan.movementId, outboxEventId: plan.outboxEventId };
 }

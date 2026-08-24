@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { canTransitionWorkOrder, reopenableWorkOrderStatuses, workOrderStatuses } from "@/packages/domain/src";
+import { canTransitionWorkOrder, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue } from "@/packages/domain/src";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -25,6 +25,11 @@ const status = z.enum(workOrderStatuses);
 
 // Each handler applies ONE local event to Postgres inside the push transaction. Throwing => event REJECTED (recorded, never retried
 // blindly by the server; the client keeps it in ERROR with the message). organization_id always comes from the authenticated token.
+//
+// AUTORIA (achado MÉDIO de 2026-08-24): userId NUNCA vem do payload — vem de ctx.userId, que sai do token
+// autenticado. Antes, um mecânico podia atribuir a baixa de estoque ou o recebimento em dinheiro ao dono.
+// Os schemas abaixo NÃO são .strict(): o zod descarta silenciosamente a chave `userId` que os dispositivos
+// antigos continuam enviando, então remover o campo do schema não rejeita nenhum evento em trânsito.
 const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyContext) => Promise<void>> = {
   async CustomerCreated(tx, event, ctx) {
     const p = z.object({ id: uuid, name: z.string().min(1), document: optionalText, phone: optionalText, whatsapp: optionalText, email: optionalText, address: optionalText, city: optionalText, notes: optionalText, marketingConsent: z.boolean().default(false) }).parse(event.payload);
@@ -83,41 +88,41 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async WorkOrderCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), entryKm: int.nonnegative(), complaint: optionalText, quoteId: optionalText, expectedAt: optionalText, number: z.string().min(1), status, userId: z.string(), historyId: uuid }).parse(event.payload);
+    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), entryKm: int.nonnegative(), complaint: optionalText, quoteId: optionalText, expectedAt: optionalText, number: z.string().min(1), status, historyId: uuid }).parse(event.payload);
     await assertOwned(tx.vehicle.findFirst({ where: { id: p.vehicleId, customerId: p.customerId, organizationId: ctx.organizationId } }), "Cliente/moto inválido.");
     await tx.workOrder.create({
       data: {
         id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, vehicleId: p.vehicleId, quoteId: p.quoteId ?? undefined, number: p.number, status: p.status, entryKm: p.entryKm, complaint: p.complaint,
         expectedAt: p.expectedAt ? new Date(p.expectedAt) : undefined, entryAt: new Date(event.createdAt), createdAt: new Date(event.createdAt),
-        statusHistory: { create: { id: p.historyId, toStatus: p.status, userId: p.userId, createdAt: new Date(event.createdAt) } },
+        statusHistory: { create: { id: p.historyId, toStatus: p.status, userId: ctx.userId, createdAt: new Date(event.createdAt) } },
       },
     });
   },
 
   async WorkOrderStatusChanged(tx, event, ctx) {
-    const p = z.object({ from: status, to: status, userId: z.string(), note: optionalText, historyId: uuid }).parse(event.payload);
+    const p = z.object({ from: status, to: status, note: optionalText, historyId: uuid }).parse(event.payload);
     const wo = await assertOwned(tx.workOrder.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "OS não encontrada.");
     if (wo.status !== p.from) throw new Error(`Conflito: OS está em ${wo.status}, evento esperava ${p.from}.`);
     if (!canTransitionWorkOrder(p.from, p.to)) throw new Error(`Transição inválida: ${p.from} -> ${p.to}`);
     const when = new Date(event.createdAt);
     await tx.workOrder.update({ where: { id: wo.id }, data: { status: p.to, completedAt: p.to === "COMPLETED" ? when : wo.completedAt, deliveredAt: p.to === "DELIVERED" ? when : wo.deliveredAt } });
-    await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: p.to, userId: p.userId, note: p.note, createdAt: when } });
+    await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: p.to, userId: ctx.userId, note: p.note, createdAt: when } });
   },
 
   async WorkOrderReopened(tx, event, ctx) {
-    const p = z.object({ from: status, to: z.literal("IN_PROGRESS"), reason: z.string().min(5), userId: z.string(), historyId: uuid }).parse(event.payload);
+    const p = z.object({ from: status, to: z.literal("IN_PROGRESS"), reason: z.string().min(5), historyId: uuid }).parse(event.payload);
     const wo = await assertOwned(tx.workOrder.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "OS não encontrada.");
     if (wo.status !== p.from) throw new Error(`Conflito: OS está em ${wo.status}, reabertura partia de ${p.from}.`);
     if (!reopenableWorkOrderStatuses.includes(p.from)) throw new Error(`OS em ${p.from} não pode ser reaberta.`);
     const when = new Date(event.createdAt);
     await tx.workOrder.update({ where: { id: wo.id }, data: { status: "IN_PROGRESS", completedAt: null, deliveredAt: null } });
-    await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: "IN_PROGRESS", userId: p.userId, note: `Reabertura: ${p.reason}`, createdAt: when } });
+    await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: "IN_PROGRESS", userId: ctx.userId, note: `Reabertura: ${p.reason}`, createdAt: when } });
   },
 
   async ChecklistCompleted(tx, event, ctx) {
-    const p = z.object({ id: uuid, workOrderId: z.string(), userId: z.string(), payload: z.record(z.string(), z.unknown()), templateName: z.string().default("Entrada padrão"), signedName: optionalText }).parse(event.payload);
+    const p = z.object({ id: uuid, workOrderId: z.string(), payload: z.record(z.string(), z.unknown()), templateName: z.string().default("Entrada padrão"), signedName: optionalText }).parse(event.payload);
     await assertOwned(tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } }), "OS inválida.");
-    await tx.checklistEntry.create({ data: { id: p.id, organizationId: ctx.organizationId, workOrderId: p.workOrderId, userId: p.userId, templateName: p.templateName, payload: p.payload as Prisma.InputJsonValue, signedName: p.signedName, createdAt: new Date(event.createdAt) } });
+    await tx.checklistEntry.create({ data: { id: p.id, organizationId: ctx.organizationId, workOrderId: p.workOrderId, userId: ctx.userId, templateName: p.templateName, payload: p.payload as Prisma.InputJsonValue, signedName: p.signedName, createdAt: new Date(event.createdAt) } });
   },
 
   async QuoteCreated(tx, event, ctx) {
@@ -138,7 +143,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
 
   async QuoteVersionCreated(tx, event, ctx) {
     const item = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.default(0) });
-    const p = z.object({ quoteVersion: int.min(2), items: z.array(item).min(1), totalCents: int, userId: z.string(), baseVersion: int.positive(), resultVersion: int.positive() }).parse(event.payload);
+    const p = z.object({ quoteVersion: int.min(2), items: z.array(item).min(1), totalCents: int, baseVersion: int.positive(), resultVersion: int.positive() }).parse(event.payload);
     const quote = await assertOwned(tx.quote.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Orçamento não encontrado.");
     if (quote.status !== "DRAFT" && quote.status !== "SENT") throw new Error(`Conflito: orçamento já está ${quote.status}.`);
     if (p.quoteVersion !== quote.currentVersion + 1) throw new Error(`Conflito: versão de orçamento ${p.quoteVersion} não sucede a atual ${quote.currentVersion}.`);
@@ -155,7 +160,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
 
   async QuoteApproved(tx, event, ctx) {
     const p = z.object({
-      approvedVersion: int.positive(), channel: z.string().min(1), userId: z.string(), approvedAt: z.string(),
+      approvedVersion: int.positive(), channel: z.string().min(1), approvedAt: z.string(),
       workOrder: z.object({ id: uuid, number: z.string().min(1), historyId: uuid, entryKm: int.nonnegative() }),
       reservations: z.array(z.object({ id: uuid, productId: z.string(), quantityThousandths: int.positive() })),
       receivable: z.object({ id: uuid, amountCents: int.nonnegative() }),
@@ -168,10 +173,11 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       data: {
         id: p.workOrder.id, organizationId: ctx.organizationId, customerId: quote.customerId, vehicleId: quote.vehicleId, quoteId: quote.id, number: p.workOrder.number, status: "APPROVED", entryKm: p.workOrder.entryKm, total: quote.total, entryAt: when, createdAt: when,
         items: { create: quote.items.filter((i) => i.version === p.approvedVersion).map((i) => ({ type: i.type, description: i.description, productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice, unitCost: i.unitCost })) },
-        statusHistory: { create: { id: p.workOrder.historyId, toStatus: "APPROVED", userId: p.userId, note: "OS criada a partir de orçamento aprovado", createdAt: when } },
+        statusHistory: { create: { id: p.workOrder.historyId, toStatus: "APPROVED", userId: ctx.userId, note: "OS criada a partir de orçamento aprovado", createdAt: when } },
       },
     });
     for (const r of p.reservations) {
+      await assertOwned(tx.product.findFirst({ where: { id: r.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
       await tx.stockReservation.create({ data: { id: r.id, organizationId: ctx.organizationId, productId: r.productId, quoteId: quote.id, quantity: thousandths(r.quantityThousandths), createdAt: when } });
     }
     await tx.financialAccount.create({ data: { id: p.receivable.id, organizationId: ctx.organizationId, customerId: quote.customerId, type: "RECEIVABLE", description: `OS ${p.workOrder.number}`, amount: cents(p.receivable.amountCents), dueDate: when, originType: "WORK_ORDER", originId: p.workOrder.id, createdAt: when } });
@@ -180,7 +186,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   async PartSaleCreated(tx, event, ctx) {
     const item = z.object({ productId: z.string(), quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), unitCostCents: int.nonnegative(), movementId: uuid, description: z.string().optional() });
     const p = z.object({
-      id: uuid, number: z.string().min(1), customerId: optionalText, totalCents: int.nonnegative(), paymentMethod: z.string().min(1), note: optionalText, userId: z.string(),
+      id: uuid, number: z.string().min(1), customerId: optionalText, totalCents: int.nonnegative(), paymentMethod: z.string().min(1), note: optionalText,
       items: z.array(item).min(1),
       receivable: z.object({ id: uuid, amountCents: int.nonnegative(), paid: z.boolean() }),
       paymentId: z.string().uuid().nullable(), cashMovementId: z.string().uuid().nullable(), cashSessionId: z.string().uuid().nullable(),
@@ -191,22 +197,30 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     // a venda avulsa vira ledger: um movimento negativo por item, mais o financeiro
     for (const i of p.items) {
       await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
-      await tx.stockMovement.create({ data: { id: i.movementId, organizationId: ctx.organizationId, productId: i.productId, type: "POS_SALE", quantity: thousandths(-i.quantityThousandths), unitCost: cents(i.unitCostCents), reference: p.number, userId: p.userId, createdAt: when } });
+      await tx.stockMovement.create({ data: { id: i.movementId, organizationId: ctx.organizationId, productId: i.productId, type: "POS_SALE", quantity: thousandths(-i.quantityThousandths), unitCost: cents(i.unitCostCents), reference: p.number, userId: ctx.userId, createdAt: when } });
+      await assertNonNegativeStock(tx, ctx.organizationId, i.productId);
     }
     await tx.financialAccount.create({ data: { id: p.receivable.id, organizationId: ctx.organizationId, customerId: p.customerId ?? undefined, type: "RECEIVABLE", description: `Venda ${p.number}`, amount: cents(p.receivable.amountCents), dueDate: when, paidAt: p.receivable.paid ? when : null, status: p.receivable.paid ? "PAID" : "OPEN", originType: "PART_SALE", originId: p.id, createdAt: when } });
     if (p.paymentId) {
-      await tx.payment.create({ data: { id: p.paymentId, organizationId: ctx.organizationId, financialAccountId: p.receivable.id, amount: cents(p.receivable.amountCents), method: p.paymentMethod, userId: p.userId, createdAt: when } });
+      await tx.payment.create({ data: { id: p.paymentId, organizationId: ctx.organizationId, financialAccountId: p.receivable.id, amount: cents(p.receivable.amountCents), method: p.paymentMethod, userId: ctx.userId, createdAt: when } });
     }
     if (p.cashMovementId && p.cashSessionId) {
       const session = await assertOwned(tx.cashSession.findFirst({ where: { id: p.cashSessionId, organizationId: ctx.organizationId } }), "Caixa inválido.");
-      await tx.cashMovement.create({ data: { id: p.cashMovementId, cashSessionId: session.id, type: "SALE", description: `Venda ${p.number}`, amount: cents(p.receivable.amountCents), userId: p.userId, createdAt: when } });
+      await tx.cashMovement.create({ data: { id: p.cashMovementId, cashSessionId: session.id, type: "SALE", description: `Venda ${p.number}`, amount: cents(p.receivable.amountCents), userId: ctx.userId, createdAt: when } });
     }
   },
 
   async StockMovementCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, productId: z.string(), workOrderId: optionalText, type: z.enum(["PURCHASE", "WORK_ORDER_CONSUMPTION", "POS_SALE", "RETURN", "WARRANTY", "ADJUSTMENT", "LOSS", "TRANSFER", "INVENTORY"]), quantityThousandths: int.refine((v) => v !== 0), unitCostCents: int.nonnegative(), reference: optionalText, note: optionalText, userId: z.string() }).parse(event.payload);
+    const p = z.object({ id: uuid, productId: z.string(), workOrderId: optionalText, type: z.enum(["PURCHASE", "WORK_ORDER_CONSUMPTION", "POS_SALE", "RETURN", "WARRANTY", "ADJUSTMENT", "LOSS", "TRANSFER", "INVENTORY"]), quantityThousandths: int.refine((v) => v !== 0), unitCostCents: int.nonnegative(), reference: optionalText, note: optionalText }).parse(event.payload);
     await assertOwned(tx.product.findFirst({ where: { id: p.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
-    await tx.stockMovement.create({ data: { id: p.id, organizationId: ctx.organizationId, productId: p.productId, workOrderId: p.workOrderId ?? undefined, type: p.type, quantity: thousandths(p.quantityThousandths), unitCost: cents(p.unitCostCents), reference: p.reference, note: p.note, userId: p.userId, createdAt: new Date(event.createdAt) } });
+    if (p.workOrderId) await assertOwned(tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } }), "OS inválida.");
+    await tx.stockMovement.create({ data: { id: p.id, organizationId: ctx.organizationId, productId: p.productId, workOrderId: p.workOrderId ?? undefined, type: p.type, quantity: thousandths(p.quantityThousandths), unitCost: cents(p.unitCostCents), reference: p.reference, note: p.note, userId: ctx.userId, createdAt: new Date(event.createdAt) } });
+    // "não se consome o que não existe" só existia no cliente local e no web. Dois dispositivos offline
+    // baixavam a MESMA última peça e ambos passavam na checagem local. A soma vale aqui, DEPOIS do insert,
+    // dentro da transação do push: se o saldo ficou negativo o throw devolve rejeição com motivo ao dispositivo.
+    // Só movimento de SAÍDA é barrado: uma entrada nunca pode ser recusada por um saldo já negativo,
+    // senão um estoque estourado antes desta guarda ficaria impossível de corrigir.
+    if (p.quantityThousandths < 0) await assertNonNegativeStock(tx, ctx.organizationId, p.productId);
     if (p.type === "WORK_ORDER_CONSUMPTION" && p.workOrderId) {
       const wo = await tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } });
       if (wo?.quoteId) await tx.stockReservation.updateMany({ where: { organizationId: ctx.organizationId, quoteId: wo.quoteId, productId: p.productId, active: true }, data: { active: false, releasedAt: new Date(event.createdAt) } });
@@ -216,6 +230,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   async StockReserved(tx, event, ctx) {
     const p = z.object({ id: uuid, productId: z.string(), quoteId: z.string(), quantityThousandths: int.positive() }).parse(event.payload);
     await assertOwned(tx.quote.findFirst({ where: { id: p.quoteId, organizationId: ctx.organizationId } }), "Orçamento inválido.");
+    await assertOwned(tx.product.findFirst({ where: { id: p.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
     await tx.stockReservation.create({ data: { id: p.id, organizationId: ctx.organizationId, productId: p.productId, quoteId: p.quoteId, quantity: thousandths(p.quantityThousandths), createdAt: new Date(event.createdAt) } });
   },
 
@@ -227,18 +242,18 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async PaymentReceived(tx, event, ctx) {
-    const p = z.object({ id: uuid, accountId: z.string(), amountCents: int.positive(), method: z.string().min(1), userId: z.string(), note: optionalText, receivedAt: z.string() }).parse(event.payload);
+    const p = z.object({ id: uuid, accountId: z.string(), amountCents: int.positive(), method: z.string().min(1), note: optionalText, receivedAt: z.string() }).parse(event.payload);
     const account = await assertOwned(tx.financialAccount.findFirst({ where: { id: p.accountId, organizationId: ctx.organizationId } }), "Conta inválida.");
     if (account.status !== "OPEN") throw new Error(`Conflito: conta está ${account.status}.`);
-    await tx.payment.create({ data: { id: p.id, organizationId: ctx.organizationId, financialAccountId: account.id, amount: cents(p.amountCents), method: p.method, userId: p.userId, note: p.note, createdAt: new Date(p.receivedAt) } });
+    await tx.payment.create({ data: { id: p.id, organizationId: ctx.organizationId, financialAccountId: account.id, amount: cents(p.amountCents), method: p.method, userId: ctx.userId, note: p.note, createdAt: new Date(p.receivedAt) } });
     await tx.financialAccount.update({ where: { id: account.id }, data: { status: "PAID", paidAt: new Date(p.receivedAt) } });
   },
 
   async PaymentReversed(tx, event, ctx) {
-    const p = z.object({ id: uuid, paymentId: z.string(), accountId: z.string(), amountCents: int.negative(), userId: z.string(), note: optionalText, reversedAt: z.string() }).parse(event.payload);
+    const p = z.object({ id: uuid, paymentId: z.string(), accountId: z.string(), amountCents: int.negative(), note: optionalText, reversedAt: z.string() }).parse(event.payload);
     const original = await assertOwned(tx.payment.findFirst({ where: { id: p.paymentId, organizationId: ctx.organizationId } }), "Pagamento não encontrado.");
     if (await tx.payment.findFirst({ where: { reversesPaymentId: original.id } })) throw new Error("Pagamento já estornado.");
-    await tx.payment.create({ data: { id: p.id, organizationId: ctx.organizationId, financialAccountId: original.financialAccountId, amount: cents(p.amountCents), method: original.method, reversesPaymentId: original.id, userId: p.userId, note: p.note, createdAt: new Date(p.reversedAt) } });
+    await tx.payment.create({ data: { id: p.id, organizationId: ctx.organizationId, financialAccountId: original.financialAccountId, amount: cents(p.amountCents), method: original.method, reversesPaymentId: original.id, userId: ctx.userId, note: p.note, createdAt: new Date(p.reversedAt) } });
     await tx.financialAccount.update({ where: { id: original.financialAccountId }, data: { status: "OPEN", paidAt: null } });
   },
 
@@ -248,7 +263,6 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const p = z.object({
       baseVersion: int.positive(), resultVersion: int.positive(),
       mechanicNotes: optionalText, mechanicUserId: optionalText, mechanicName: optionalText,
-      userId: z.string(),
     }).parse(event.payload);
     const row = await assertOwned(tx.workOrder.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "OS não encontrada.");
     // ponytail: WorkOrder não tem coluna de versão no servidor — os outros handlers de OS
@@ -261,32 +275,39 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async CashOpened(tx, event, ctx) {
-    const p = z.object({ id: uuid, openingAmountCents: int.nonnegative(), userId: z.string(), openedAt: z.string() }).parse(event.payload);
-    await tx.cashSession.create({ data: { id: p.id, organizationId: ctx.organizationId, openedById: p.userId, openingAmount: cents(p.openingAmountCents), openedAt: new Date(p.openedAt) } });
+    const p = z.object({ id: uuid, openingAmountCents: int.nonnegative(), openedAt: z.string() }).parse(event.payload);
+    // "um caixa aberto por organização" existia só no cliente local e no web. Dois desktops offline abriam
+    // caixa na mesma manhã e ambos recebiam ACK — o valor esperado no fechamento saía errado nos dois.
+    // Rejeitar é o comportamento certo: o operador vê o conflito em vez de descobrir na conferência.
+    if (await tx.cashSession.findFirst({ where: { organizationId: ctx.organizationId, closedAt: null } })) {
+      throw new Error("Já existe caixa aberto nesta oficina.");
+    }
+    await tx.cashSession.create({ data: { id: p.id, organizationId: ctx.organizationId, openedById: ctx.userId, openingAmount: cents(p.openingAmountCents), openedAt: new Date(p.openedAt) } });
   },
 
   async CashMovementCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, cashSessionId: z.string(), type: z.enum(["SALE", "RECEIPT", "WITHDRAWAL", "SUPPLY", "EXPENSE", "CORRECTION"]), description: z.string().min(1), amountCents: int.refine((v) => v !== 0), userId: z.string() }).parse(event.payload);
+    const p = z.object({ id: uuid, cashSessionId: z.string(), type: z.enum(["SALE", "RECEIPT", "WITHDRAWAL", "SUPPLY", "EXPENSE", "CORRECTION"]), description: z.string().min(1), amountCents: int.refine((v) => v !== 0) }).parse(event.payload);
     const session = await assertOwned(tx.cashSession.findFirst({ where: { id: p.cashSessionId, organizationId: ctx.organizationId } }), "Caixa inválido.");
     if (session.closedAt && session.closedAt < new Date(event.createdAt)) throw new Error("Caixa já fechado.");
-    await tx.cashMovement.create({ data: { id: p.id, cashSessionId: session.id, type: p.type, description: p.description, amount: cents(p.amountCents), userId: p.userId, createdAt: new Date(event.createdAt) } });
+    await tx.cashMovement.create({ data: { id: p.id, cashSessionId: session.id, type: p.type, description: p.description, amount: cents(p.amountCents), userId: ctx.userId, createdAt: new Date(event.createdAt) } });
   },
 
   async CashClosed(tx, event, ctx) {
-    const p = z.object({ closedAt: z.string(), closingCountedCents: int.nonnegative(), userId: z.string() }).parse(event.payload);
+    const p = z.object({ closedAt: z.string(), closingCountedCents: int.nonnegative() }).parse(event.payload);
     const session = await assertOwned(tx.cashSession.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Caixa inválido.");
     if (session.closedAt) throw new Error("Caixa já fechado.");
-    await tx.cashSession.update({ where: { id: session.id }, data: { closedAt: new Date(p.closedAt), closedById: p.userId, closingCounted: cents(p.closingCountedCents) } });
+    await tx.cashSession.update({ where: { id: session.id }, data: { closedAt: new Date(p.closedAt), closedById: ctx.userId, closingCounted: cents(p.closingCountedCents) } });
   },
 
   async FileQueued(tx, event, ctx) {
-    const p = z.object({ id: uuid, entityType: z.string(), entityId: z.string(), category: z.string(), localPath: z.string(), mimeType: z.string(), originalName: z.string(), sizeBytes: int.nonnegative(), userId: z.string(), visibleToCustomer: z.boolean().default(false) }).parse(event.payload);
+    const p = z.object({ id: uuid, entityType: z.enum(["WorkOrder", "Customer", "Vehicle"]), entityId: z.string(), category: z.string(), localPath: z.string(), mimeType: z.string(), originalName: z.string(), sizeBytes: int.nonnegative(), visibleToCustomer: z.boolean().default(false) }).parse(event.payload);
     // a entidade anexada tem de pertencer à organização do token
+    // z.enum acima elimina o "senão": não existe entityType que escape da checagem de posse.
     if (p.entityType === "WorkOrder") await assertOwned(tx.workOrder.findFirst({ where: { id: p.entityId, organizationId: ctx.organizationId } }), "OS inválida.");
     else if (p.entityType === "Customer") await assertOwned(tx.customer.findFirst({ where: { id: p.entityId, organizationId: ctx.organizationId } }), "Cliente inválido.");
-    else if (p.entityType === "Vehicle") await assertOwned(tx.vehicle.findFirst({ where: { id: p.entityId, organizationId: ctx.organizationId } }), "Moto inválida.");
+    else await assertOwned(tx.vehicle.findFirst({ where: { id: p.entityId, organizationId: ctx.organizationId } }), "Moto inválida.");
     // Binary upload happens through /api/v1/sync/files; until then the record points at the device-local copy.
-    await tx.media.create({ data: { id: p.id, organizationId: ctx.organizationId, entityType: p.entityType, entityId: p.entityId, category: p.category, url: `device://${ctx.deviceId}/${p.localPath}`, mimeType: p.mimeType, originalName: p.originalName, sizeBytes: p.sizeBytes, visibleToCustomer: p.visibleToCustomer, uploadedById: p.userId, createdAt: new Date(event.createdAt) } });
+    await tx.media.create({ data: { id: p.id, organizationId: ctx.organizationId, entityType: p.entityType, entityId: p.entityId, category: p.category, url: `device://${ctx.deviceId}/${p.localPath}`, mimeType: p.mimeType, originalName: p.originalName, sizeBytes: p.sizeBytes, visibleToCustomer: p.visibleToCustomer, uploadedById: ctx.userId, createdAt: new Date(event.createdAt) } });
   },
 };
 
@@ -294,6 +315,42 @@ async function assertOwned<T>(query: Promise<T | null>, message: string): Promis
   const row = await query;
   if (!row) throw new Error(message);
   return row;
+}
+
+/**
+ * Saldo do produto = soma do ledger de movimentos. Chamado DEPOIS do insert, ainda na transação
+ * do push: se ficou negativo, o throw desfaz tudo e o dispositivo recebe a rejeição com motivo.
+ * ponytail: soma o ledger inteiro do produto a cada movimento — barato no volume de uma oficina.
+ * Se um dia doer, materialize um saldo por produto e troque a agregação por leitura de coluna.
+ */
+async function assertNonNegativeStock(tx: Tx, organizationId: string, productId: string) {
+  const { _sum } = await tx.stockMovement.aggregate({ _sum: { quantity: true }, where: { organizationId, productId } });
+  if (Number(_sum.quantity ?? 0) < 0) throw new Error("Estoque insuficiente: o movimento deixaria o saldo negativo.");
+}
+
+/**
+ * RBAC do push (achado MÉDIO de 2026-08-24): `authenticateDevice` devolve o papel e a rota descartava.
+ * Um MECHANIC (permissão só de `orders`) quitava conta a receber, mudava preço e fechava caixa pelo sync.
+ * A matriz de permissões é a de packages/domain/src/rbac.ts — a mesma do web, não uma segunda cópia.
+ */
+const eventPermissions: Record<string, PermissionValue> = {
+  CustomerCreated: "customers", CustomerUpdated: "customers",
+  VehicleCreated: "vehicles", VehicleUpdated: "vehicles",
+  ProductCreated: "inventory", ProductUpdated: "inventory",
+  WorkOrderCreated: "orders", WorkOrderStatusChanged: "orders", WorkOrderReopened: "orders", WorkOrderNotesUpdated: "orders",
+  ChecklistCompleted: "orders", FileQueued: "orders",
+  QuoteCreated: "quotes", QuoteVersionCreated: "quotes", QuoteApproved: "quotes",
+  StockMovementCreated: "inventory", StockReserved: "inventory", PartSaleCreated: "inventory",
+  FinancialAccountCreated: "finance", PaymentReceived: "finance", PaymentReversed: "finance",
+  CashOpened: "cash", CashMovementCreated: "cash", CashClosed: "cash",
+};
+
+/** `undefined` = tipo de evento sem handler; quem chama deixa o UnknownEventTypeError falar. */
+export function syncEventPermission(event: { eventType: string; payload: unknown }): PermissionValue | undefined {
+  // Consumo de peça na OS é trabalho de bancada, não de estoque: é o mecânico quem dá a baixa.
+  // Mesma regra do consumePart no web (app/actions.ts exige "orders", não "inventory").
+  if (event.eventType === "StockMovementCreated" && (event.payload as { type?: unknown })?.type === "WORK_ORDER_CONSUMPTION") return "orders";
+  return eventPermissions[event.eventType];
 }
 
 /**
@@ -314,8 +371,7 @@ export async function applySyncEvent(tx: Tx, event: IncomingSyncEvent, ctx: Appl
   const handler = handlers[event.eventType];
   if (!handler) throw new UnknownEventTypeError(event.eventType);
   await handler(tx, event, ctx);
-  const userId = typeof (event.payload as { userId?: unknown })?.userId === "string" ? (event.payload as { userId: string }).userId : ctx.userId;
   await tx.auditLog.create({
-    data: { organizationId: ctx.organizationId, userId, action: `sync.${event.eventType}`, entity: event.entityType, entityId: event.entityId, after: { deviceId: ctx.deviceId, eventId: event.id } as Prisma.InputJsonValue, createdAt: new Date(event.createdAt) },
+    data: { organizationId: ctx.organizationId, userId: ctx.userId, action: `sync.${event.eventType}`, entity: event.entityType, entityId: event.entityId, after: { deviceId: ctx.deviceId, eventId: event.id } as Prisma.InputJsonValue, createdAt: new Date(event.createdAt) },
   });
 }

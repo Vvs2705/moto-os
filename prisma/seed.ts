@@ -1,5 +1,12 @@
 import { PrismaClient, Role, StockMovementType } from "@prisma/client";
 import { hash } from "bcryptjs";
+// Este arquivo é hook do Prisma: dispara sozinho em `migrate dev` e `migrate reset`. Ele cria um
+// OWNER com senha versionada em texto claro (admin@caiomotos.local / Admin123!). Rodar por engano
+// contra produção entrega a oficina inteira — por isso morre antes de abrir conexão.
+if (process.env.NODE_ENV === "production") {
+  throw new Error("prisma/seed.ts cria um OWNER com senha pública — nunca rode com NODE_ENV=production.");
+}
+
 const prisma = new PrismaClient();
 
 async function main() {

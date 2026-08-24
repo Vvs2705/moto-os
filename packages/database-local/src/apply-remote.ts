@@ -123,6 +123,16 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
       eventRow("work_order_status_history", p.historyId, { work_order_id: ctx.change.entityId, from_status: p.from, to_status: "IN_PROGRESS", user_id: p.userId, note: `Reabertura: ${p.reason}` }, ctx),
     ] };
   },
+  // Sem este espelho a observação do mecânico e o responsável escritos na bancada A nunca chegavam na B
+  // (viravam linha em sync_conflicts) — e o comprovante da B saía sem o nome do mecânico.
+  async WorkOrderNotesUpdated(db, p, ctx) {
+    const columns: Record<string, SqlValue> = {};
+    for (const [key, col] of [["mechanicNotes", "mechanic_notes"], ["mechanicUserId", "mechanic_user_id"], ["mechanicName", "mechanic_name"]] as const) {
+      if (p[key] !== undefined) columns[col] = p[key] ?? null;
+    }
+    if (Object.keys(columns).length === 0) return { statements: [] };
+    return applyRemotePatch(db, "work_orders", columns, p, ctx);
+  },
   async ChecklistCompleted(_db, p, ctx) {
     return { statements: [eventRow("checklist_entries", p.id, { work_order_id: p.workOrderId, user_id: p.userId, template_name: p.templateName ?? "Entrada padrão", payload: JSON.stringify(p.payload ?? {}), signed_name: p.signedName ?? null }, ctx)] };
   },
@@ -232,6 +242,9 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
     return { statements: [entityRow("media", p.id, { entity_type: p.entityType, entity_id: p.entityId, category: p.category, local_path: p.localPath, remote_url: null, mime_type: p.mimeType, original_name: p.originalName, size_bytes: p.sizeBytes, visible_to_customer: p.visibleToCustomer ? 1 : 0, uploaded_by_user_id: p.userId, upload_status: "PENDING" }, ctx)] };
   },
 };
+
+/** Eventos que o pull sabe aplicar. Cruzado com os handlers do servidor em lib/sync/apply-event.test.ts. */
+export const supportedRemoteEventTypes = Object.keys(handlers);
 
 export type ApplyRemoteResult = { applied: number; skipped: number; conflicts: number; unsupported: number };
 

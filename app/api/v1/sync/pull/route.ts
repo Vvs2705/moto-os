@@ -12,12 +12,28 @@ export async function GET(request: Request) {
     const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get("limit") ?? "200", 10) || 200, 1), 500);
     if (!Number.isFinite(cursor) || cursor < 0) return Response.json({ error: "cursor inválido" }, { status: 400 });
 
+    /**
+     * BLOQUEADOR da auditoria de 2026-08-24: `sequence` é autoincrement, alocado no INSERT mas só
+     * VISÍVEL no commit — e o push abre uma transação por evento. O dispositivo A pega o 10, o B pega
+     * o 11, o B commita primeiro; quem puxasse nesse instante via só o 11, gravava cursor=11 e o
+     * evento 10 NUNCA mais era entregue (sem uma linha em sync_conflicts).
+     *
+     * A marca d'água só entrega o que já esfriou: nenhuma transação aberta há mais de 5s sobrevive
+     * ao statement_timeout, então o buraco fecha ao custo de ~5s de latência de replicação.
+     * ponytail: o conserto definitivo é ordenar por visibilidade real (pg_current_snapshot()/xmin)
+     * em vez de por sequence — isso reescreve cursor, cliente e testes. Enquanto o volume for de
+     * uma oficina, 5s de atraso valem mais que a reescrita.
+     */
+    const watermark = new Date(Date.now() - 5_000);
+    const visible = { organizationId: session.organizationId, status: "APPLIED" as const, receivedAt: { lt: watermark } };
+
     const rows = await db.syncEvent.findMany({
-      where: { organizationId: session.organizationId, status: "APPLIED", sequence: { gt: cursor }, deviceId: { not: session.deviceId } },
+      where: { ...visible, sequence: { gt: cursor }, deviceId: { not: session.deviceId } },
       orderBy: { sequence: "asc" },
       take: limit,
     });
-    const [last] = await db.syncEvent.findMany({ where: { organizationId: session.organizationId, status: "APPLIED" }, orderBy: { sequence: "desc" }, take: 1, select: { sequence: true } });
+    // o mesmo recorte vale aqui: avançar o cursor até o topo GLOBAL pularia o que ainda não esfriou
+    const [last] = await db.syncEvent.findMany({ where: visible, orderBy: { sequence: "desc" }, take: 1, select: { sequence: true } });
     const nextCursor = rows.length > 0 ? rows[rows.length - 1].sequence : Math.max(cursor, last?.sequence ?? cursor);
 
     return Response.json({

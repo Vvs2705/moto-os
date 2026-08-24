@@ -2,7 +2,8 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { authenticateDevice, jsonError } from "@/lib/api-auth";
 import { db } from "@/lib/db";
-import { applySyncEvent, UnknownEventTypeError } from "@/lib/sync/apply-event";
+import { applySyncEvent, syncEventPermission, UnknownEventTypeError } from "@/lib/sync/apply-event";
+import { hasPermission, type RoleValue } from "@/packages/domain/src";
 
 const eventSchema = z.object({
   id: z.string().uuid(),
@@ -36,6 +37,15 @@ export async function POST(request: Request) {
       const seen = await db.syncEvent.findUnique({ where: { idempotencyKey: event.idempotencyKey } });
       if (seen) {
         acks.push(seen.status === "APPLIED" ? { id: event.id, status: "ACK" } : { id: event.id, status: "REJECTED", error: seen.error ?? "Evento rejeitado anteriormente." });
+        continue;
+      }
+
+      // O desktop não tem tela por papel: quem carrega um token de MECHANIC vê o app inteiro. O RBAC do
+      // sync é a única barreira real entre o mecânico e o dinheiro da oficina. Vem depois do atalho de
+      // idempotência de propósito: evento já aplicado continua recebendo ACK, mesmo se o papel mudou.
+      const permission = syncEventPermission(event);
+      if (permission && !hasPermission(session.role as RoleValue, permission)) {
+        acks.push({ id: event.id, status: "REJECTED", error: `Seu perfil (${session.role}) não tem permissão de "${permission}" para ${event.eventType}.` });
         continue;
       }
 

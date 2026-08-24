@@ -11,7 +11,7 @@ import { approveLocalQuote, createLocalQuote } from "./quotes";
 import { createLocalPartSale, listLocalPartSales } from "./sales";
 import { consumeLocalStockForWorkOrder, createLocalStockMovement, getLocalStockAvailability } from "./stock";
 import { createLocalVehicle } from "./vehicles";
-import { changeLocalWorkOrderStatus } from "./work-orders";
+import { changeLocalWorkOrderStatus, listPendingWorkOrderParts } from "./work-orders";
 
 async function setup() {
   const db = new DatabaseSync(":memory:");
@@ -103,7 +103,7 @@ describe("baixa automática das peças da OS", () => {
     // 4.000 no total: 1.000 manual + 3.000 automáticos ao concluir — nada duplicado
     expect(await getLocalStockAvailability(executor, "org-1", productId)).toMatchObject([{ stock: 6_000, reserved: 0, available: 6_000 }]);
     expect(db.prepare("SELECT SUM(quantity_thousandths) AS q FROM stock_movements WHERE type = 'WORK_ORDER_CONSUMPTION'").get()).toEqual({ q: -4_000 });
-    expect(db.prepare("SELECT consumed_thousandths FROM work_order_items WHERE work_order_id = ?").get(workOrderId)).toEqual({ consumed_thousandths: 4_000 });
+    expect(await listPendingWorkOrderParts(executor, "org-1", workOrderId)).toEqual([]);
   });
 
   it("bloqueia a conclusão quando falta estoque, nomeando a peça, sem aplicar nada", async () => {

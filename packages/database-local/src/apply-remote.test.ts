@@ -10,7 +10,7 @@ import { createLocalProduct } from "./products";
 import { approveLocalQuote, createLocalQuote } from "./quotes";
 import { getLocalStockAvailability } from "./stock";
 import { createLocalVehicle } from "./vehicles";
-import { changeLocalWorkOrderStatus, getLocalWorkOrder, listLocalWorkOrderHistory } from "./work-orders";
+import { changeLocalWorkOrderStatus, createLocalWorkOrder, getLocalWorkOrder, listLocalWorkOrderHistory, updateLocalWorkOrderNotes } from "./work-orders";
 
 async function device(name: string) {
   const db = new DatabaseSync(":memory:");
@@ -50,6 +50,23 @@ describe("applying remote changes locally", () => {
 
     // replay is idempotent
     expect(await applyRemoteChanges(b.executor, "org-1", changes)).toMatchObject({ applied: 0, skipped: changes.length, conflicts: 0 });
+  });
+
+  it("aplica a anotação e o mecânico responsável vindos da outra bancada", async () => {
+    const a = await device("A");
+    const b = await device("B");
+    const customer = await createLocalCustomer(a.executor, { organizationId: "org-1", name: "C" }, a.ctx);
+    const vehicle = await createLocalVehicle(a.executor, { organizationId: "org-1", customerId: customer.customerId, brand: "H", model: "CG" }, a.ctx);
+    const { workOrderId } = await createLocalWorkOrder(a.executor, { organizationId: "org-1", customerId: customer.customerId, vehicleId: vehicle.vehicleId, entryKm: 10, userId: "u" }, a.ctx);
+    await applyRemoteChanges(b.executor, "org-1", await outboxAsRemote(a));
+    a.db.exec("DELETE FROM sync_outbox");
+
+    await updateLocalWorkOrderNotes(a.executor, { organizationId: "org-1", workOrderId, baseVersion: 1, userId: "u", mechanicNotes: "Rolamento com folga", mechanicName: "Caio" }, a.ctx);
+    const result = await applyRemoteChanges(b.executor, "org-1", await outboxAsRemote(a, 200));
+
+    expect(result).toMatchObject({ applied: 1, conflicts: 0, unsupported: 0 });
+    expect(await getLocalWorkOrder(b.executor, "org-1", workOrderId)).toMatchObject({ mechanic_notes: "Rolamento com folga", mechanic_name: "Caio", version: 2, sync_status: "SYNCED" });
+    expect(await listLocalSyncConflicts(b.executor, "org-1")).toEqual([]);
   });
 
   it("records a conflict instead of overwriting when a status change does not match the local state", async () => {

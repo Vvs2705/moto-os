@@ -33,8 +33,13 @@ export async function POST(request: Request) {
   const number = parsed.workOrderNumber.trim().toUpperCase();
   if (!isValidCpf(cpf)) return Response.json(NOT_FOUND, { status: 404 });
 
-  const workOrder = await db.workOrder.findFirst({
+  // `number` só é único POR organização (@@unique([organizationId, number])): duas oficinas no mesmo
+  // SaaS geram "OS-2026-000001". Sem escopo de tenant, findFirst devolvia a OS de qualquer uma delas —
+  // um cliente das duas (mesmo CPF) via a moto, as peças e o valor da oficina errada. O CPF é o vínculo:
+  // busca as candidatas e fica com a do cliente que casa.
+  const candidates = await db.workOrder.findMany({
     where: { number },
+    orderBy: { entryAt: "desc" },
     include: {
       customer: true,
       vehicle: true,
@@ -46,7 +51,10 @@ export async function POST(request: Request) {
   });
 
   // o vínculo CPF ⇄ OS é a autenticação: sem os dois, é 404 igual para tudo
-  if (!workOrder || onlyDigits(workOrder.customer.document ?? "") !== cpf) {
+  // ponytail: se a MESMA pessoa tiver o mesmo número de OS em duas oficinas, vence a entrada mais
+  // recente. Some com a ambiguidade dando à oficina um prefixo próprio no número da OS.
+  const workOrder = candidates.find((w) => onlyDigits(w.customer.document ?? "") === cpf);
+  if (!workOrder) {
     return Response.json(NOT_FOUND, { status: 404 });
   }
 
@@ -69,7 +77,9 @@ export async function POST(request: Request) {
       deliveredAt: workOrder.deliveredAt?.toISOString() ?? null,
       complaint: workOrder.complaint,
       total: workOrder.total.toString(),
-      mechanicName: workOrder.mechanicName,
+      // LGPD: nome de funcionário num endpoint de autenticação fraca monta a escala da oficina.
+      // O cliente só precisa saber quem cuida da moto dele, não o sobrenome inteiro do mecânico.
+      mechanicName: workOrder.mechanicName ? maskName(workOrder.mechanicName) : null,
     },
     customer: { name: maskName(workOrder.customer.name), document: maskCpf(workOrder.customer.document ?? "") },
     vehicle: { brand: workOrder.vehicle.brand, model: workOrder.vehicle.model, plate: maskPlate(workOrder.vehicle.plate), modelYear: workOrder.vehicle.modelYear },

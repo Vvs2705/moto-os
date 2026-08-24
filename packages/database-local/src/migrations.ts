@@ -398,4 +398,12 @@ CREATE INDEX IF NOT EXISTS idx_part_sale_items_sale ON part_sale_items (part_sal
 ALTER TABLE work_orders ADD COLUMN mechanic_user_id TEXT;
 ALTER TABLE work_orders ADD COLUMN mechanic_name TEXT;`,
   },
+  {
+    version: 8,
+    name: "drop-materialized-consumed",
+    // O consumido por peça passou a ser DERIVADO dos stock_movements da OS. A coluna era local do
+    // dispositivo (não existe no servidor, não viajava em nenhum evento): o outro balcão puxava a OS
+    // com ela zerada, concluía, e dava baixa em dobro. Sem coluna, não há o que dessincronizar.
+    sql: `ALTER TABLE work_order_items DROP COLUMN consumed_thousandths;`,
+  },
 ];

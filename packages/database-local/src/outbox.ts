@@ -45,33 +45,72 @@ export type SyncPushTransport = {
 const entityTables: Record<string, string> = {
   Customer: "customers", Vehicle: "vehicles", Product: "products", Quote: "quotes", WorkOrder: "work_orders", ChecklistEntry: "checklist_entries",
   StockMovement: "stock_movements", StockReservation: "stock_reservations", FinancialAccount: "financial_accounts", Payment: "payments",
-  CashSession: "cash_sessions", CashMovement: "cash_movements", Media: "media",
+  CashSession: "cash_sessions", CashMovement: "cash_movements", Media: "media", PartSale: "part_sales",
 };
 
+/** Linha confirmada no ACK: `column` é "id" ou a FK do pai (as tabelas-filho não têm id no payload). */
+type AckTarget = { table: string; column: string; id: string };
+const byId = (table: string, id: unknown): AckTarget[] => (typeof id === "string" ? [{ table, column: "id", id }] : []);
+const byParent = (table: string, column: string, id: string): AckTarget[] => [{ table, column, id }];
+
 // Composite events create/update rows beyond their own entity; those must be confirmed on ACK as well.
-function derivedEntities(event: PendingOutboxEvent): Array<{ table: string; id: string }> {
+// Sem isso a linha-filha fica PENDING para sempre e todo badge por linha mente.
+function derivedEntities(event: PendingOutboxEvent): AckTarget[] {
   const p = event.payload as Record<string, unknown>;
   switch (event.eventType) {
+    case "QuoteCreated":
+    // ponytail: varre TODOS os itens do orçamento, não só os da versão nova — os anteriores já foram
+    // confirmados pelo evento deles; só mente se um evento anterior tiver sido REJEITADO.
+    case "QuoteVersionCreated":
+      return byParent("quote_items", "quote_id", event.entityId);
     case "QuoteApproved": {
-      const wo = p.workOrder as { id: string } | undefined;
+      const wo = p.workOrder as { id: string; historyId?: string } | undefined;
       const reservations = (p.reservations as Array<{ id: string }> | undefined) ?? [];
       const receivable = p.receivable as { id: string } | undefined;
       return [
-        ...(wo ? [{ table: "work_orders", id: wo.id }] : []),
-        ...reservations.map((r) => ({ table: "stock_reservations", id: r.id })),
-        ...(receivable ? [{ table: "financial_accounts", id: receivable.id }] : []),
+        ...(wo ? [{ table: "work_orders", column: "id", id: wo.id }, ...byParent("work_order_items", "work_order_id", wo.id), ...byId("work_order_status_history", wo.historyId)] : []),
+        ...reservations.map((r) => ({ table: "stock_reservations", column: "id", id: r.id })),
+        ...(receivable ? [{ table: "financial_accounts", column: "id", id: receivable.id }] : []),
+      ];
+    }
+    case "WorkOrderCreated":
+      return [...byParent("work_order_items", "work_order_id", event.entityId), ...byId("work_order_status_history", p.historyId)];
+    case "WorkOrderStatusChanged":
+    case "WorkOrderReopened":
+      return [{ table: "work_orders", column: "id", id: event.entityId }, ...byId("work_order_status_history", p.historyId)];
+    case "PartSaleCreated": {
+      const items = (p.items as Array<{ movementId?: string }> | undefined) ?? [];
+      const receivable = p.receivable as { id: string } | undefined;
+      return [
+        ...byParent("part_sale_items", "part_sale_id", event.entityId),
+        ...items.flatMap((i) => byId("stock_movements", i.movementId)),
+        ...(receivable ? byId("financial_accounts", receivable.id) : []),
+        ...byId("payments", p.paymentId),
+        ...byId("cash_movements", p.cashMovementId),
       ];
     }
     case "PaymentReceived":
     case "PaymentReversed":
-      return typeof p.accountId === "string" ? [{ table: "financial_accounts", id: p.accountId }] : [];
-    case "WorkOrderStatusChanged":
-      return [{ table: "work_orders", id: event.entityId }];
+      return byId("financial_accounts", p.accountId);
     case "CashClosed":
-      return [{ table: "cash_sessions", id: event.entityId }];
+      return [{ table: "cash_sessions", column: "id", id: event.entityId }];
     default:
       return [];
   }
+}
+
+/**
+ * Devolve à fila os eventos travados em SYNCING e diz quantos foram. Rodar na abertura do app, ANTES do
+ * primeiro push: `pushLocalOutbox` marca o lote como SYNCING antes de enviar, então fechar o app, cair a
+ * energia ou o WebView morrer entre a marcação e o ACK deixa a venda/OS presa para sempre (listPendingOutbox
+ * só pega PENDING ou ERROR vencido) — some do servidor sem erro visível, com o indicador em "SINCRONIZANDO".
+ * Reenviar é seguro: o servidor deduplica por `device_id:event_id`.
+ */
+export async function recoverStuckOutbox(db: LocalDbExecutor): Promise<number> {
+  const [row] = await db.select<{ n: number }>("SELECT COUNT(*) AS n FROM sync_outbox WHERE status = 'SYNCING'");
+  const stuck = row?.n ?? 0;
+  if (stuck > 0) await db.execute("UPDATE sync_outbox SET status = 'PENDING' WHERE status = 'SYNCING'");
+  return stuck;
 }
 
 export type PushOutboxResult = { pushed: number; acked: number; rejected: number; transportError?: string };
@@ -107,9 +146,9 @@ export async function pushLocalOutbox(db: LocalDbExecutor, organizationId: strin
       acked += 1;
       await db.execute("UPDATE sync_outbox SET status = 'SYNCED', synced_at = ?, attempts = attempts + 1, last_error = NULL WHERE id = ?", [nowIso, event.id]);
       const table = entityTables[event.entityType];
-      const targets = [...(table ? [{ table, id: event.entityId }] : []), ...derivedEntities(event)];
+      const targets: AckTarget[] = [...(table ? [{ table, column: "id", id: event.entityId }] : []), ...derivedEntities(event)];
       for (const t of targets) {
-        await db.execute(`UPDATE ${t.table} SET sync_status = 'SYNCED', synced_at = ? WHERE id = ? AND organization_id = ?`, [nowIso, t.id, organizationId]);
+        await db.execute(`UPDATE ${t.table} SET sync_status = 'SYNCED', synced_at = ? WHERE ${t.column} = ? AND organization_id = ?`, [nowIso, t.id, organizationId]);
       }
     } else {
       rejected += 1;
