@@ -1,5 +1,6 @@
 "use server";
 import { compare, hash } from "bcryptjs";
+import { mediaFilePath, mediaUrl, storedFileName } from "@/lib/media-storage";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -208,10 +209,11 @@ export async function uploadWorkOrderPhoto(formData: FormData) {
   if(file.size>6*1024*1024) throw new Error("Foto excede 6 MB.");
   if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new Error("Formato não permitido.");
   const ext=file.type==="image/png"?"png":file.type==="image/webp"?"webp":"jpg";
-  const safeOrg=s.organizationId.replace(/[^a-zA-Z0-9_-]/g,"_"), dir=path.join(process.cwd(),"public","uploads",safeOrg);
-  await mkdir(dir,{recursive:true}); const filename=`${Date.now()}-${crypto.randomUUID()}.${ext}`;
-  await writeFile(path.join(dir,filename),Buffer.from(await file.arrayBuffer()));
-  const media=await db.media.create({data:{organizationId:s.organizationId,entityType:"WORK_ORDER",entityId:workOrderId,category,url:`/uploads/${safeOrg}/${filename}`,mimeType:file.type,originalName:file.name,sizeBytes:file.size,visibleToCustomer:formData.get("visibleToCustomer")==="on",uploadedById:s.userId}});
+  const mediaId=crypto.randomUUID();
+  const absolute=mediaFilePath(s.organizationId,storedFileName(mediaId,ext));
+  await mkdir(path.dirname(absolute),{recursive:true});
+  await writeFile(absolute,Buffer.from(await file.arrayBuffer()));
+  const media=await db.media.create({data:{id:mediaId,organizationId:s.organizationId,entityType:"WORK_ORDER",entityId:workOrderId,category,url:mediaUrl(mediaId),mimeType:file.type,originalName:file.name,sizeBytes:file.size,visibleToCustomer:formData.get("visibleToCustomer")==="on",uploadedById:s.userId}});
   await audit({organizationId:s.organizationId,userId:s.userId,action:"media.upload",entity:"WorkOrder",entityId:workOrderId,after:{mediaId:media.id,category}});
   revalidatePath(`/orders/${workOrderId}`);
 }

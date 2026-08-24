@@ -15,6 +15,7 @@ export const syncEventTypes = [
   "WorkOrderReopened",
   "StockReserved",
   "StockMovementCreated",
+  "PartSaleCreated",
   "FinancialAccountCreated",
   "PaymentReceived",
   "PaymentReversed",

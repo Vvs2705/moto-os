@@ -2,7 +2,23 @@ import { SignJWT, jwtVerify } from "jose";
 import { db } from "./db";
 import type { Session } from "./session";
 
-const secret = new TextEncoder().encode(process.env.SESSION_SECRET || "dev-only-secret-change-me-please-32chars");
+/**
+ * ACHADO ALTO da auditoria de 2026-08-23: com fallback silencioso, subir sem a variável
+ * assinaria os JWT com um segredo público do repositório — qualquer um forjaria um token
+ * de dispositivo de qualquer organização. Em produção, falha no boot.
+ */
+function loadSessionSecret() {
+  const value = process.env.SESSION_SECRET;
+  if (process.env.NODE_ENV === "production") {
+    if (!value || value.length < 32) {
+      throw new Error("SESSION_SECRET ausente ou com menos de 32 caracteres — obrigatório em produção.");
+    }
+    return value;
+  }
+  return value || "dev-only-secret-change-me-please-32chars";
+}
+
+const secret = new TextEncoder().encode(loadSessionSecret());
 export const API_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days: device token backing the offline login window
 
 export type DeviceSession = Session & { deviceId: string };

@@ -177,6 +177,32 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     await tx.financialAccount.create({ data: { id: p.receivable.id, organizationId: ctx.organizationId, customerId: quote.customerId, type: "RECEIVABLE", description: `OS ${p.workOrder.number}`, amount: cents(p.receivable.amountCents), dueDate: when, originType: "WORK_ORDER", originId: p.workOrder.id, createdAt: when } });
   },
 
+  async PartSaleCreated(tx, event, ctx) {
+    const item = z.object({ productId: z.string(), quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), unitCostCents: int.nonnegative(), movementId: uuid, description: z.string().optional() });
+    const p = z.object({
+      id: uuid, number: z.string().min(1), customerId: optionalText, totalCents: int.nonnegative(), paymentMethod: z.string().min(1), note: optionalText, userId: z.string(),
+      items: z.array(item).min(1),
+      receivable: z.object({ id: uuid, amountCents: int.nonnegative(), paid: z.boolean() }),
+      paymentId: z.string().uuid().nullable(), cashMovementId: z.string().uuid().nullable(), cashSessionId: z.string().uuid().nullable(),
+    }).parse(event.payload);
+    if (p.customerId) await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
+    const when = new Date(event.createdAt);
+
+    // a venda avulsa vira ledger: um movimento negativo por item, mais o financeiro
+    for (const i of p.items) {
+      await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
+      await tx.stockMovement.create({ data: { id: i.movementId, organizationId: ctx.organizationId, productId: i.productId, type: "POS_SALE", quantity: thousandths(-i.quantityThousandths), unitCost: cents(i.unitCostCents), reference: p.number, userId: p.userId, createdAt: when } });
+    }
+    await tx.financialAccount.create({ data: { id: p.receivable.id, organizationId: ctx.organizationId, customerId: p.customerId ?? undefined, type: "RECEIVABLE", description: `Venda ${p.number}`, amount: cents(p.receivable.amountCents), dueDate: when, paidAt: p.receivable.paid ? when : null, status: p.receivable.paid ? "PAID" : "OPEN", originType: "PART_SALE", originId: p.id, createdAt: when } });
+    if (p.paymentId) {
+      await tx.payment.create({ data: { id: p.paymentId, organizationId: ctx.organizationId, financialAccountId: p.receivable.id, amount: cents(p.receivable.amountCents), method: p.paymentMethod, userId: p.userId, createdAt: when } });
+    }
+    if (p.cashMovementId && p.cashSessionId) {
+      const session = await assertOwned(tx.cashSession.findFirst({ where: { id: p.cashSessionId, organizationId: ctx.organizationId } }), "Caixa inválido.");
+      await tx.cashMovement.create({ data: { id: p.cashMovementId, cashSessionId: session.id, type: "SALE", description: `Venda ${p.number}`, amount: cents(p.receivable.amountCents), userId: p.userId, createdAt: when } });
+    }
+  },
+
   async StockMovementCreated(tx, event, ctx) {
     const p = z.object({ id: uuid, productId: z.string(), workOrderId: optionalText, type: z.enum(["PURCHASE", "WORK_ORDER_CONSUMPTION", "POS_SALE", "RETURN", "WARRANTY", "ADJUSTMENT", "LOSS", "TRANSFER", "INVENTORY"]), quantityThousandths: int.refine((v) => v !== 0), unitCostCents: int.nonnegative(), reference: optionalText, note: optionalText, userId: z.string() }).parse(event.payload);
     await assertOwned(tx.product.findFirst({ where: { id: p.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
@@ -195,6 +221,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
 
   async FinancialAccountCreated(tx, event, ctx) {
     const p = z.object({ id: uuid, type: z.enum(["RECEIVABLE", "PAYABLE"]), description: z.string().min(1), amountCents: int.positive(), dueDate: z.string(), customerId: optionalText, originType: optionalText, originId: optionalText }).parse(event.payload);
+    // isolamento de tenant: o cliente referenciado tem de ser da mesma organização do token
+    if (p.customerId) await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
     await tx.financialAccount.create({ data: { id: p.id, organizationId: ctx.organizationId, type: p.type, description: p.description, amount: cents(p.amountCents), dueDate: new Date(p.dueDate.length === 10 ? `${p.dueDate}T12:00:00Z` : p.dueDate), customerId: p.customerId ?? undefined, originType: p.originType, originId: p.originId, createdAt: new Date(event.createdAt) } });
   },
 
@@ -235,6 +263,10 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
 
   async FileQueued(tx, event, ctx) {
     const p = z.object({ id: uuid, entityType: z.string(), entityId: z.string(), category: z.string(), localPath: z.string(), mimeType: z.string(), originalName: z.string(), sizeBytes: int.nonnegative(), userId: z.string(), visibleToCustomer: z.boolean().default(false) }).parse(event.payload);
+    // a entidade anexada tem de pertencer à organização do token
+    if (p.entityType === "WorkOrder") await assertOwned(tx.workOrder.findFirst({ where: { id: p.entityId, organizationId: ctx.organizationId } }), "OS inválida.");
+    else if (p.entityType === "Customer") await assertOwned(tx.customer.findFirst({ where: { id: p.entityId, organizationId: ctx.organizationId } }), "Cliente inválido.");
+    else if (p.entityType === "Vehicle") await assertOwned(tx.vehicle.findFirst({ where: { id: p.entityId, organizationId: ctx.organizationId } }), "Moto inválida.");
     // Binary upload happens through /api/v1/sync/files; until then the record points at the device-local copy.
     await tx.media.create({ data: { id: p.id, organizationId: ctx.organizationId, entityType: p.entityType, entityId: p.entityId, category: p.category, url: `device://${ctx.deviceId}/${p.localPath}`, mimeType: p.mimeType, originalName: p.originalName, sizeBytes: p.sizeBytes, visibleToCustomer: p.visibleToCustomer, uploadedById: p.userId, createdAt: new Date(event.createdAt) } });
   },

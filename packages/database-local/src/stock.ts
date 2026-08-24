@@ -110,6 +110,8 @@ export type ConsumeStockInput = {
   workOrderId: string;
   quantityThousandths: number;
   userId: string;
+  /** Item da OS que originou o consumo — usado para não dar baixa duas vezes na conclusão. */
+  workOrderItemId?: string | null;
 };
 
 // Mirrors app/actions.ts consumePart: blocks when ledger balance < quantity, writes a negative movement.
@@ -141,6 +143,10 @@ export async function consumeLocalStockForWorkOrder(db: LocalDbExecutor, input: 
     ctx,
   );
 
+  // Abate o que saiu do que estava planejado na OS. Sem isso, o consumo manual não conta
+  // contra o item e a baixa automática da conclusão sairia em DOBRO.
+  await attributeToWorkOrderItems(db, input);
+
   if (workOrder.quote_id) {
     await db.execute(
       "UPDATE stock_reservations SET active = 0, released_at = ?, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE organization_id = ? AND quote_id = ? AND product_id = ? AND active = 1",
@@ -148,4 +154,40 @@ export async function consumeLocalStockForWorkOrder(db: LocalDbExecutor, input: 
     );
   }
   return result;
+}
+
+/**
+ * Distribui a quantidade consumida entre os itens da OS daquele produto (em ordem, até o
+ * planejado de cada um). O que exceder o planejado não é atribuído — é material extra,
+ * que aparece no ledger mas não muda o plano do orçamento.
+ */
+async function attributeToWorkOrderItems(db: LocalDbExecutor, input: ConsumeStockInput) {
+  const now = new Date().toISOString();
+
+  if (input.workOrderItemId) {
+    await db.execute(
+      "UPDATE work_order_items SET consumed_thousandths = consumed_thousandths + ?, updated_at = ? WHERE id = ? AND organization_id = ?",
+      [input.quantityThousandths, now, input.workOrderItemId, input.organizationId],
+    );
+    return;
+  }
+
+  const items = await db.select<{ id: string; quantity_thousandths: number; consumed_thousandths: number }>(
+    `SELECT id, quantity_thousandths, consumed_thousandths FROM work_order_items
+     WHERE organization_id = ? AND work_order_id = ? AND product_id = ? AND type = 'PART'
+       AND quantity_thousandths > consumed_thousandths AND deleted_at IS NULL
+     ORDER BY rowid`,
+    [input.organizationId, input.workOrderId, input.productId],
+  );
+
+  let left = input.quantityThousandths;
+  for (const item of items) {
+    if (left <= 0) break;
+    const take = Math.min(left, item.quantity_thousandths - item.consumed_thousandths);
+    await db.execute(
+      "UPDATE work_order_items SET consumed_thousandths = consumed_thousandths + ?, updated_at = ? WHERE id = ? AND organization_id = ?",
+      [take, now, item.id, input.organizationId],
+    );
+    left -= take;
+  }
 }

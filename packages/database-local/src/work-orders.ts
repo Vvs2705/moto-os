@@ -2,6 +2,7 @@ import { guardChanged } from "./transaction";
 import { assertWorkOrderReopen, assertWorkOrderTransition, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { auditInsert } from "./audit";
+import { consumeLocalStockForWorkOrder, getLocalStockAvailability } from "./stock";
 import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext, type SqlStatement, type SqlValue } from "./entity-write";
 
 export type LocalWorkOrderInput = {
@@ -143,11 +144,48 @@ export type ChangeWorkOrderStatusInput = {
   note?: string | null;
 };
 
+export type PendingWorkOrderPart = {
+  itemId: string;
+  productId: string;
+  description: string;
+  remainingThousandths: number;
+  unitCostCents: number;
+};
+
+/** Peças da OS que ainda não saíram do estoque (quantidade do item menos o que já foi consumido). */
+export async function listPendingWorkOrderParts(db: LocalDbExecutor, organizationId: string, workOrderId: string): Promise<PendingWorkOrderPart[]> {
+  const rows = await db.select<{ id: string; product_id: string | null; description: string; quantity_thousandths: number; consumed_thousandths: number; unit_cost_cents: number }>(
+    `SELECT id, product_id, description, quantity_thousandths, consumed_thousandths, unit_cost_cents
+     FROM work_order_items
+     WHERE organization_id = ? AND work_order_id = ? AND type = 'PART' AND product_id IS NOT NULL
+       AND quantity_thousandths > consumed_thousandths AND deleted_at IS NULL`,
+    [organizationId, workOrderId],
+  );
+  return rows.map((r) => ({
+    itemId: r.id,
+    productId: r.product_id as string,
+    description: r.description,
+    remainingThousandths: r.quantity_thousandths - r.consumed_thousandths,
+    unitCostCents: r.unit_cost_cents,
+  }));
+}
+
 // Transition is validated by packages/domain (never only in UI); update + history + outbox commit together.
 export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: ChangeWorkOrderStatusInput, ctx: LocalWriteContext) {
   const current = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
   if (!current) throw new Error(`Work order not found: ${input.workOrderId}`);
   assertWorkOrderTransition(current.status, input.to);
+
+  // Ao CONCLUIR, as peças do orçamento saem do estoque sozinhas — o operador não precisa
+  // consumir item por item. Se faltar saldo, a transição é bloqueada nomeando a peça,
+  // para o ledger nunca ficar mentindo sobre o que existe na prateleira.
+  const autoParts = input.to === "COMPLETED" ? await listPendingWorkOrderParts(db, input.organizationId, input.workOrderId) : [];
+  for (const part of autoParts) {
+    const [availability] = await getLocalStockAvailability(db, input.organizationId, part.productId);
+    if ((availability?.stock ?? 0) < part.remainingThousandths) {
+      throw new Error(`Estoque insuficiente de ${part.description} para concluir a OS: saldo ${(availability?.stock ?? 0) / 1000}, faltam ${part.remainingThousandths / 1000}. Registre a entrada da peça e conclua novamente.`);
+    }
+  }
 
   const now = (ctx.now ?? new Date()).toISOString();
   const historyId = globalThis.crypto.randomUUID();
@@ -181,7 +219,17 @@ export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: Cha
   if (!updated || updated.version !== current.version + 1) {
     throw new Error(`Work order ${input.workOrderId} changed concurrently; reload and retry`);
   }
-  return { historyId, outboxEventId: event.id, status: updated.status };
+
+  // baixa automática depois que a transição foi aceita
+  for (const part of autoParts) {
+    await consumeLocalStockForWorkOrder(
+      db,
+      { organizationId: input.organizationId, productId: part.productId, workOrderId: input.workOrderId, quantityThousandths: part.remainingThousandths, userId: input.userId, workOrderItemId: part.itemId },
+      ctx,
+    );
+  }
+
+  return { historyId, outboxEventId: event.id, status: updated.status, autoConsumed: autoParts.length };
 }
 
 export type ReopenWorkOrderInput = { organizationId: string; workOrderId: string; userId: string; reason: string };

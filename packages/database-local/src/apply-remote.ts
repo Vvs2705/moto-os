@@ -173,6 +173,23 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
       entityRow("financial_accounts", p.receivable.id, { customer_id: quote.customer_id, type: "RECEIVABLE", description: `OS ${wo.number}`, amount_cents: p.receivable.amountCents, due_date: p.approvedAt, status: "OPEN", origin_type: "WORK_ORDER", origin_id: wo.id }, ctx),
     ] };
   },
+  async PartSaleCreated(_db, p, ctx) {
+    const statements: SqlStatement[] = [
+      entityRow("part_sales", p.id, { number: p.number, customer_id: p.customerId ?? null, total_cents: p.totalCents, payment_method: p.paymentMethod, status: "COMPLETED", note: p.note ?? null, user_id: p.userId }, ctx),
+    ];
+    for (const item of (p.items ?? []) as P[]) {
+      statements.push(entityRow("part_sale_items", globalThis.crypto.randomUUID(), { part_sale_id: p.id, product_id: item.productId, description: item.description ?? "", quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: item.unitCostCents ?? 0 }, ctx));
+      statements.push(eventRow("stock_movements", item.movementId, { product_id: item.productId, work_order_id: null, type: "POS_SALE", quantity_thousandths: -item.quantityThousandths, unit_cost_cents: item.unitCostCents ?? 0, reference: p.number, note: null, user_id: p.userId, compensates_movement_id: null }, ctx));
+    }
+    statements.push(entityRow("financial_accounts", p.receivable.id, { customer_id: p.customerId ?? null, type: "RECEIVABLE", description: `Venda ${p.number}`, amount_cents: p.receivable.amountCents, due_date: ctx.change.createdAt, paid_at: p.receivable.paid ? ctx.change.createdAt : null, status: p.receivable.paid ? "PAID" : "OPEN", origin_type: "PART_SALE", origin_id: p.id }, ctx));
+    if (p.paymentId) {
+      statements.push(eventRow("payments", p.paymentId, { financial_account_id: p.receivable.id, amount_cents: p.receivable.amountCents, method: p.paymentMethod, reverses_payment_id: null, user_id: p.userId, note: null }, ctx));
+    }
+    if (p.cashMovementId && p.cashSessionId) {
+      statements.push(eventRow("cash_movements", p.cashMovementId, { cash_session_id: p.cashSessionId, type: "SALE", description: `Venda ${p.number}`, amount_cents: p.receivable.amountCents, user_id: p.userId, corrects_movement_id: null }, ctx));
+    }
+    return { statements };
+  },
   async StockMovementCreated(db, p, ctx) {
     const statements: SqlStatement[] = [eventRow("stock_movements", p.id, { product_id: p.productId, work_order_id: p.workOrderId ?? null, type: p.type, quantity_thousandths: p.quantityThousandths, unit_cost_cents: p.unitCostCents ?? 0, reference: p.reference ?? null, note: p.note ?? null, user_id: p.userId, compensates_movement_id: p.compensatesMovementId ?? null }, ctx)];
     if (p.type === "WORK_ORDER_CONSUMPTION" && p.workOrderId) {

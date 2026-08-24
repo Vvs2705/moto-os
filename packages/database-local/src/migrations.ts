@@ -354,4 +354,40 @@ CREATE INDEX IF NOT EXISTS idx_sync_conflicts_open ON sync_conflicts (organizati
     // Usado por escritas otimistas: inserir 0 viola o CHECK e ABORTA a transação inteira.
     sql: `CREATE TABLE IF NOT EXISTS _tx_guard (ok INTEGER NOT NULL CHECK (ok = 1));`,
   },
+  {
+    version: 6,
+    name: "part-sales-and-auto-consume",
+    sql: `ALTER TABLE work_order_items ADD COLUMN consumed_thousandths INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS part_sales (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  number TEXT NOT NULL,
+  customer_id TEXT,
+  total_cents INTEGER NOT NULL,
+  payment_method TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'COMPLETED',
+  note TEXT,
+  user_id TEXT NOT NULL,
+  ${entityColumns},
+  UNIQUE (organization_id, number),
+  FOREIGN KEY (customer_id) REFERENCES customers(id)
+);
+CREATE INDEX IF NOT EXISTS idx_part_sales_org_created ON part_sales (organization_id, created_at);
+
+CREATE TABLE IF NOT EXISTS part_sale_items (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  part_sale_id TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  description TEXT NOT NULL,
+  quantity_thousandths INTEGER NOT NULL,
+  unit_price_cents INTEGER NOT NULL,
+  unit_cost_cents INTEGER NOT NULL DEFAULT 0,
+  ${entityColumns},
+  FOREIGN KEY (part_sale_id) REFERENCES part_sales(id),
+  FOREIGN KEY (product_id) REFERENCES products(id)
+);
+CREATE INDEX IF NOT EXISTS idx_part_sale_items_sale ON part_sale_items (part_sale_id);`,
+  },
 ];

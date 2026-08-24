@@ -8,3 +8,6 @@ public/uploads/*
 !public/uploads/.gitkeep
 .worktrees/
 .superpowers/
+
+# uploads privados (fora de public/)
+.data/

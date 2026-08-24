@@ -19,3 +19,4 @@ export * from "./media";
 export * from "./apply-remote";
 export * from "./backup";
 export * from "./reports";
+export * from "./sales";
