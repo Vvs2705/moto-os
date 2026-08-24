@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { canTransitionWorkOrder, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue } from "@/packages/domain/src";
+import { canTransitionWorkOrder, partNatures, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue } from "@/packages/domain/src";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -22,6 +22,8 @@ const int = z.number().int();
 const uuid = z.string().uuid();
 const optionalText = z.string().nullish();
 const status = z.enum(workOrderStatuses);
+// Natureza da peça (CDC art. 21/70) — opcional: dispositivo antigo não envia, linha antiga fica NULL.
+const partNature = z.enum(partNatures).nullish();
 
 // Each handler applies ONE local event to Postgres inside the push transaction. Throwing => event REJECTED (recorded, never retried
 // blindly by the server; the client keeps it in ERROR with the message). organization_id always comes from the authenticated token.
@@ -59,7 +61,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   async ProductUpdated(tx, event, ctx) {
     const p = z.object({
       baseVersion: int.positive(), resultVersion: int.positive(),
-      patch: z.object({ name: z.string().min(1).optional(), barcode: optionalText, oemCode: optionalText, category: optionalText, brand: optionalText, unit: z.string().min(1).optional(), location: optionalText, costCents: int.nonnegative().optional(), priceCents: int.nonnegative().optional(), minStockThousandths: int.nonnegative().optional(), active: z.boolean().optional() }).strict(),
+      patch: z.object({ name: z.string().min(1).optional(), barcode: optionalText, oemCode: optionalText, category: optionalText, brand: optionalText, unit: z.string().min(1).optional(), location: optionalText, costCents: int.nonnegative().optional(), priceCents: int.nonnegative().optional(), minStockThousandths: int.nonnegative().optional(), active: z.boolean().optional(), defaultNature: z.enum(partNatures).optional() }).strict(),
     }).parse(event.payload);
     const row = await assertOwned(tx.product.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Produto não encontrado.");
     if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: produto está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
@@ -83,16 +85,16 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async ProductCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, sku: z.string().min(1), name: z.string().min(1), costCents: int.nonnegative(), priceCents: int.nonnegative(), barcode: optionalText, oemCode: optionalText, category: optionalText, brand: optionalText, unit: z.string().default("UN"), location: optionalText, minStockThousandths: int.default(0) }).parse(event.payload);
-    await tx.product.create({ data: { id: p.id, organizationId: ctx.organizationId, sku: p.sku, name: p.name, cost: cents(p.costCents), price: cents(p.priceCents), barcode: p.barcode, oemCode: p.oemCode, category: p.category, brand: p.brand, unit: p.unit, location: p.location, minStock: thousandths(p.minStockThousandths), createdAt: new Date(event.createdAt) } });
+    const p = z.object({ id: uuid, sku: z.string().min(1), name: z.string().min(1), costCents: int.nonnegative(), priceCents: int.nonnegative(), barcode: optionalText, oemCode: optionalText, category: optionalText, brand: optionalText, unit: z.string().default("UN"), location: optionalText, minStockThousandths: int.default(0), defaultNature: partNature }).parse(event.payload);
+    await tx.product.create({ data: { id: p.id, organizationId: ctx.organizationId, sku: p.sku, name: p.name, cost: cents(p.costCents), price: cents(p.priceCents), barcode: p.barcode, oemCode: p.oemCode, category: p.category, brand: p.brand, unit: p.unit, location: p.location, minStock: thousandths(p.minStockThousandths), defaultNature: p.defaultNature ?? undefined, createdAt: new Date(event.createdAt) } });
   },
 
   async WorkOrderCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), entryKm: int.nonnegative(), complaint: optionalText, quoteId: optionalText, expectedAt: optionalText, number: z.string().min(1), status, historyId: uuid }).parse(event.payload);
+    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), entryKm: int.nonnegative(), complaint: optionalText, quoteId: optionalText, expectedAt: optionalText, number: z.string().min(1), status, historyId: uuid, partsAuthorization: optionalText }).parse(event.payload);
     await assertOwned(tx.vehicle.findFirst({ where: { id: p.vehicleId, customerId: p.customerId, organizationId: ctx.organizationId } }), "Cliente/moto inválido.");
     await tx.workOrder.create({
       data: {
-        id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, vehicleId: p.vehicleId, quoteId: p.quoteId ?? undefined, number: p.number, status: p.status, entryKm: p.entryKm, complaint: p.complaint,
+        id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, vehicleId: p.vehicleId, quoteId: p.quoteId ?? undefined, number: p.number, status: p.status, entryKm: p.entryKm, complaint: p.complaint, partsAuthorization: p.partsAuthorization ?? undefined,
         expectedAt: p.expectedAt ? new Date(p.expectedAt) : undefined, entryAt: new Date(event.createdAt), createdAt: new Date(event.createdAt),
         statusHistory: { create: { id: p.historyId, toStatus: p.status, userId: ctx.userId, createdAt: new Date(event.createdAt) } },
       },
@@ -126,7 +128,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async QuoteCreated(tx, event, ctx) {
-    const item = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.default(0) });
+    const item = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.default(0), nature: partNature });
     const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), number: z.string().min(1), totalCents: int, validUntil: z.string(), notes: optionalText, items: z.array(item).min(1) }).parse(event.payload);
     await assertOwned(tx.vehicle.findFirst({ where: { id: p.vehicleId, customerId: p.customerId, organizationId: ctx.organizationId } }), "Cliente/moto inválido.");
     const items: Prisma.QuoteItemCreateWithoutQuoteInput[] = [];
@@ -136,13 +138,13 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
         const product = await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
         unitCost = product.cost.toString();
       }
-      items.push({ version: 1, type: i.type, description: i.description, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), product: i.productId ? { connect: { id: i.productId } } : undefined });
+      items.push({ version: 1, type: i.type, description: i.description, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), nature: i.nature ?? undefined, product: i.productId ? { connect: { id: i.productId } } : undefined });
     }
     await tx.quote.create({ data: { id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, vehicleId: p.vehicleId, number: p.number, total: cents(p.totalCents), validUntil: new Date(p.validUntil), notes: p.notes, createdAt: new Date(event.createdAt), items: { create: items } } });
   },
 
   async QuoteVersionCreated(tx, event, ctx) {
-    const item = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.default(0) });
+    const item = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.default(0), nature: partNature });
     const p = z.object({ quoteVersion: int.min(2), items: z.array(item).min(1), totalCents: int, baseVersion: int.positive(), resultVersion: int.positive() }).parse(event.payload);
     const quote = await assertOwned(tx.quote.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Orçamento não encontrado.");
     if (quote.status !== "DRAFT" && quote.status !== "SENT") throw new Error(`Conflito: orçamento já está ${quote.status}.`);
@@ -153,14 +155,14 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
         const product = await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
         unitCost = product.cost.toString();
       }
-      await tx.quoteItem.create({ data: { quoteId: quote.id, version: p.quoteVersion, type: i.type, description: i.description, productId: i.productId ?? undefined, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents) } });
+      await tx.quoteItem.create({ data: { quoteId: quote.id, version: p.quoteVersion, type: i.type, description: i.description, productId: i.productId ?? undefined, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), nature: i.nature ?? undefined } });
     }
     await tx.quote.update({ where: { id: quote.id }, data: { currentVersion: p.quoteVersion, total: cents(p.totalCents) } });
   },
 
   async QuoteApproved(tx, event, ctx) {
     const p = z.object({
-      approvedVersion: int.positive(), channel: z.string().min(1), approvedAt: z.string(),
+      approvedVersion: int.positive(), channel: z.string().min(1), approvedAt: z.string(), partsAuthorization: optionalText,
       workOrder: z.object({ id: uuid, number: z.string().min(1), historyId: uuid, entryKm: int.nonnegative() }),
       reservations: z.array(z.object({ id: uuid, productId: z.string(), quantityThousandths: int.positive() })),
       receivable: z.object({ id: uuid, amountCents: int.nonnegative() }),
@@ -171,8 +173,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     await tx.quote.update({ where: { id: quote.id }, data: { status: "APPROVED", approvedVersion: p.approvedVersion, approvedAt: when, approvalChannel: p.channel } });
     await tx.workOrder.create({
       data: {
-        id: p.workOrder.id, organizationId: ctx.organizationId, customerId: quote.customerId, vehicleId: quote.vehicleId, quoteId: quote.id, number: p.workOrder.number, status: "APPROVED", entryKm: p.workOrder.entryKm, total: quote.total, entryAt: when, createdAt: when,
-        items: { create: quote.items.filter((i) => i.version === p.approvedVersion).map((i) => ({ type: i.type, description: i.description, productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice, unitCost: i.unitCost })) },
+        id: p.workOrder.id, organizationId: ctx.organizationId, customerId: quote.customerId, vehicleId: quote.vehicleId, quoteId: quote.id, number: p.workOrder.number, status: "APPROVED", entryKm: p.workOrder.entryKm, total: quote.total, partsAuthorization: p.partsAuthorization ?? undefined, entryAt: when, createdAt: when,
+        items: { create: quote.items.filter((i) => i.version === p.approvedVersion).map((i) => ({ type: i.type, description: i.description, productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice, unitCost: i.unitCost, nature: i.nature })) },
         statusHistory: { create: { id: p.workOrder.historyId, toStatus: "APPROVED", userId: ctx.userId, note: "OS criada a partir de orçamento aprovado", createdAt: when } },
       },
     });
@@ -184,9 +186,9 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async PartSaleCreated(tx, event, ctx) {
-    const item = z.object({ productId: z.string(), quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), unitCostCents: int.nonnegative(), movementId: uuid, description: z.string().optional() });
+    const item = z.object({ productId: z.string(), quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), unitCostCents: int.nonnegative(), movementId: uuid, description: z.string().optional(), nature: partNature });
     const p = z.object({
-      id: uuid, number: z.string().min(1), customerId: optionalText, totalCents: int.nonnegative(), paymentMethod: z.string().min(1), note: optionalText,
+      id: uuid, number: z.string().min(1), customerId: optionalText, totalCents: int.nonnegative(), paymentMethod: z.string().min(1), note: optionalText, partsAuthorization: optionalText,
       items: z.array(item).min(1),
       receivable: z.object({ id: uuid, amountCents: int.nonnegative(), paid: z.boolean() }),
       paymentId: z.string().uuid().nullable(), cashMovementId: z.string().uuid().nullable(), cashSessionId: z.string().uuid().nullable(),
@@ -194,7 +196,17 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     if (p.customerId) await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
     const when = new Date(event.createdAt);
 
-    // a venda avulsa vira ledger: um movimento negativo por item, mais o financeiro
+    // A venda de balcão passa a MORAR no servidor (antes só virava ledger): sem ela a natureza da peça
+    // vendida não tinha onde ser guardada. É o registro do comprovante — CDC art. 21/70.
+    await tx.partSale.create({
+      data: {
+        id: p.id, organizationId: ctx.organizationId, customerId: p.customerId ?? undefined, number: p.number, total: cents(p.totalCents),
+        paymentMethod: p.paymentMethod, note: p.note, userId: ctx.userId, partsAuthorization: p.partsAuthorization ?? undefined, createdAt: when,
+        items: { create: p.items.map((i) => ({ productId: i.productId, description: i.description ?? "", quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost: cents(i.unitCostCents), nature: i.nature ?? undefined })) },
+      },
+    });
+
+    // a venda avulsa também vira ledger: um movimento negativo por item, mais o financeiro
     for (const i of p.items) {
       await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
       await tx.stockMovement.create({ data: { id: i.movementId, organizationId: ctx.organizationId, productId: i.productId, type: "POS_SALE", quantity: thousandths(-i.quantityThousandths), unitCost: cents(i.unitCostCents), reference: p.number, userId: ctx.userId, createdAt: when } });

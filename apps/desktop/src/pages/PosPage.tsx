@@ -3,10 +3,11 @@ import {
   createLocalPartSale, getLocalStockAvailability, getOpenLocalCashSession, listLocalCustomers, listLocalPartSales, listLocalProducts,
   type LocalCustomerRow, type LocalDbExecutor, type LocalPartSaleRow, type LocalProductRow, type StockAvailabilityRow,
 } from "../../../../packages/database-local/src";
+import { assertPartNatureAuthorization, isPartNature, partsRequiringAuthorization, type PartNature } from "../../../../packages/domain/src";
 import { IconCash, IconCheck, IconPlus, IconX } from "../icons";
-import { EmptyState, ErrorLine, PageHead, errorMessage, money, qty, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, NatureSelect, PageHead, errorMessage, money, qty, type PageContext } from "../ui";
 
-type CartLine = { productId: string; name: string; unitPriceCents: number; quantityThousandths: number; availableThousandths: number };
+type CartLine = { productId: string; name: string; unitPriceCents: number; quantityThousandths: number; availableThousandths: number; nature: PartNature };
 const methods = ["PIX", "DINHEIRO", "CARTAO_DEBITO", "CARTAO_CREDITO", "FIADO"] as const;
 const methodLabel: Record<string, string> = { PIX: "PIX", DINHEIRO: "Dinheiro", CARTAO_DEBITO: "Débito", CARTAO_CREDITO: "Crédito", FIADO: "Fiado" };
 
@@ -20,6 +21,7 @@ export function PosPage({ db, ctx, version, onChanged }: { db: LocalDbExecutor; 
   const [cart, setCart] = useState<CartLine[]>([]);
   const [method, setMethod] = useState<string>("PIX");
   const [customerId, setCustomerId] = useState("");
+  const [partsAuthorization, setPartsAuthorization] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ number: string; totalCents: number } | null>(null);
@@ -50,7 +52,7 @@ export function PosPage({ db, ctx, version, onChanged }: { db: LocalDbExecutor; 
         if (existing.quantityThousandths + 1000 > available) { setError(`Só há ${available / 1000} de ${product.name} em estoque.`); return current; }
         return current.map((l) => (l.productId === product.id ? { ...l, quantityThousandths: l.quantityThousandths + 1000 } : l));
       }
-      return [...current, { productId: product.id, name: product.name, unitPriceCents: product.price_cents, quantityThousandths: 1000, availableThousandths: available }];
+      return [...current, { productId: product.id, name: product.name, unitPriceCents: product.price_cents, quantityThousandths: 1000, availableThousandths: available, nature: isPartNature(product.default_nature) ? product.default_nature : "NOVA_ORIGINAL" }];
     });
     setError(null);
   }
@@ -69,15 +71,18 @@ export function PosPage({ db, ctx, version, onChanged }: { db: LocalDbExecutor; 
     if (cart.length === 0) return;
     setBusy(true);
     try {
+      assertPartNatureAuthorization(cart, partsAuthorization); // bloqueia peça não-original sem autorização (CDC art. 21/70)
       const sale = await createLocalPartSale(db, {
         organizationId: ctx.organizationId,
         userId: ctx.userId,
         paymentMethod: method,
         customerId: customerId || null,
-        items: cart.map((l) => ({ productId: l.productId, quantityThousandths: l.quantityThousandths, unitPriceCents: l.unitPriceCents, description: l.name })),
+        partsAuthorization: partsAuthorization.trim() || undefined,
+        items: cart.map((l) => ({ productId: l.productId, quantityThousandths: l.quantityThousandths, unitPriceCents: l.unitPriceCents, description: l.name, nature: l.nature })),
       }, { deviceId: ctx.deviceId });
       setCart([]);
       setCustomerId("");
+      setPartsAuthorization("");
       setError(null);
       setDone({ number: sale.number, totalCents: sale.totalCents });
       await refresh();
@@ -145,6 +150,7 @@ export function PosPage({ db, ctx, version, onChanged }: { db: LocalDbExecutor; 
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 12.5 }}>{l.name}</div>
                 <div className="mute-2" style={{ fontSize: 11 }}>{money(l.unitPriceCents)} un · saldo {qty(l.availableThousandths)}</div>
+                <NatureSelect value={l.nature} onChange={(nature) => setCart((cur) => cur.map((x) => (x.productId === l.productId ? { ...x, nature } : x)))} className="input-w-md" />
               </div>
               <div className="row" style={{ gap: 4 }}>
                 <button className="btn btn-quiet btn-sm" onClick={() => changeQty(l.productId, -1)}>−</button>
@@ -176,6 +182,13 @@ export function PosPage({ db, ctx, version, onChanged }: { db: LocalDbExecutor; 
             {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           {method === "FIADO" && !customerId && <p className="mute-2" style={{ fontSize: 11.5, color: "var(--warn)" }}>Venda fiada sem cliente fica sem responsável pela cobrança.</p>}
+
+          {partsRequiringAuthorization(cart).length > 0 && (
+            <div className="panel panel-warn col" style={{ gap: 6 }}>
+              <span style={{ fontSize: 11.5 }}>Peça não original no carrinho — registre a autorização expressa do cliente (CDC art. 21/70).</span>
+              <input className="input" placeholder="Ex.: cliente autorizou peça usada no balcão" value={partsAuthorization} onChange={(e) => setPartsAuthorization(e.target.value)} />
+            </div>
+          )}
 
           <button className="btn btn-primary" style={{ justifyContent: "center", padding: "11px 18px", fontSize: 14 }} disabled={cart.length === 0 || busy} onClick={() => void confirm()}>
             {busy ? <span className="spinner" /> : <IconCheck size={16} />} Confirmar venda

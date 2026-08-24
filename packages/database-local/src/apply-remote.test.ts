@@ -8,7 +8,8 @@ import { bindDeviceToOrganization } from "./devices";
 import { listPendingOutbox } from "./outbox";
 import { createLocalProduct } from "./products";
 import { approveLocalQuote, createLocalQuote } from "./quotes";
-import { getLocalStockAvailability } from "./stock";
+import { createLocalPartSale, listLocalPartSaleItems } from "./sales";
+import { createLocalStockMovement, getLocalStockAvailability } from "./stock";
 import { createLocalVehicle } from "./vehicles";
 import { changeLocalWorkOrderStatus, createLocalWorkOrder, getLocalWorkOrder, listLocalWorkOrderHistory, updateLocalWorkOrderNotes } from "./work-orders";
 
@@ -107,5 +108,27 @@ describe("applying remote changes locally", () => {
     const r2 = await pullRemoteChanges(b.executor, "org-1", transport);
     expect(r2).toMatchObject({ applied: 0, cursor: 41 });
     expect(calls).toEqual([0, 41]);
+  });
+});
+
+describe("natureza da peça sobrevive ao pull (CDC art. 21/70)", () => {
+  it("propaga nature dos itens e a autorização da venda para as colunas locais da bancada B", async () => {
+    const a = await device("A");
+    const b = await device("B");
+    const customer = await createLocalCustomer(a.executor, { organizationId: "org-1", name: "C" }, a.ctx);
+    const product = await createLocalProduct(a.executor, { organizationId: "org-1", sku: "P1", name: "Peca", costCents: 100, priceCents: 200, defaultNature: "USADA" }, a.ctx);
+    await createLocalStockMovement(a.executor, { organizationId: "org-1", productId: product.productId, type: "PURCHASE", quantityThousandths: 5_000, unitCostCents: 100, userId: "u" }, a.ctx);
+    const sale = await createLocalPartSale(a.executor, {
+      organizationId: "org-1", userId: "u", paymentMethod: "PIX", customerId: customer.customerId, partsAuthorization: "Cliente autorizou peça usada",
+      items: [{ productId: product.productId, quantityThousandths: 1_000, unitPriceCents: 200, nature: "USADA" }],
+    }, a.ctx);
+
+    const result = await applyRemoteChanges(b.executor, "org-1", await outboxAsRemote(a));
+    expect(result).toMatchObject({ conflicts: 0, unsupported: 0 });
+
+    expect(b.db.prepare("SELECT parts_authorization FROM part_sales WHERE id = ?").get(sale.saleId)).toEqual({ parts_authorization: "Cliente autorizou peça usada" });
+    expect((await listLocalPartSaleItems(b.executor, "org-1", sale.saleId)).length).toBe(1);
+    expect(b.db.prepare("SELECT nature FROM part_sale_items WHERE part_sale_id = ?").get(sale.saleId)).toEqual({ nature: "USADA" });
+    expect(b.db.prepare("SELECT default_nature FROM products WHERE id = ?").get(product.productId)).toEqual({ default_nature: "USADA" });
   });
 });

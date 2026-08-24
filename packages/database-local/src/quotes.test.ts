@@ -78,3 +78,34 @@ describe("local quotes", () => {
     await expect(approveLocalQuote(executor, { organizationId: "org-1", quoteId, userId: "user-1", channel: "PRESENCIAL" }, ctx)).rejects.toThrow(/não pode ser aprovado/);
   });
 });
+
+describe("natureza da peça na aprovação (CDC art. 21/70)", () => {
+  async function draftWithRecondPart() {
+    const base = await setup();
+    const quote = await createLocalQuote(base.executor, {
+      organizationId: "org-1", customerId: base.customerId, vehicleId: base.vehicleId, userId: "u",
+      items: [{ type: "PART", description: "Vela recond", productId: base.productId, quantityThousandths: 1_000, unitPriceCents: 2_500, nature: "RECONDICIONADA" }],
+    }, base.ctx);
+    return { ...base, quoteId: quote.quoteId };
+  }
+
+  it("grava a natureza no item do orçamento", async () => {
+    const { executor, quoteId } = await draftWithRecondPart();
+    const [item] = await listLocalQuoteItems(executor, "org-1", quoteId, 1);
+    expect(item.nature).toBe("RECONDICIONADA");
+  });
+
+  it("bloqueia aprovar peça não original SEM autorização e não deixa efeito colateral", async () => {
+    const { db, executor, ctx, quoteId } = await draftWithRecondPart();
+    await expect(approveLocalQuote(executor, { organizationId: "org-1", quoteId, userId: "u", channel: "PRESENCIAL" }, ctx)).rejects.toThrow(/autoriza/i);
+    expect(db.prepare("SELECT status FROM quotes WHERE id = ?").get(quoteId)).toEqual({ status: "DRAFT" });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM work_orders").get()).toEqual({ n: 0 });
+  });
+
+  it("aprova COM autorização, grava na OS e propaga a natureza para o item da OS", async () => {
+    const { db, executor, ctx, quoteId } = await draftWithRecondPart();
+    const { workOrderId } = await approveLocalQuote(executor, { organizationId: "org-1", quoteId, userId: "u", channel: "PRESENCIAL", partsAuthorization: "Cliente autorizou por telefone" }, ctx);
+    expect(db.prepare("SELECT parts_authorization FROM work_orders WHERE id = ?").get(workOrderId)).toEqual({ parts_authorization: "Cliente autorizou por telefone" });
+    expect(db.prepare("SELECT nature FROM work_order_items WHERE work_order_id = ?").get(workOrderId)).toEqual({ nature: "RECONDICIONADA" });
+  });
+});

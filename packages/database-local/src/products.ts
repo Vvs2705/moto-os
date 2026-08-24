@@ -1,3 +1,4 @@
+import type { PartNature } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { insertWithOutbox, updateWithOutbox, type LocalWriteContext } from "./entity-write";
 
@@ -14,6 +15,8 @@ export type LocalProductInput = {
   unit?: string;
   location?: string | null;
   minStockThousandths?: number;
+  /** Natureza sugerida ao aplicar/vender esta peça (CDC art. 21). Default legal = nova original. */
+  defaultNature?: PartNature;
 };
 
 export type LocalProductRow = {
@@ -25,6 +28,7 @@ export type LocalProductRow = {
   price_cents: number;
   unit: string;
   active: number;
+  default_nature: string;
   version: number;
   sync_status: string;
 };
@@ -53,6 +57,7 @@ export async function createLocalProduct(db: LocalDbExecutor, input: LocalProduc
         price_cents: input.priceCents,
         min_stock_thousandths: input.minStockThousandths ?? 0,
         active: 1,
+        default_nature: input.defaultNature ?? "NOVA_ORIGINAL",
       },
       payload: { ...input },
     },
@@ -68,7 +73,7 @@ export function listLocalProducts(db: LocalDbExecutor, organizationId: string) {
   );
 }
 
-export type LocalProductPatch = Partial<Pick<LocalProductInput, "name" | "barcode" | "oemCode" | "category" | "brand" | "unit" | "location" | "costCents" | "priceCents" | "minStockThousandths">> & { active?: boolean };
+export type LocalProductPatch = Partial<Pick<LocalProductInput, "name" | "barcode" | "oemCode" | "category" | "brand" | "unit" | "location" | "costCents" | "priceCents" | "minStockThousandths" | "defaultNature">> & { active?: boolean };
 
 export async function updateLocalProduct(
   db: LocalDbExecutor,
@@ -82,6 +87,7 @@ export async function updateLocalProduct(
     if (p[key] !== undefined) columns[col] = p[key] ?? null;
   }
   if (p.unit !== undefined) columns.unit = p.unit;
+  if (p.defaultNature !== undefined) columns.default_nature = p.defaultNature;
   for (const [key, col] of [["costCents", "cost_cents"], ["priceCents", "price_cents"], ["minStockThousandths", "min_stock_thousandths"]] as const) {
     const value = p[key];
     if (value !== undefined) {

@@ -98,6 +98,7 @@ model Organization {
   products        Product[]
   quotes          Quote[]
   workOrders      WorkOrder[]
+  partSales       PartSale[]
   stockMovements  StockMovement[]
   stockReservations StockReservation[]
   financialAccounts FinancialAccount[]
@@ -155,6 +156,7 @@ model Customer {
   vehicles       Vehicle[]
   quotes         Quote[]
   workOrders     WorkOrder[]
+  partSales      PartSale[]
   financialAccounts FinancialAccount[]
   @@index([organizationId, name])
   @@index([organizationId, document])
@@ -218,6 +220,7 @@ model Product {
   minStock       Decimal @default(0) @db.Decimal(14,3)
   maxStock       Decimal? @db.Decimal(14,3)
   active         Boolean @default(true)
+  defaultNature  String @default("NOVA_ORIGINAL")
   syncVersion    Int      @default(1)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -226,6 +229,7 @@ model Product {
   stockReservations StockReservation[]
   quoteItems     QuoteItem[]
   workOrderItems WorkOrderItem[]
+  partSaleItems  PartSaleItem[]
   @@unique([organizationId, sku])
   @@index([organizationId, barcode])
   @@index([organizationId, oemCode])
@@ -271,6 +275,7 @@ model QuoteItem {
   unitPrice Decimal @db.Decimal(14,2)
   unitCost  Decimal @default(0) @db.Decimal(14,2)
   discount  Decimal @default(0) @db.Decimal(14,2)
+  nature    String?
   quote     Quote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
   product   Product? @relation(fields: [productId], references: [id])
   @@index([quoteId, version])
@@ -296,6 +301,7 @@ model WorkOrder {
   mechanicNotes  String?
   mechanicUserId String?
   mechanicName   String?
+  partsAuthorization String?
   total          Decimal @default(0) @db.Decimal(14,2)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -320,9 +326,44 @@ model WorkOrderItem {
   quantity    Decimal @db.Decimal(14,3)
   unitPrice   Decimal @db.Decimal(14,2)
   unitCost    Decimal @default(0) @db.Decimal(14,2)
+  nature      String?
   workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
   product     Product? @relation(fields: [productId], references: [id])
   @@index([workOrderId])
+}
+
+model PartSale {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  customerId         String?
+  number             String
+  status             String   @default("COMPLETED")
+  total              Decimal  @default(0) @db.Decimal(14,2)
+  paymentMethod      String
+  note               String?
+  userId             String
+  partsAuthorization String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer           Customer? @relation(fields: [customerId], references: [id])
+  items              PartSaleItem[]
+  @@unique([organizationId, number])
+  @@index([organizationId, createdAt])
+}
+
+model PartSaleItem {
+  id          String @id @default(cuid())
+  partSaleId  String
+  productId   String
+  description String
+  quantity    Decimal @db.Decimal(14,3)
+  unitPrice   Decimal @db.Decimal(14,2)
+  unitCost    Decimal @default(0) @db.Decimal(14,2)
+  nature      String?
+  partSale    PartSale @relation(fields: [partSaleId], references: [id], onDelete: Cascade)
+  product     Product @relation(fields: [productId], references: [id])
+  @@index([partSaleId])
 }
 
 model WorkOrderStatusHistory {

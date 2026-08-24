@@ -1,5 +1,5 @@
 import { guardChanged } from "./transaction";
-import { assertWorkOrderReopen, assertWorkOrderTransition, type WorkOrderStatusValue } from "../../domain/src";
+import { assertPartNatureAuthorization, assertWorkOrderReopen, assertWorkOrderTransition, type PartNature, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { auditInsert } from "./audit";
 import { buildWorkOrderStockConsumption, getLocalStockAvailability } from "./stock";
@@ -37,6 +37,8 @@ export type LocalWorkOrderRow = {
   mechanic_notes: string | null;
   mechanic_user_id: string | null;
   mechanic_name: string | null;
+  /** Autorização expressa do cliente p/ peça não original (CDC art. 21/70); null quando todas originais. */
+  parts_authorization: string | null;
 };
 
 export type LocalWorkOrderHistoryRow = {
@@ -76,6 +78,7 @@ export type WorkOrderItemInput = {
   quantityThousandths: number;
   unitPriceCents: number;
   unitCostCents: number;
+  nature?: PartNature | null;
 };
 
 async function assertVehicleBelongsToCustomer(db: LocalDbExecutor, organizationId: string, customerId: string, vehicleId: string) {
@@ -94,6 +97,8 @@ export type WorkOrderCreateSpec = LocalWorkOrderInput & {
   items?: WorkOrderItemInput[];
   totalCents?: number;
   historyNote?: string | null;
+  /** Autorização expressa do cliente para peça não original (CDC art. 21/70). */
+  partsAuthorization?: string | null;
 };
 
 // Statements for a new work order (row + items + initial history). Shared by createLocalWorkOrder and quote approval
@@ -110,21 +115,24 @@ export async function buildWorkOrderCreateStatements(db: LocalDbExecutor, input:
   const historyId = globalThis.crypto.randomUUID();
   const status: WorkOrderStatusValue = input.status ?? "OPEN";
   const items = input.items ?? [];
+  // Peça não original (equivalente/recondicionada/usada) exige autorização registrada. Aqui, antes de
+  // montar o lote (não há UPDATE otimista neste build): a OS nunca nasce com peça não autorizada.
+  assertPartNatureAuthorization(items, input.partsAuthorization);
 
   const statements: SqlStatement[] = [
     {
-      sql: `INSERT INTO work_orders (id, organization_id, customer_id, vehicle_id, quote_id, number, status, entry_km, complaint, entry_at, expected_at, total_cents,
+      sql: `INSERT INTO work_orders (id, organization_id, customer_id, vehicle_id, quote_id, number, status, entry_km, complaint, entry_at, expected_at, total_cents, parts_authorization,
               version, sync_status, device_id, created_by_device_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
       params: [workOrderId, input.organizationId, input.customerId, input.vehicleId, input.quoteId ?? null, number, status, input.entryKm, input.complaint ?? null,
-        nowIso, input.expectedAt ?? null, input.totalCents ?? 0, ctx.deviceId, ctx.deviceId, nowIso, nowIso],
+        nowIso, input.expectedAt ?? null, input.totalCents ?? 0, input.partsAuthorization ?? null, ctx.deviceId, ctx.deviceId, nowIso, nowIso],
     },
     ...items.map((item) => ({
-      sql: `INSERT INTO work_order_items (id, organization_id, work_order_id, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents,
+      sql: `INSERT INTO work_order_items (id, organization_id, work_order_id, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, nature,
               version, sync_status, device_id, created_by_device_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
       params: [globalThis.crypto.randomUUID(), input.organizationId, workOrderId, item.type, item.description, item.productId ?? null, item.quantityThousandths,
-        item.unitPriceCents, item.unitCostCents, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
+        item.unitPriceCents, item.unitCostCents, item.nature ?? null, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
     })),
     historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId, from: null, to: status, userId: input.userId, note: input.historyNote ?? null, deviceId: ctx.deviceId, now: nowIso }),
   ];

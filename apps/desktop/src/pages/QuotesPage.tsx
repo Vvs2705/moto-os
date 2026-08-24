@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   addLocalQuoteVersion, approveLocalQuote, createLocalQuote, listLocalCustomers, listLocalProducts, listLocalQuoteItems, listLocalQuotes, listLocalVehicles,
-  type LocalCustomerRow, type LocalDbExecutor, type LocalProductRow, type LocalQuoteItemInput, type LocalQuoteRow, type LocalVehicleRow,
+  type LocalCustomerRow, type LocalDbExecutor, type LocalProductRow, type LocalQuoteItemInput, type LocalQuoteItemRow, type LocalQuoteRow, type LocalVehicleRow,
 } from "../../../../packages/database-local/src";
+import { assertPartNatureAuthorization, isPartNature, partsRequiringAuthorization, type PartNature } from "../../../../packages/domain/src";
 import { IconCheck, IconEdit, IconPlus, IconX } from "../icons";
-import { EmptyState, ErrorLine, PageHead, StatusBadge, SyncBadge, centsToInput, errorMessage, money, parseCents, parseThousandths, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, NatureSelect, PageHead, StatusBadge, SyncBadge, centsToInput, errorMessage, money, parseCents, parseThousandths, type PageContext } from "../ui";
 
-type DraftItem = { type: LocalQuoteItemInput["type"]; description: string; productId: string; quantity: string; unitPrice: string };
-const emptyItem: DraftItem = { type: "SERVICE", description: "", productId: "", quantity: "1", unitPrice: "" };
+type DraftItem = { type: LocalQuoteItemInput["type"]; description: string; productId: string; quantity: string; unitPrice: string; nature: PartNature };
+const emptyItem: DraftItem = { type: "SERVICE", description: "", productId: "", quantity: "1", unitPrice: "", nature: "NOVA_ORIGINAL" };
 
 export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
@@ -19,6 +20,8 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
   const [revisingQuoteId, setRevisingQuoteId] = useState<string | null>(null);
   const [vehicleId, setVehicleId] = useState("");
   const [items, setItems] = useState<DraftItem[]>([{ ...emptyItem }]);
+  // Aprovação de orçamento com peça não-original: exige autorização expressa antes de fechar (CDC art. 21/70).
+  const [approving, setApproving] = useState<{ quoteId: string; authorization: string; items: LocalQuoteItemRow[] } | null>(null);
 
   const refresh = useCallback(async () => {
     setCustomers(await listLocalCustomers(db, ctx.organizationId));
@@ -38,6 +41,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
           next.description = product.name;
           next.type = "PART";
           next.unitPrice = centsToInput(product.price_cents);
+          if (isPartNature(product.default_nature)) next.nature = product.default_nature;
         }
       }
       return next;
@@ -54,6 +58,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
       const parsed: LocalQuoteItemInput[] = items.filter((i) => i.description.trim()).map((i) => ({
         type: i.type, description: i.description.trim(), productId: i.productId || null,
         quantityThousandths: parseThousandths(i.quantity), unitPriceCents: parseCents(i.unitPrice),
+        nature: i.type === "PART" ? i.nature : undefined,
       }));
       if (revisingQuoteId) {
         await addLocalQuoteVersion(db, { organizationId: ctx.organizationId, quoteId: revisingQuoteId, userId: ctx.userId, items: parsed }, { deviceId: ctx.deviceId });
@@ -70,12 +75,34 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
     }
   }
 
-  async function approve(quoteId: string) {
+  async function doApprove(quoteId: string, partsAuthorization?: string) {
+    await approveLocalQuote(db, { organizationId: ctx.organizationId, quoteId, userId: ctx.userId, channel: "PRESENCIAL", partsAuthorization }, { deviceId: ctx.deviceId });
+    setApproving(null);
+    setError(null);
+    await refresh();
+    onChanged();
+  }
+
+  // A OS aprovada congela os itens da versão corrente; a checagem de autorização é sobre eles, não sobre o rascunho editável.
+  async function approve(q: LocalQuoteRow) {
     try {
-      await approveLocalQuote(db, { organizationId: ctx.organizationId, quoteId, userId: ctx.userId, channel: "PRESENCIAL" }, { deviceId: ctx.deviceId });
-      setError(null);
-      await refresh();
-      onChanged();
+      const rows = await listLocalQuoteItems(db, ctx.organizationId, q.id, q.current_version);
+      if (partsRequiringAuthorization(rows).length > 0) {
+        setApproving({ quoteId: q.id, authorization: "", items: rows });
+        setError(null);
+        return;
+      }
+      await doApprove(q.id);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  async function confirmApprove() {
+    if (!approving) return;
+    try {
+      assertPartNatureAuthorization(approving.items, approving.authorization); // bloqueia com a mensagem do domínio se faltar
+      await doApprove(approving.quoteId, approving.authorization.trim());
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -84,7 +111,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
   async function startRevision(q: LocalQuoteRow) {
     setRevisingQuoteId(q.id);
     const rows = await listLocalQuoteItems(db, ctx.organizationId, q.id, q.current_version);
-    setItems(rows.map((r) => ({ type: r.type as DraftItem["type"], description: r.description, productId: r.product_id ?? "", quantity: String(r.quantity_thousandths / 1000), unitPrice: centsToInput(r.unit_price_cents) })));
+    setItems(rows.map((r) => ({ type: r.type as DraftItem["type"], description: r.description, productId: r.product_id ?? "", quantity: String(r.quantity_thousandths / 1000), unitPrice: centsToInput(r.unit_price_cents), nature: isPartNature(r.nature) ? r.nature : "NOVA_ORIGINAL" })));
   }
 
   const customerName = (id: string) => customers.find((c) => c.id === id)?.name ?? id.slice(0, 8);
@@ -126,6 +153,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
               <input className="input input-grow" placeholder="Descrição do item" value={item.description} onChange={(e) => updateItem(i, { description: e.target.value })} />
               <input className="input input-w-sm" placeholder="Qtd" value={item.quantity} onChange={(e) => updateItem(i, { quantity: e.target.value })} />
               <input className="input input-w-md" placeholder="Preço (R$)" value={item.unitPrice} onChange={(e) => updateItem(i, { unitPrice: e.target.value })} />
+              {item.type === "PART" && <NatureSelect className="input-w-md" value={item.nature} onChange={(nature) => updateItem(i, { nature })} />}
               {items.length > 1 && <button type="button" className="btn btn-quiet btn-sm" onClick={() => setItems(items.filter((_, j) => j !== i))}><IconX size={13} /></button>}
             </div>
           ))}
@@ -160,14 +188,25 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
                     <td className="t-right num t-strong">{money(q.total_cents)}</td>
                     <td><SyncBadge status={q.sync_status} /></td>
                     <td>
-                      <div className="cell-actions">
-                        {(q.status === "DRAFT" || q.status === "SENT") && (
-                          <>
-                            <button className="btn btn-quiet btn-sm" onClick={() => void startRevision(q)}><IconEdit size={13} /> Revisar (v{q.current_version + 1})</button>
-                            <button className="btn btn-primary btn-sm" onClick={() => void approve(q.id)}><IconCheck size={13} /> Aprovar (presencial)</button>
-                          </>
-                        )}
-                      </div>
+                      {approving?.quoteId === q.id ? (
+                        <div className="panel panel-warn col" style={{ gap: 6, alignItems: "stretch" }}>
+                          <span style={{ fontSize: 12 }}>Peça não original neste orçamento — registre a autorização expressa do cliente (CDC art. 21/70).</span>
+                          <div className="form-bar">
+                            <input className="input input-grow" autoFocus placeholder="Ex.: cliente autorizou peça recondicionada por telefone em 24/08" value={approving.authorization} onChange={(e) => setApproving({ ...approving, authorization: e.target.value })} />
+                            <button className="btn btn-primary btn-sm" onClick={() => void confirmApprove()}><IconCheck size={13} /> Aprovar com autorização</button>
+                            <button className="btn btn-quiet btn-sm" onClick={() => { setApproving(null); setError(null); }}><IconX size={13} /></button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="cell-actions">
+                          {(q.status === "DRAFT" || q.status === "SENT") && (
+                            <>
+                              <button className="btn btn-quiet btn-sm" onClick={() => void startRevision(q)}><IconEdit size={13} /> Revisar (v{q.current_version + 1})</button>
+                              <button className="btn btn-primary btn-sm" onClick={() => void approve(q)}><IconCheck size={13} /> Aprovar (presencial)</button>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

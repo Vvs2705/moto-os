@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { partNatureLabels, partNatures, requiresPartAuthorization, type PartNature } from "../../../packages/domain/src";
 import { IconAlert, IconInbox } from "./icons";
 
 export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -39,6 +40,24 @@ export function StatusBadge({ status }: { status: string }) {
     PAID: "badge-ok",
   };
   return <span className={`badge ${map[status] ?? "badge-mute"}`}>{status}</span>;
+}
+
+/** Selo da natureza da peça (CDC art. 21/70). Não-original ganha destaque próprio — nunca o fallback mudo. */
+export function PartNatureBadge({ nature }: { nature: PartNature }) {
+  return (
+    <span className={`badge ${requiresPartAuthorization(nature) ? "badge-pending" : "badge-mute"}`} title="Natureza da peça (CDC art. 21/70)">
+      {partNatureLabels[nature]}
+    </span>
+  );
+}
+
+/** Seletor de natureza padronizado, reusando `.select`. */
+export function NatureSelect({ value, onChange, className }: { value: PartNature; onChange: (nature: PartNature) => void; className?: string }) {
+  return (
+    <select className={`select ${className ?? ""}`} value={value} onChange={(e) => onChange(e.target.value as PartNature)} aria-label="Natureza da peça" title="Natureza da peça (CDC art. 21/70)">
+      {partNatures.map((n) => <option key={n} value={n}>{partNatureLabels[n]}</option>)}
+    </select>
+  );
 }
 
 export function ErrorLine({ children }: { children: ReactNode }) {

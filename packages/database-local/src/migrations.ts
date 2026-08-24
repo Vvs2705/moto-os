@@ -406,4 +406,17 @@ ALTER TABLE work_orders ADD COLUMN mechanic_name TEXT;`,
     // com ela zerada, concluía, e dava baixa em dobro. Sem coluna, não há o que dessincronizar.
     sql: `ALTER TABLE work_order_items DROP COLUMN consumed_thousandths;`,
   },
+  {
+    version: 9,
+    name: "part-nature",
+    // Natureza da peça (CDC art. 21/70). default_nature é obrigatória (a UI sempre escolhe, default
+    // legal = nova original); as demais colunas de item ficam NULL para linhas gravadas antes desta
+    // regra ("não informado"), e a autorização é nullable pois só existe quando há peça não original.
+    sql: `ALTER TABLE products ADD COLUMN default_nature TEXT NOT NULL DEFAULT 'NOVA_ORIGINAL';
+ALTER TABLE quote_items ADD COLUMN nature TEXT;
+ALTER TABLE work_order_items ADD COLUMN nature TEXT;
+ALTER TABLE part_sale_items ADD COLUMN nature TEXT;
+ALTER TABLE work_orders ADD COLUMN parts_authorization TEXT;
+ALTER TABLE part_sales ADD COLUMN parts_authorization TEXT;`,
+  },
 ];

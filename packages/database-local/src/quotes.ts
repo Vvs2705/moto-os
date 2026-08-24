@@ -1,4 +1,5 @@
 import { guardChanged } from "./transaction";
+import type { PartNature } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext, type SqlStatement, type SqlValue } from "./entity-write";
 import { buildWorkOrderCreateStatements } from "./work-orders";
@@ -14,6 +15,8 @@ export type LocalQuoteItemInput = {
   quantityThousandths: number;
   unitPriceCents: number;
   discountCents?: number;
+  /** Natureza da peça (CDC art. 21). Só relevante em item PART; NULL = não informado. */
+  nature?: PartNature | null;
 };
 
 export type LocalQuoteInput = {
@@ -54,6 +57,7 @@ export type LocalQuoteItemRow = {
   unit_price_cents: number;
   unit_cost_cents: number;
   discount_cents: number;
+  nature: PartNature | null;
 };
 
 // quantity is in thousandths, so the line total must be divided back; Math.round keeps it in integer cents.
@@ -108,11 +112,11 @@ export async function createLocalQuote(db: LocalDbExecutor, input: LocalQuoteInp
       params: [quoteId, input.organizationId, input.customerId, input.vehicleId, number, validUntil, input.notes ?? null, totalCents, ctx.deviceId, ctx.deviceId, nowIso, nowIso],
     },
     ...items.map((item) => ({
-      sql: `INSERT INTO quote_items (id, organization_id, quote_id, quote_version, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, discount_cents,
+      sql: `INSERT INTO quote_items (id, organization_id, quote_id, quote_version, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, discount_cents, nature,
               version, sync_status, device_id, created_by_device_id, created_at, updated_at)
-            VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
+            VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
       params: [globalThis.crypto.randomUUID(), input.organizationId, quoteId, item.type, item.description.trim(), item.productId ?? null, item.quantityThousandths,
-        item.unitPriceCents, item.productId ? (costs.get(item.productId) ?? 0) : 0, item.discountCents ?? 0, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
+        item.unitPriceCents, item.productId ? (costs.get(item.productId) ?? 0) : 0, item.discountCents ?? 0, item.nature ?? null, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
     })),
   ];
   const event = buildOutboxEvent(
@@ -173,11 +177,11 @@ export async function addLocalQuoteVersion(db: LocalDbExecutor, input: AddQuoteV
     },
     guardChanged(),
     ...items.map((item) => ({
-      sql: `INSERT INTO quote_items (id, organization_id, quote_id, quote_version, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, discount_cents,
+      sql: `INSERT INTO quote_items (id, organization_id, quote_id, quote_version, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, discount_cents, nature,
               version, sync_status, device_id, created_by_device_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
       params: [globalThis.crypto.randomUUID(), input.organizationId, quote.id, quoteVersion, item.type, item.description.trim(), item.productId ?? null, item.quantityThousandths,
-        item.unitPriceCents, item.productId ? (costs.get(item.productId) ?? 0) : 0, item.discountCents ?? 0, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
+        item.unitPriceCents, item.productId ? (costs.get(item.productId) ?? 0) : 0, item.discountCents ?? 0, item.nature ?? null, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
     })),
   ];
   const event = buildOutboxEvent(
@@ -192,7 +196,7 @@ export async function addLocalQuoteVersion(db: LocalDbExecutor, input: AddQuoteV
   return { quoteVersion, totalCents, outboxEventId: event.id };
 }
 
-export type ApproveQuoteInput = { organizationId: string; quoteId: string; userId: string; channel: string };
+export type ApproveQuoteInput = { organizationId: string; quoteId: string; userId: string; channel: string; partsAuthorization?: string | null };
 
 // Mirrors app/actions.ts approveQuote, but as ONE atomic batch: freeze quote, create APPROVED work order with the
 // approved version's items, reserve PART stock and open the receivable. Derived ids travel inside QuoteApproved so the
@@ -218,7 +222,9 @@ export async function approveLocalQuote(db: LocalDbExecutor, input: ApproveQuote
       status: "APPROVED",
       totalCents: quote.total_cents,
       historyNote: "OS criada a partir de orçamento aprovado",
-      items: items.map((i) => ({ type: i.type, description: i.description, productId: i.product_id, quantityThousandths: i.quantity_thousandths, unitPriceCents: i.unit_price_cents, unitCostCents: i.unit_cost_cents })),
+      partsAuthorization: input.partsAuthorization ?? null,
+      // valida a autorização contra as naturezas da versão aprovada e propaga nature p/ os itens da OS
+      items: items.map((i) => ({ type: i.type, description: i.description, productId: i.product_id, quantityThousandths: i.quantity_thousandths, unitPriceCents: i.unit_price_cents, unitCostCents: i.unit_cost_cents, nature: i.nature })),
     },
     writeCtx,
   );
@@ -261,6 +267,7 @@ export async function approveLocalQuote(db: LocalDbExecutor, input: ApproveQuote
         channel: input.channel,
         userId: input.userId,
         approvedAt: nowIso,
+        partsAuthorization: input.partsAuthorization ?? null,
         workOrder: { id: workOrder.workOrderId, number: workOrder.number, historyId: workOrder.historyId, entryKm: vehicle?.current_km ?? 0 },
         reservations,
         receivable: { id: accountId, amountCents: quote.total_cents },

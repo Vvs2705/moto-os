@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { buildPortalTimeline, isValidCpf, maskCpf, maskName, maskPlate, onlyDigits, portalHeadline } from "@/packages/domain/src";
+import { buildPortalTimeline, isPartNature, isValidCpf, maskCpf, maskName, maskPlate, onlyDigits, partNatureLabels, portalHeadline } from "@/packages/domain/src";
 
 /**
  * POST /api/portal/consulta — rota PÚBLICA do portal do cliente.
@@ -67,6 +67,12 @@ export async function POST(request: Request) {
 
   const finished = workOrder.status === "READY" || workOrder.status === "DELIVERED" || workOrder.status === "COMPLETED";
 
+  // Natureza da peça é informação do consumidor (CDC art. 6º III): expõe o RÓTULO legível.
+  // NUNCA sai a autorização (parts_authorization) nem quem autorizou — é PII num endpoint de auth fraca.
+  const natureLabel = (n: string | null | undefined) => (isPartNature(n) ? partNatureLabels[n] : null);
+  // partsReplaced vem do ledger de movimentos; a natureza mora no item da OS, casada pelo produto.
+  const natureByProduct = new Map(workOrder.items.filter((i) => i.productId).map((i) => [i.productId, i.nature]));
+
   return Response.json({
     workOrder: {
       number: workOrder.number,
@@ -87,8 +93,8 @@ export async function POST(request: Request) {
     timeline,
     // itens só depois de concluído — antes disso o cliente vê etapa, não fatura
     items: finished
-      ? workOrder.items.map((i) => ({ type: i.type, description: i.description, quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString() }))
+      ? workOrder.items.map((i) => ({ type: i.type, description: i.description, quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString(), nature: natureLabel(i.nature) }))
       : [],
-    partsReplaced: workOrder.stockMovements.map((m) => ({ name: m.product.name, quantity: m.quantity.abs().toString(), at: m.createdAt.toISOString() })),
+    partsReplaced: workOrder.stockMovements.map((m) => ({ name: m.product.name, quantity: m.quantity.abs().toString(), at: m.createdAt.toISOString(), nature: natureLabel(natureByProduct.get(m.productId)) })),
   });
 }

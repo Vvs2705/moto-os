@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { type LocalDbExecutor, type LocalWorkOrderRow } from "../../../../packages/database-local/src";
+import { isPartNature, partNatureLabels, requiresPartAuthorization } from "../../../../packages/domain/src";
 import { IconX } from "../icons";
-import { errorMessage, money, qty, type PageContext } from "../ui";
+import { PartNatureBadge, errorMessage, money, qty, type PageContext } from "../ui";
 
 export type ReceiptData = {
   order: LocalWorkOrderRow;
@@ -11,7 +12,7 @@ export type ReceiptData = {
   shopName: string;
 };
 
-type Line = { description: string; type: string; quantity_thousandths: number; unit_price_cents: number };
+type Line = { description: string; type: string; quantity_thousandths: number; unit_price_cents: number; nature: string | null };
 
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-BR") : "—");
 const dayTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR") : "—");
@@ -30,7 +31,7 @@ export function Receipt({ db, ctx, data, onClose }: { db: LocalDbExecutor; ctx: 
   useEffect(() => {
     (async () => {
       const items = await db.select<Line>(
-        "SELECT description, type, quantity_thousandths, unit_price_cents FROM work_order_items WHERE organization_id = ? AND work_order_id = ? AND deleted_at IS NULL ORDER BY rowid",
+        "SELECT description, type, quantity_thousandths, unit_price_cents, nature FROM work_order_items WHERE organization_id = ? AND work_order_id = ? AND deleted_at IS NULL ORDER BY rowid",
         [ctx.organizationId, data.order.id],
       );
       setLines(items);
@@ -48,6 +49,9 @@ export function Receipt({ db, ctx, data, onClose }: { db: LocalDbExecutor; ctx: 
   const services = lines.filter((l) => l.type === "SERVICE");
   const materials = lines.filter((l) => l.type !== "SERVICE");
   const sum = (rows: Line[]) => rows.reduce((s, l) => s + Math.round((l.quantity_thousandths * l.unit_price_cents) / 1000), 0);
+  // Peças não originais (equivalente/recondicionada/usada) exigem que o texto acima da assinatura declare a natureza
+  // e cite a autorização registrada — o contrário assinaria uma afirmação falsa (CDC art. 21/70).
+  const nonOriginalParts = materials.filter((l) => requiresPartAuthorization(isPartNature(l.nature) ? l.nature : null));
 
   return (
     <div className="rc-backdrop" onClick={onClose}>
@@ -120,7 +124,7 @@ export function Receipt({ db, ctx, data, onClose }: { db: LocalDbExecutor; ctx: 
                 <tbody>
                   {materials.map((l, i) => (
                     <tr key={i}>
-                      <td>{l.description}</td>
+                      <td>{l.description}{isPartNature(l.nature) && <> <PartNatureBadge nature={l.nature} /></>}</td>
                       <td className="r">{qty(l.quantity_thousandths)}</td>
                       <td className="r">{money(l.unit_price_cents)}</td>
                       <td className="r">{money(Math.round((l.quantity_thousandths * l.unit_price_cents) / 1000))}</td>
@@ -128,11 +132,21 @@ export function Receipt({ db, ctx, data, onClose }: { db: LocalDbExecutor; ctx: 
                   ))}
                 </tbody>
               </table>
-              <p className="rc-note">
-                Peças empregadas novas, originais ou de especificação técnica equivalente à do fabricante (art. 21, CDC).
-                O emprego de peça usada ou recondicionada depende de autorização escrita e específica do cliente.
-                As peças substituídas ficam à disposição do cliente para retirada na oficina.
-              </p>
+              {nonOriginalParts.length > 0 ? (
+                <p className="rc-note">
+                  Foram empregadas peças de natureza {nonOriginalParts.map((l) => `${l.description} — ${partNatureLabels[isPartNature(l.nature) ? l.nature : "NOVA_ORIGINAL"].toLowerCase()}`).join("; ")}, ou seja, não originais.
+                  {data.order.parts_authorization
+                    ? ` O cliente autorizou expressamente esse emprego, conforme registro: "${data.order.parts_authorization}" (art. 21 e 70, CDC).`
+                    : " Emprego condicionado à autorização expressa do cliente (art. 21 e 70, CDC)."}
+                  {" "}As peças substituídas ficam à disposição do cliente para retirada na oficina.
+                </p>
+              ) : (
+                <p className="rc-note">
+                  Peças empregadas novas, originais ou de especificação técnica equivalente à do fabricante (art. 21, CDC).
+                  O emprego de peça usada ou recondicionada depende de autorização escrita e específica do cliente.
+                  As peças substituídas ficam à disposição do cliente para retirada na oficina.
+                </p>
+              )}
             </section>
           )}
 

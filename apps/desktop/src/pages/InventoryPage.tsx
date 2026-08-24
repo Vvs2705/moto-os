@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createLocalProduct, createLocalStockMovement, getLocalStockAvailability, listLocalProducts, updateLocalProduct, type LocalDbExecutor, type LocalProductRow, type StockAvailabilityRow } from "../../../../packages/database-local/src";
+import { isPartNature, type PartNature } from "../../../../packages/domain/src";
 import { IconCheck, IconPlus, IconX } from "../icons";
-import { EmptyState, ErrorLine, PageHead, SyncBadge, centsToInput, errorMessage, money, parseCents, parseThousandths, qty, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, NatureSelect, PageHead, PartNatureBadge, SyncBadge, centsToInput, errorMessage, money, parseCents, parseThousandths, qty, type PageContext } from "../ui";
 
 export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [products, setProducts] = useState<LocalProductRow[]>([]);
   const [availability, setAvailability] = useState<Map<string, StockAvailabilityRow>>(new Map());
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({ sku: "", name: "", cost: "", price: "" });
+  const [form, setForm] = useState<{ sku: string; name: string; cost: string; price: string; defaultNature: PartNature }>({ sku: "", name: "", cost: "", price: "", defaultNature: "NOVA_ORIGINAL" });
   const [entry, setEntry] = useState({ productId: "", quantity: "", unitCost: "" });
   const [editing, setEditing] = useState<{ id: string; baseVersion: number; price: string } | null>(null);
 
@@ -32,8 +33,8 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
   async function submitProduct(event: FormEvent) {
     event.preventDefault();
     try {
-      await createLocalProduct(db, { organizationId: ctx.organizationId, sku: form.sku.trim(), name: form.name.trim(), costCents: parseCents(form.cost), priceCents: parseCents(form.price) }, { deviceId: ctx.deviceId });
-      setForm({ sku: "", name: "", cost: "", price: "" });
+      await createLocalProduct(db, { organizationId: ctx.organizationId, sku: form.sku.trim(), name: form.name.trim(), costCents: parseCents(form.cost), priceCents: parseCents(form.price), defaultNature: form.defaultNature }, { deviceId: ctx.deviceId });
+      setForm({ sku: "", name: "", cost: "", price: "", defaultNature: "NOVA_ORIGINAL" });
       setError(null);
       await refresh();
       onChanged();
@@ -78,6 +79,7 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
           <div className="form-bar">
             <input className="input input-w-md" placeholder="Custo (R$)" required value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
             <input className="input input-w-md" placeholder="Preço (R$)" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+            <NatureSelect className="input-w-md" value={form.defaultNature} onChange={(defaultNature) => setForm({ ...form, defaultNature })} />
             <button className="btn btn-primary" type="submit"><IconPlus size={15} /> Cadastrar produto</button>
           </div>
         </form>
@@ -114,7 +116,10 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
                   return (
                     <tr key={p.id}>
                       <td><span className="badge badge-mute">{p.sku}</span></td>
-                      <td className="t-strong">{p.name}</td>
+                      <td className="t-strong">
+                        {p.name}
+                        {isPartNature(p.default_nature) && p.default_nature !== "NOVA_ORIGINAL" && <> <PartNatureBadge nature={p.default_nature} /></>}
+                      </td>
                       <td className="t-right num muted">{money(p.cost_cents)}</td>
                       <td className="t-right num">
                         {editing?.id === p.id ? (

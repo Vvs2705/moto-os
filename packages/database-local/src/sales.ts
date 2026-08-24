@@ -1,3 +1,4 @@
+import { assertPartNatureAuthorization, type PartNature } from "../../domain/src";
 import { auditInsert } from "./audit";
 import type { LocalDbExecutor } from "./bootstrap";
 import { getOpenLocalCashSession } from "./cash";
@@ -9,6 +10,8 @@ export type PartSaleItemInput = {
   quantityThousandths: number;
   unitPriceCents: number;
   description?: string;
+  /** Natureza da peça vendida (CDC art. 21). NULL = não informado. */
+  nature?: PartNature | null;
 };
 
 export type LocalPartSaleInput = {
@@ -19,6 +22,8 @@ export type LocalPartSaleInput = {
   paymentMethod: string;
   customerId?: string | null;
   note?: string | null;
+  /** Autorização expressa do cliente para peça não original (CDC art. 21/70). */
+  partsAuthorization?: string | null;
 };
 
 export type LocalPartSaleRow = {
@@ -63,6 +68,8 @@ export async function createLocalPartSale(db: LocalDbExecutor, input: LocalPartS
     if (!Number.isInteger(item.quantityThousandths) || item.quantityThousandths <= 0) throw new Error("Quantidade inválida.");
     if (!Number.isInteger(item.unitPriceCents) || item.unitPriceCents < 0) throw new Error("Preço inválido.");
   }
+  // Peça não original exige autorização registrada. Antes de qualquer statement do lote.
+  assertPartNatureAuthorization(items, input.partsAuthorization);
 
   // agrega por produto para validar o saldo uma vez só por item
   const needed = new Map<string, number>();
@@ -100,15 +107,15 @@ export async function createLocalPartSale(db: LocalDbExecutor, input: LocalPartS
 
   const statements: SqlStatement[] = [
     {
-      sql: `INSERT INTO part_sales (id, organization_id, number, customer_id, total_cents, payment_method, status, note, user_id, ${entityCols})
-            VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED', ?, ?, ${entityVals})`,
-      params: [saleId, input.organizationId, number, input.customerId ?? null, totalCents, input.paymentMethod, input.note ?? null, input.userId, ...entityParams],
+      sql: `INSERT INTO part_sales (id, organization_id, number, customer_id, total_cents, payment_method, status, note, user_id, parts_authorization, ${entityCols})
+            VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ${entityVals})`,
+      params: [saleId, input.organizationId, number, input.customerId ?? null, totalCents, input.paymentMethod, input.note ?? null, input.userId, input.partsAuthorization ?? null, ...entityParams],
     },
     ...items.map((item) => ({
-      sql: `INSERT INTO part_sale_items (id, organization_id, part_sale_id, product_id, description, quantity_thousandths, unit_price_cents, unit_cost_cents, ${entityCols})
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${entityVals})`,
+      sql: `INSERT INTO part_sale_items (id, organization_id, part_sale_id, product_id, description, quantity_thousandths, unit_price_cents, unit_cost_cents, nature, ${entityCols})
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${entityVals})`,
       params: [globalThis.crypto.randomUUID(), input.organizationId, saleId, item.productId, item.description ?? products.get(item.productId)!.name,
-        item.quantityThousandths, item.unitPriceCents, products.get(item.productId)!.cost_cents, ...entityParams] as SqlValue[],
+        item.quantityThousandths, item.unitPriceCents, products.get(item.productId)!.cost_cents, item.nature ?? null, ...entityParams] as SqlValue[],
     })),
     // BAIXA AUTOMÁTICA — movimento imutável negativo, um por item vendido
     ...movements.map(({ id, item }) => ({
@@ -149,6 +156,7 @@ export async function createLocalPartSale(db: LocalDbExecutor, input: LocalPartS
       organizationId: input.organizationId, entityType: "PartSale", entityId: saleId, eventType: "PartSaleCreated", operation: "CREATE",
       payload: {
         id: saleId, number, customerId: input.customerId ?? null, totalCents, paymentMethod: input.paymentMethod, note: input.note ?? null, userId: input.userId,
+        partsAuthorization: input.partsAuthorization ?? null,
         items: items.map((i, index) => ({ ...i, movementId: movements[index].id, unitCostCents: products.get(i.productId)!.cost_cents })),
         receivable: { id: accountId, amountCents: totalCents, paid: Boolean(paymentId) },
         paymentId, cashMovementId, cashSessionId: session?.id ?? null,

@@ -118,3 +118,34 @@ describe("baixa automática das peças da OS", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE type = 'WORK_ORDER_CONSUMPTION'").get()).toEqual({ n: 0 });
   });
 });
+
+describe("natureza da peça na venda de balcão (CDC art. 21/70)", () => {
+  it("bloqueia venda de peça não original SEM autorização, sem efeito colateral", async () => {
+    const { db, executor, ctx, productId } = await setup();
+    await expect(createLocalPartSale(executor, {
+      organizationId: "org-1", userId: "u", paymentMethod: "PIX",
+      items: [{ productId, quantityThousandths: 1_000, unitPriceCents: 3_500, nature: "USADA" }],
+    }, ctx)).rejects.toThrow(/autoriza/i);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM part_sales").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE type = 'POS_SALE'").get()).toEqual({ n: 0 });
+  });
+
+  it("vende COM autorização, grava natureza no item e autorização na venda", async () => {
+    const { db, executor, ctx, productId } = await setup();
+    const sale = await createLocalPartSale(executor, {
+      organizationId: "org-1", userId: "u", paymentMethod: "PIX", partsAuthorization: "Cliente ciente da peça usada",
+      items: [{ productId, quantityThousandths: 1_000, unitPriceCents: 3_500, nature: "USADA" }],
+    }, ctx);
+    expect(db.prepare("SELECT parts_authorization FROM part_sales WHERE id = ?").get(sale.saleId)).toEqual({ parts_authorization: "Cliente ciente da peça usada" });
+    expect(db.prepare("SELECT nature FROM part_sale_items WHERE part_sale_id = ?").get(sale.saleId)).toEqual({ nature: "USADA" });
+  });
+
+  it("peça NOVA_ORIGINAL dispensa autorização", async () => {
+    const { executor, ctx, productId } = await setup();
+    const sale = await createLocalPartSale(executor, {
+      organizationId: "org-1", userId: "u", paymentMethod: "PIX",
+      items: [{ productId, quantityThousandths: 1_000, unitPriceCents: 3_500, nature: "NOVA_ORIGINAL" }],
+    }, ctx);
+    expect(sale.saleId).toBeTruthy();
+  });
+});
