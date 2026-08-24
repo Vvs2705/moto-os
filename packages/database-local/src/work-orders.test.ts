@@ -20,6 +20,24 @@ async function setup() {
 }
 
 describe("local work orders", () => {
+  it("recusa OS sem cliente ou com moto de outro cliente", async () => {
+    const { executor, deviceId, customerId, vehicleId } = await setup();
+    const outro = await createLocalCustomer(executor, { organizationId: "org-1", name: "Outro dono" }, { deviceId });
+    const motoDoOutro = await createLocalVehicle(executor, { organizationId: "org-1", customerId: outro.customerId, brand: "Yamaha", model: "Fazer" }, { deviceId });
+
+    // sem cliente não existe OS — é o vínculo que o portal usa para liberar a consulta
+    await expect(createLocalWorkOrder(executor, { organizationId: "org-1", customerId: "", vehicleId, entryKm: 100, complaint: null, userId: "user-1" }, { deviceId }))
+      .rejects.toThrow(/cliente vinculado/i);
+
+    // moto de terceiro abriria o histórico da pessoa errada no portal
+    await expect(createLocalWorkOrder(executor, { organizationId: "org-1", customerId, vehicleId: motoDoOutro.vehicleId, entryKm: 100, complaint: null, userId: "user-1" }, { deviceId }))
+      .rejects.toThrow(/outro cliente/i);
+
+    // e nada ficou gravado pela metade
+    const orders = await executor.select<{ n: number }>("SELECT COUNT(*) AS n FROM work_orders", []);
+    expect(orders[0].n).toBe(0);
+  });
+
   it("creates an OPEN work order with device-scoped number, history and outbox event", async () => {
     const { db, executor, deviceId, customerId, vehicleId } = await setup();
     const first = await createLocalWorkOrder(executor, { organizationId: "org-1", customerId, vehicleId, entryKm: 12000, complaint: "Barulho", userId: "user-1" }, { deviceId });

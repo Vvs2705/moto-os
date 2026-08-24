@@ -876,6 +876,54 @@ cl
 - `modelo de teste` publicado como artifact com 3 telas novas: **Painel** (hoje o app abre em Clientes; todo lider abre num painel), **Venda de balcao** (PDV com carrinho, formas de pagamento e aviso de baixa automatica) e **Quadro de OS** (kanban no padrao Tekmetric/AutoLeap, com a lista mantida). Mesmos tokens/tipografia/componentes do app.
 - Imagens geradas com Chrome headless a partir de `.preview/proposta-telas.html` (params `?tela=` e `?tema=claro`).
 
+## Stack 25 — portal do cliente, comprovante, painel em tempo real (2026-08-24)
+
+Pedido do dono: telas conectadas sem quebra nem botao de enfeite, painel refletindo a operacao
+em tempo real, portal do cliente por CPF + numero da OS, area privada do mecanico, comprovante
+na conclusao e pesquisa de mercado/CDC.
+
+Entregue:
+
+- `packages/domain/src/portal.ts` — regra unica do que e publico (CPF valido, mascaras de nome/CPF/placa,
+  linha do tempo). Servidor e desktop leem daqui; nao existe uma versao do "publico" por tela.
+- `app/api/portal/consulta` + `app/portal` — rota publica e pagina mobile-first. O vinculo CPF ⇄ OS e a
+  autenticacao: CPF errado, OS de outro cliente e OS inexistente devolvem o MESMO 404 (sem enumeracao),
+  com rate limit de 10/min no middleware. Nunca sai: observacao do mecanico, custo, margem, telefone,
+  endereco ou outra OS.
+- `DashboardPage` — todo numero e consulta viva; alertas clicaveis levam a area correlata. Prova de tempo
+  real no smoke: uma venda no balcao move "Faturado hoje" sem trocar de tela nem apertar atualizar.
+- `PosPage` — venda avulsa de peca/oleo com baixa automatica de estoque, conta a receber e caixa no mesmo lote.
+- `Receipt.tsx` — comprovante imprimivel: pecas, servicos, valor, moto, mecanico, dias na oficina,
+  termo de garantia (art. 50 CDC), declaracao de pecas (art. 21) e selo "documento nao fiscal".
+- Area privada do mecanico na OS, com aviso "o cliente nao ve" — verificado no smoke: o texto da
+  observacao NAO aparece no comprovante nem na resposta do portal.
+
+Bugs reais encontrados e corrigidos nesta stack (todos com teste):
+
+1. `WorkOrderNotesUpdated` nao tinha handler no servidor — observacao e mecanico ficavam presos no outbox.
+   Corrigido + `lib/sync/apply-event.test.ts` cruza os eventos emitidos pelo desktop com os handlers
+   existentes e quebra o CI quando alguem esquecer o proximo.
+2. Evento rejeitado gravava `SyncEvent` REJECTED; toda retentativa caia no atalho de idempotencia e
+   repetia o erro salvo — ou seja, o deploy que corrigia o bug NUNCA destravava o dado. Agora
+   `UnknownEventTypeError` (servidor mais antigo que o dispositivo) nao grava rejeicao definitiva.
+3. Portal marcava "Aguardando peca" como concluido em OS que nunca esperou peca. Passo virou condicional,
+   como "Pecas trocadas".
+4. `createLocalWorkOrder` aceitava OS sem cliente e OS com a moto de OUTRO cliente — o que apontaria o
+   portal e o historico por veiculo para a pessoa errada. Trava na camada de dados + teste.
+
+Validacao: 76 unitarios, `tsc --noEmit` limpo na raiz e no desktop, smoke CDP no app instalado
+(login -> painel -> cadastros -> PDV -> tempo real -> quadro -> observacao privada -> comprovante) sem
+erro de pagina, fila de outbox drenada 14/14 e observacao do mecanico confirmada no Postgres.
+
+Pendencia de risco LEGAL levantada pela pesquisa (identificada, NAO implementada):
+
+- Natureza da peca (nova original / equivalente / recondicionada / usada) com autorizacao expressa
+  separada. CDC art. 21 exige o uso de peca nova e original salvo autorizacao em contrario, e o art. 70
+  torna CRIME empregar peca usada sem autorizacao (detencao de 3 meses a 1 ano + multa). Hoje o sistema
+  nao registra essa natureza.
+- Pesquisa aponta link tokenizado como padrao de mercado para portal; CPF + OS foi mantido por pedido
+  do dono, com as defesas acima. O token continua como evolucao recomendada.
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), enviada ao GitHub. Sessao de 2026-08-23 encerrada com stacks 22-24 (updates offline versionados, relatorios locais, multiusuario offline + rate limiting) e validacao final ALL_GREEN (50 unit, 6 e2e, smoke UI 10/10, multiuser 2/2).

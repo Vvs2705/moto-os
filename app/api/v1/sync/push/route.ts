@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { authenticateDevice, jsonError } from "@/lib/api-auth";
 import { db } from "@/lib/db";
-import { applySyncEvent } from "@/lib/sync/apply-event";
+import { applySyncEvent, UnknownEventTypeError } from "@/lib/sync/apply-event";
 
 const eventSchema = z.object({
   id: z.string().uuid(),
@@ -56,7 +56,12 @@ export async function POST(request: Request) {
           acks.push({ id: event.id, status: "ACK" });
           continue;
         }
-        await db.syncEvent.create({ data: { ...record, status: "REJECTED", error: message.slice(0, 1000) } }).catch(() => undefined);
+        // Servidor mais antigo que o dispositivo: NÃO grava rejeição definitiva. Se gravasse,
+        // a retentativa cairia no atalho de idempotência acima e repetiria o erro salvo para
+        // sempre — o deploy que adiciona o handler nunca destravaria o dado do cliente.
+        if (!(error instanceof UnknownEventTypeError)) {
+          await db.syncEvent.create({ data: { ...record, status: "REJECTED", error: message.slice(0, 1000) } }).catch(() => undefined);
+        }
         acks.push({ id: event.id, status: "REJECTED", error: message });
       }
     }

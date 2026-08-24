@@ -30,6 +30,13 @@ export type LocalWorkOrderRow = {
   version: number;
   sync_status: string;
   entry_at: string;
+  completed_at: string | null;
+  delivered_at: string | null;
+  diagnosis: string | null;
+  /** Interno — nunca vai para o portal do cliente. */
+  mechanic_notes: string | null;
+  mechanic_user_id: string | null;
+  mechanic_name: string | null;
 };
 
 export type LocalWorkOrderHistoryRow = {
@@ -71,6 +78,17 @@ export type WorkOrderItemInput = {
   unitCostCents: number;
 };
 
+async function assertVehicleBelongsToCustomer(db: LocalDbExecutor, organizationId: string, customerId: string, vehicleId: string) {
+  if (!customerId) throw new Error("Toda ordem de serviço precisa de um cliente vinculado.");
+  if (!vehicleId) throw new Error("Toda ordem de serviço precisa de uma moto vinculada.");
+  const rows = await db.select<{ customer_id: string }>(
+    "SELECT customer_id FROM vehicles WHERE id = ? AND organization_id = ?",
+    [vehicleId, organizationId],
+  );
+  if (!rows.length) throw new Error("Moto não encontrada nesta oficina.");
+  if (rows[0].customer_id !== customerId) throw new Error("Esta moto está cadastrada para outro cliente.");
+}
+
 export type WorkOrderCreateSpec = LocalWorkOrderInput & {
   status?: WorkOrderStatusValue;
   items?: WorkOrderItemInput[];
@@ -81,6 +99,10 @@ export type WorkOrderCreateSpec = LocalWorkOrderInput & {
 // Statements for a new work order (row + items + initial history). Shared by createLocalWorkOrder and quote approval
 // so both paths commit in one batch. Outbox event is NOT included: the caller decides which event describes the write.
 export async function buildWorkOrderCreateStatements(db: LocalDbExecutor, input: WorkOrderCreateSpec, ctx: LocalWriteContext) {
+  // Toda OS é de um cliente e de uma moto DELE. Sem isso o portal e o histórico por veículo
+  // apontam para a pessoa errada — e é o portal que mostra a OS a quem informa o CPF.
+  await assertVehicleBelongsToCustomer(db, input.organizationId, input.customerId, input.vehicleId);
+
   const now = ctx.now ?? new Date();
   const nowIso = now.toISOString();
   const number = await nextLocalWorkOrderNumber(db, input.organizationId, ctx.deviceId, now);
@@ -262,4 +284,62 @@ export async function reopenLocalWorkOrder(db: LocalDbExecutor, input: ReopenWor
   const updated = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
   if (!updated || updated.version !== current.version + 1) throw new Error(`Work order ${input.workOrderId} changed concurrently; reload and retry`);
   return { historyId, outboxEventId: event.id };
+}
+
+export type UpdateMechanicNotesInput = {
+  organizationId: string;
+  workOrderId: string;
+  baseVersion: number;
+  userId: string;
+  /** Anotação interna da bancada. NUNCA é enviada ao portal do cliente. */
+  mechanicNotes?: string | null;
+  /** Mecânico responsável — sai no comprovante do cliente. */
+  mechanicUserId?: string | null;
+  mechanicName?: string | null;
+};
+
+export async function updateLocalWorkOrderNotes(db: LocalDbExecutor, input: UpdateMechanicNotesInput, ctx: LocalWriteContext) {
+  const columns: Record<string, SqlValue> = {};
+  if (input.mechanicNotes !== undefined) columns.mechanic_notes = input.mechanicNotes ?? null;
+  if (input.mechanicUserId !== undefined) columns.mechanic_user_id = input.mechanicUserId ?? null;
+  if (input.mechanicName !== undefined) columns.mechanic_name = input.mechanicName ?? null;
+  if (Object.keys(columns).length === 0) throw new Error("Nenhum campo para atualizar.");
+
+  const now = (ctx.now ?? new Date()).toISOString();
+  const keys = Object.keys(columns);
+  const event = buildOutboxEvent(
+    {
+      organizationId: input.organizationId, entityType: "WorkOrder", entityId: input.workOrderId,
+      eventType: "WorkOrderNotesUpdated", operation: "UPDATE",
+      // a observação viaja para o servidor (é dado da oficina), mas nunca para o portal
+      payload: { mechanicNotes: input.mechanicNotes ?? null, mechanicUserId: input.mechanicUserId ?? null, mechanicName: input.mechanicName ?? null, baseVersion: input.baseVersion, resultVersion: input.baseVersion + 1, userId: input.userId },
+    },
+    { ...ctx, now: new Date(now) },
+  );
+
+  await runStatements(db, [
+    {
+      sql: `UPDATE work_orders SET ${keys.map((k) => `${k} = ?`).join(", ")}, version = version + 1, sync_status = 'PENDING', updated_at = ?
+            WHERE id = ? AND organization_id = ? AND version = ?`,
+      params: [...keys.map((k) => columns[k]), now, input.workOrderId, input.organizationId, input.baseVersion],
+    },
+    guardChanged(),
+    outboxInsert(event),
+  ]);
+  return { outboxEventId: event.id, resultVersion: input.baseVersion + 1 };
+}
+
+/** Histórico de atendimentos de uma moto — pedido pelo cliente e usado na ficha do veículo. */
+export function listLocalWorkOrdersByVehicle(db: LocalDbExecutor, organizationId: string, vehicleId: string) {
+  return db.select<LocalWorkOrderRow>(
+    "SELECT * FROM work_orders WHERE organization_id = ? AND vehicle_id = ? AND deleted_at IS NULL ORDER BY entry_at DESC",
+    [organizationId, vehicleId],
+  );
+}
+
+export function listLocalWorkOrdersByCustomer(db: LocalDbExecutor, organizationId: string, customerId: string) {
+  return db.select<LocalWorkOrderRow>(
+    "SELECT * FROM work_orders WHERE organization_id = ? AND customer_id = ? AND deleted_at IS NULL ORDER BY entry_at DESC",
+    [organizationId, customerId],
+  );
 }

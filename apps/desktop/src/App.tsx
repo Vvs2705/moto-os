@@ -4,12 +4,14 @@ import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./au
 import { runDailyBackup } from "./backup";
 import {
   IconAlert, IconBike, IconBolt, IconCash, IconChart, IconCheck, IconEdit, IconFile, IconLogout,
-  IconMoon, IconPackage, IconPlus, IconShield, IconSun, IconSync, IconUsers, IconWallet, IconWrench, IconX,
+  IconCart, IconGrid, IconMoon, IconPackage, IconPlus, IconShield, IconSun, IconSync, IconUsers, IconWallet, IconWrench, IconX,
 } from "./icons";
 import { DEFAULT_API_BASE_URL, openLocalDb, type LocalBoot } from "./local-db";
 import { CashPage } from "./pages/CashPage";
+import { DashboardPage } from "./pages/DashboardPage";
 import { FinancePage } from "./pages/FinancePage";
 import { InventoryPage } from "./pages/InventoryPage";
+import { PosPage } from "./pages/PosPage";
 import { QuotesPage } from "./pages/QuotesPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
@@ -134,6 +136,7 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
             <br />Dispositivo <code>{boot.deviceId.slice(0, 8)}</code>
           </p>
         </div>
+        <p className="login-mark">Produzido por <strong>VSTACK Solutions</strong></p>
       </form>
     </div>
   );
@@ -183,6 +186,8 @@ function useSync(db: LocalDbExecutor, auth: StoredAuth) {
 }
 
 const pages = [
+  { key: "dashboard", label: "Painel", icon: IconGrid, group: "Operação" },
+  { key: "pos", label: "Venda de balcão", icon: IconCart, group: "Operação" },
   { key: "customers", label: "Clientes", icon: IconUsers, group: "Atendimento" },
   { key: "vehicles", label: "Motos", icon: IconBike, group: "Atendimento" },
   { key: "quotes", label: "Orçamentos", icon: IconFile, group: "Atendimento" },
@@ -202,11 +207,24 @@ function SyncPill({ state, busy }: { state: SyncState | null; busy: boolean }) {
 }
 
 function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId: string; auth: StoredAuth; onLogout: () => void }) {
-  const [page, setPage] = useState<PageKey>("customers");
+  const [page, setPage] = useState<PageKey>("dashboard");
   const theme = useTheme();
   const sync = useSync(db, auth);
   const ctx: PageContext = { organizationId: auth.session.organizationId, userId: auth.session.userId, deviceId };
-  const onChanged = () => void sync.refresh();
+
+  // Uma gravação em qualquer tela incrementa esta versão; as telas que dependem de dados
+  // de outras áreas (Painel, PDV) a usam como dependência e releem na hora. É o que
+  // mantém o Painel refletindo a operação sem precisar trocar de tela.
+  const [dataVersion, setDataVersion] = useState(0);
+  const onChanged = useCallback(() => {
+    setDataVersion((v) => v + 1);
+    void sync.refresh();
+  }, [sync]);
+
+  // o que chega do servidor no pull também precisa acordar as telas
+  useEffect(() => { setDataVersion((v) => v + 1); }, [sync.state?.lastSyncedAt]);
+
+  const portalUrl = `${auth.apiBaseUrl}/portal`;
   const pending = (sync.state?.pending ?? 0) + (sync.state?.error ?? 0);
   const current = pages.find((p) => p.key === page)!;
   let lastGroup = "";
@@ -242,6 +260,7 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
         <div className="sidebar-foot">
           <div className="device-line"><IconShield size={12} /> {auth.session.name} · {auth.session.role}</div>
           <div className="device-line" style={{ marginTop: 5 }}>Dispositivo <code>{deviceId.slice(0, 8)}</code></div>
+          <div className="device-line vstack-mark">Produzido por <strong>VSTACK Solutions</strong></div>
         </div>
       </aside>
 
@@ -262,11 +281,13 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
 
         <main className="content">
           <div key={page} className="anim-page">
+            {page === "dashboard" && <DashboardPage db={db} ctx={ctx} version={dataVersion} userName={auth.session.name} portalUrl={portalUrl} onNavigate={setPage} />}
+            {page === "pos" && <PosPage db={db} ctx={ctx} version={dataVersion} onChanged={onChanged} />}
             {page === "customers" && <Customers db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "vehicles" && <VehiclesPage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "inventory" && <InventoryPage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "quotes" && <QuotesPage db={db} ctx={ctx} onChanged={onChanged} />}
-            {page === "orders" && <WorkOrdersPage db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "orders" && <WorkOrdersPage db={db} ctx={ctx} version={dataVersion} shopName={auth.session.name} onChanged={onChanged} />}
             {page === "finance" && <FinancePage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "cash" && <CashPage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "reports" && <ReportsPage db={db} ctx={ctx} />}

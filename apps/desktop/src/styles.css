@@ -415,3 +415,76 @@ table.tbl tbody tr:last-child td { border-bottom: 0; }
 :root[data-theme="light"] .nav-item.is-active .nav-count { color: #fff; }
 :root[data-theme="light"] .input[type="date"] { color-scheme: light; }
 :root[data-theme="light"] ::selection { background: var(--accent); color: #fff; }
+
+/* ============================================================
+   Comprovante de serviço (impressão). Fundo branco fixo:
+   é um documento entregue em papel ao cliente.
+   ============================================================ */
+.rc-backdrop { position: fixed; inset: 0; background: rgba(3, 6, 11, 0.72); backdrop-filter: blur(3px); display: grid; place-items: start center; overflow-y: auto; padding: 26px 16px; z-index: 40; animation: fadeIn 160ms ease both; }
+.rc-modal { width: 100%; max-width: 840px; animation: pop 200ms cubic-bezier(.34,1.4,.5,1) both; }
+.rc-actions { display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 12px; }
+
+.rc-sheet { background: #fff; color: #14181d; border-radius: 6px; padding: 34px 38px; font-size: 13px; line-height: 1.5; font-family: "Inter", system-ui, sans-serif; }
+.rc-sheet h4 { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: #6b7683; margin: 0 0 6px; font-weight: 700; }
+.rc-sheet p { margin: 0 0 4px; }
+.rc-sheet section { margin-bottom: 20px; }
+.rc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; border-bottom: 2px solid #14181d; padding-bottom: 14px; margin-bottom: 20px; }
+.rc-shop { font-size: 20px; font-weight: 800; letter-spacing: -.025em; }
+.rc-sub { font-size: 12px; color: #6b7683; margin-top: 2px; }
+.rc-num { text-align: right; font-size: 11.5px; color: #6b7683; line-height: 1.7; }
+.rc-num strong { color: #14181d; }
+.rc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.rc-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.rc-tbl th { text-align: left; font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: #6b7683; padding: 6px 8px; border-bottom: 1px solid #d7dce2; font-weight: 700; }
+.rc-tbl td { padding: 6px 8px; border-bottom: 1px solid #eef1f4; }
+.rc-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }
+.rc-note { font-size: 11px; color: #6b7683; margin-top: 6px; }
+.rc-totals { border-top: 1px solid #d7dce2; padding-top: 12px; }
+.rc-totals div { display: flex; justify-content: space-between; padding: 3px 0; font-size: 12.5px; }
+.rc-total { border-top: 2px solid #14181d; margin-top: 8px; padding-top: 10px !important; font-size: 16px !important; }
+.rc-total strong { font-size: 20px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.rc-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; margin-top: 34px; }
+.rc-sign span { display: block; border-top: 1px solid #14181d; margin-bottom: 5px; }
+.rc-sign p { font-size: 10.5px; color: #6b7683; }
+.rc-foot { display: flex; justify-content: space-between; gap: 16px; border-top: 1px solid #d7dce2; margin-top: 24px; padding-top: 10px; font-size: 10px; color: #8a94a0; }
+
+@media print {
+  body { background: #fff; }
+  .shell, .rc-actions { display: none !important; }
+  .rc-backdrop { position: static; background: none; padding: 0; display: block; backdrop-filter: none; }
+  .rc-modal { max-width: none; }
+  .rc-sheet { border-radius: 0; padding: 0; }
+  @page { margin: 14mm; }
+}
+
+/* assinatura do fabricante do software */
+.vstack-mark { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-soft); letter-spacing: .02em; }
+.vstack-mark strong { color: var(--text-dim); font-weight: 640; }
+.login-mark { text-align: center; margin-top: 18px; font-size: 11px; color: var(--text-mute); letter-spacing: .04em; }
+.login-mark strong { color: var(--text-dim); font-weight: 640; }
+
+/* quadro (kanban) da oficina */
+.board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.board-col { background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--r); padding: 10px; min-height: 220px; }
+.board-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+.board-name { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--text-mute); }
+.os-card {
+  width: 100%; text-align: left; font: inherit; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border); border-left: 2px solid var(--border-hot);
+  border-radius: 8px; padding: 9px; margin-bottom: 7px; transition: border-color var(--t), transform 90ms ease;
+}
+.os-card:hover { border-color: var(--border-hot); border-left-color: var(--accent); }
+.os-card:active { transform: translateY(1px); }
+.os-card.is-selected { border-left-color: var(--accent); background: var(--accent-wash); }
+.os-card.is-late { border-left-color: var(--danger); }
+.os-card-n { font-size: 11.5px; font-weight: 680; font-variant-numeric: tabular-nums; }
+.os-card-c { font-size: 11.5px; color: var(--text-dim); margin: 2px 0 6px; }
+.os-card-f { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--text-mute); gap: 6px; }
+.private-note { border: 1px dashed var(--border-hot); border-radius: var(--r); padding: 12px 14px; background: rgba(255,176,32,.05); }
+.private-note textarea {
+  width: 100%; min-height: 78px; resize: vertical; background: var(--surface); border: 1px solid var(--border);
+  color: var(--text); border-radius: var(--r-sm); padding: 9px 11px; font: inherit; font-size: 13px;
+}
+.private-note textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+
+.rc-fiscal { margin-top: 20px; padding: 8px 10px; border: 1px dashed #b9c2cc; border-radius: 4px; font-size: 10.5px; color: #6b7683; text-align: center; letter-spacing: .03em; }

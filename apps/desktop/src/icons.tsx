@@ -32,3 +32,9 @@ export const IconTrend = (p: P = {}) => svg(<><path d="M16 7h6v6" /><path d="m22
 export const IconBolt = (p: P = {}) => svg(<path d="M13 2 4.5 12.8a1 1 0 0 0 .8 1.6h5.2l-1 7.6 8.5-10.8a1 1 0 0 0-.8-1.6h-5.2z" />, p);
 export const IconSun = (p: P = {}) => svg(<><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4" /></>, p);
 export const IconMoon = (p: P = {}) => svg(<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />, p);
+export const IconGrid = (p: P = {}) => svg(<><rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="5" rx="1" /><rect x="14" y="12" width="7" height="9" rx="1" /><rect x="3" y="16" width="7" height="5" rx="1" /></>, p);
+export const IconCart = (p: P = {}) => svg(<><circle cx="9" cy="20" r="1.5" /><circle cx="18" cy="20" r="1.5" /><path d="M2 3h3l2.6 11.6a2 2 0 0 0 2 1.4h7.7a2 2 0 0 0 2-1.6L21 7H6" /></>, p);
+export const IconList = (p: P = {}) => svg(<><path d="M8 6h13M8 12h13M8 18h13" /><path d="M3 6h.01M3 12h.01M3 18h.01" /></>, p);
+export const IconNote = (p: P = {}) => svg(<><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M9 13h6M9 17h4" /></>, p);
+export const IconPrinter = (p: P = {}) => svg(<><path d="M6 9V3h12v6" /><path d="M6 18H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" rx="1" /></>, p);
+export const IconLink = (p: P = {}) => svg(<><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></>, p);

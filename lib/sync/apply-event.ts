@@ -242,6 +242,24 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     await tx.financialAccount.update({ where: { id: original.financialAccountId }, data: { status: "OPEN", paidAt: null } });
   },
 
+  async WorkOrderNotesUpdated(tx, event, ctx) {
+    // Observação do mecânico: dado interno da oficina. Sobe para a nuvem para não se perder
+    // na troca de máquina, mas NUNCA é exposto pelo portal do cliente (ver app/api/portal).
+    const p = z.object({
+      baseVersion: int.positive(), resultVersion: int.positive(),
+      mechanicNotes: optionalText, mechanicUserId: optionalText, mechanicName: optionalText,
+      userId: z.string(),
+    }).parse(event.payload);
+    const row = await assertOwned(tx.workOrder.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "OS não encontrada.");
+    // ponytail: WorkOrder não tem coluna de versão no servidor — os outros handlers de OS
+    // guardam pelo status. O guard otimista de versão roda no dispositivo (work_orders.version).
+    // Se um dia duas bancadas editarem a MESMA observação em paralelo, aí sim vale a coluna syncVersion.
+    await tx.workOrder.update({
+      where: { id: row.id },
+      data: { mechanicNotes: p.mechanicNotes ?? null, mechanicUserId: p.mechanicUserId ?? null, mechanicName: p.mechanicName ?? null },
+    });
+  },
+
   async CashOpened(tx, event, ctx) {
     const p = z.object({ id: uuid, openingAmountCents: int.nonnegative(), userId: z.string(), openedAt: z.string() }).parse(event.payload);
     await tx.cashSession.create({ data: { id: p.id, organizationId: ctx.organizationId, openedById: p.userId, openingAmount: cents(p.openingAmountCents), openedAt: new Date(p.openedAt) } });
@@ -278,11 +296,23 @@ async function assertOwned<T>(query: Promise<T | null>, message: string): Promis
   return row;
 }
 
+/**
+ * Evento que ESTE servidor ainda não conhece — quase sempre um desktop mais novo que a nuvem.
+ * Diferente de um conflito ou payload inválido: não é culpa do dado, é versão. Por isso a rota
+ * de push não grava rejeição definitiva; o dispositivo continua tentando até o deploy chegar.
+ */
+export class UnknownEventTypeError extends Error {
+  constructor(eventType: string) {
+    super(`Tipo de evento não suportado: ${eventType}`);
+    this.name = "UnknownEventTypeError";
+  }
+}
+
 export const supportedSyncEventTypes = Object.keys(handlers);
 
 export async function applySyncEvent(tx: Tx, event: IncomingSyncEvent, ctx: ApplyContext) {
   const handler = handlers[event.eventType];
-  if (!handler) throw new Error(`Tipo de evento não suportado: ${event.eventType}`);
+  if (!handler) throw new UnknownEventTypeError(event.eventType);
   await handler(tx, event, ctx);
   const userId = typeof (event.payload as { userId?: unknown })?.userId === "string" ? (event.payload as { userId: string }).userId : ctx.userId;
   await tx.auditLog.create({

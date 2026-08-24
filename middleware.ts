@@ -38,7 +38,8 @@ export function middleware(request: NextRequest) {
   if (request.method === "OPTIONS") return new NextResponse(null, { status: 204, headers });
 
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
-  const isLogin = request.nextUrl.pathname.startsWith("/api/v1/auth/");
+  // portal e login usam o limite apertado: autenticação fraca, alvo natural de força bruta
+  const isLogin = request.nextUrl.pathname.startsWith("/api/v1/auth/") || request.nextUrl.pathname.startsWith("/api/portal/");
   if (rateLimited(`${isLogin ? "login" : "api"}:${ip}`, isLogin ? 10 : 300, 60_000)) {
     return NextResponse.json({ error: "Muitas requisições; tente novamente em instantes." }, { status: 429, headers });
   }
@@ -47,4 +48,4 @@ export function middleware(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: "/api/v1/:path*" };
+export const config = { matcher: ["/api/v1/:path*", "/api/portal/:path*"] };

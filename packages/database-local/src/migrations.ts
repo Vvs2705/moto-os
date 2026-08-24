@@ -390,4 +390,12 @@ CREATE TABLE IF NOT EXISTS part_sale_items (
 );
 CREATE INDEX IF NOT EXISTS idx_part_sale_items_sale ON part_sale_items (part_sale_id);`,
   },
+  {
+    version: 7,
+    name: "mechanic-notes-and-assignment",
+    // mechanic_notes NUNCA sai para o portal do cliente — é anotação interna da bancada.
+    sql: `ALTER TABLE work_orders ADD COLUMN mechanic_notes TEXT;
+ALTER TABLE work_orders ADD COLUMN mechanic_user_id TEXT;
+ALTER TABLE work_orders ADD COLUMN mechanic_name TEXT;`,
+  },
 ];
