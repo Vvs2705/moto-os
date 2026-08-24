@@ -748,6 +748,23 @@ cl
 - Stack 22 concluida. Commit: `feat: offline entity updates with optimistic versioning across local, cloud and pull`.
 - Proximo: multiusuario offline / relatorios locais / assinatura+auto-update (roadmap).
 
+### 2026-08-23 - Stack 23: relatorios locais basicos
+
+**O que foi feito**
+
+- `packages/database-local/src/reports.ts`: `getLocalReport(db, org, {from, to})` — OS por status no periodo, financeiro (recebido/estornado no periodo + abertos totais), caixa (sessoes/entradas/saidas), estoque abaixo do minimo (saldo derivado do ledger), clientes novos.
+- `apps/desktop/src/pages/ReportsPage.tsx`: pagina "Relatorios" com filtro de periodo (inputs date nativos) e cards.
+
+**Validacao**
+
+- `npm test -- --run`: 50 (relatorio com dados de todos os modulos + filtro de periodo vazio).
+- Smoke UI no app instalado: 10/10 (novo passo RELATORIOS_OK).
+
+**Status**
+
+- Stack 23 concluida. Commit: `feat: add basic local reports page`.
+- P0 do prompt integralmente coberto (incluindo "relatorios locais basicos").
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), commit `fcead5f`, enviada ao GitHub.
@@ -776,7 +793,8 @@ Infra local de desenvolvimento nesta maquina:
 
 ## O que falta fazer (proximas fases)
 
-- [ ] Portar UX completa das telas web restantes (relatorios locais, edicao de cliente/moto/produto, versoes de orcamento alem da v1, reabertura de OS com log).
+- [x] Relatorios locais basicos e edicao inline de cliente/moto/produto no desktop.
+- [ ] Versoes de orcamento alem da v1 e reabertura de OS com log (alem do P0).
 - [x] `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` com versionamento otimista (local + servidor + pull + UI inline).
 - [ ] Multiusuario no desktop (login offline por usuario alem do ultimo online).
 - [ ] Assinatura do binario + auto-update; object storage na nuvem; rate limiting nas rotas de sync.
