@@ -469,10 +469,23 @@ table.tbl tbody tr:last-child td { border-bottom: 0; }
 .board-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
 .board-name { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--text-mute); }
 .os-card {
-  width: 100%; text-align: left; font: inherit; cursor: pointer;
+  /* color explícito: <button> não herda cor de texto — sem isto o número usava o preto padrão
+     do navegador, visível no tema claro e invisível no escuro (bug de fontes que sumiam). */
+  width: 100%; text-align: left; font: inherit; color: var(--text); cursor: pointer;
   background: var(--surface-2); border: 1px solid var(--border); border-left: 2px solid var(--border-hot);
   border-radius: 8px; padding: 9px; margin-bottom: 7px; transition: border-color var(--t), transform 90ms ease;
 }
+
+/* Abas de OS por etapa: cada etapa é uma aba; clicar mostra só as OS daquela etapa (evita a lista
+   gigante empilhada). Cards fluem num grid legível em vez de uma coluna única estreita. */
+.os-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--border-soft); padding-bottom: 12px; }
+.os-tab { display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px; border-radius: var(--r-sm); border: 1px solid var(--border-soft); background: var(--surface); color: var(--text-dim); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: color var(--t), background var(--t), border-color var(--t); }
+.os-tab:hover { color: var(--text); border-color: var(--border-hot); }
+.os-tab.is-active { color: var(--text); background: var(--accent-wash); border-color: var(--accent); }
+.os-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--surface-3); color: var(--text-dim); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.os-tab.is-active .os-tab-count { background: var(--accent); color: #fff; }
+.os-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
+.os-grid .os-card { margin-bottom: 0; }
 .os-card:hover { border-color: var(--border-hot); border-left-color: var(--accent); }
 .os-card:active { transform: translateY(1px); }
 .os-card.is-selected { border-left-color: var(--accent); background: var(--accent-wash); }

@@ -16,12 +16,15 @@ const checklistKeys = ["combustivel", "quilometragem", "chave", "retrovisores", 
 const rail = ["OPEN", "DIAGNOSIS", "QUOTE", "APPROVED", "IN_PROGRESS", "QUALITY_CHECK", "COMPLETED", "READY", "DELIVERED"] as const;
 
 /** Colunas do quadro. Cada uma agrupa os estados que, para a bancada, significam a mesma coisa. */
+// Cada etapa é uma aba. A última é o histórico das já entregues/canceladas — separado das ativas
+// para o quadro não virar uma lista gigante.
 const boardColumns = [
   { name: "Recebida", statuses: ["OPEN", "DIAGNOSIS"] },
   { name: "Orçamento", statuses: ["QUOTE", "WAITING_APPROVAL"] },
   { name: "Em serviço", statuses: ["APPROVED", "WAITING_PARTS", "IN_PROGRESS", "PAUSED"] },
   { name: "Qualidade", statuses: ["QUALITY_CHECK", "COMPLETED"] },
   { name: "Pronta", statuses: ["READY"] },
+  { name: "Concluídas", statuses: ["DELIVERED", "CANCELED"] },
 ] as const;
 
 export function WorkOrdersPage({
@@ -32,6 +35,7 @@ export function WorkOrdersPage({
   const [orders, setOrders] = useState<LocalWorkOrderRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<"board" | "list">("board");
+  const [activeTab, setActiveTab] = useState<string>("Em serviço");
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({ customerId: "", vehicleId: "", entryKm: "", complaint: "" });
 
@@ -59,7 +63,6 @@ export function WorkOrdersPage({
   const customerName = (id: string) => customers.find((c) => c.id === id)?.name ?? id.slice(0, 8);
   const vehicleOf = (id: string) => vehicles.find((v) => v.id === id);
   const selected = orders.find((o) => o.id === selectedId) ?? null;
-  const active = orders.filter((o) => !["DELIVERED", "CANCELED"].includes(o.status));
 
   return (
     <>
@@ -91,16 +94,32 @@ export function WorkOrdersPage({
       <ErrorLine>{error}</ErrorLine>
 
       {view === "board" ? (
-        <div className="board">
-          {boardColumns.map((col) => {
-            const items = active.filter((o) => (col.statuses as readonly string[]).includes(o.status));
+        <div>
+          <div className="os-tabs" role="tablist">
+            {boardColumns.map((col) => {
+              const count = orders.filter((o) => (col.statuses as readonly string[]).includes(o.status)).length;
+              return (
+                <button
+                  key={col.name}
+                  role="tab"
+                  aria-selected={activeTab === col.name}
+                  className={`os-tab ${activeTab === col.name ? "is-active" : ""}`}
+                  onClick={() => setActiveTab(col.name)}
+                >
+                  {col.name}<span className="os-tab-count">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          {(() => {
+            const col = boardColumns.find((c) => c.name === activeTab) ?? boardColumns[0];
+            const items = orders.filter((o) => (col.statuses as readonly string[]).includes(o.status));
+            if (items.length === 0) {
+              return <EmptyState title={`Nenhuma OS em "${col.name}"`} hint="As ordens aparecem aqui conforme avançam pelas etapas." />;
+            }
             return (
-              <div key={col.name} className="board-col">
-                <div className="board-head">
-                  <span className="board-name">{col.name}</span>
-                  <span className="badge badge-mute">{items.length}</span>
-                </div>
-                {items.length === 0 ? <p className="mute-2" style={{ fontSize: 11.5, padding: "6px 2px" }}>vazia</p> : items.map((o) => (
+              <div className="os-grid">
+                {items.map((o) => (
                   <button
                     key={o.id}
                     className={`os-card ${o.id === selectedId ? "is-selected" : ""}`}
@@ -116,7 +135,7 @@ export function WorkOrdersPage({
                 ))}
               </div>
             );
-          })}
+          })()}
         </div>
       ) : (
         <div className="card">
