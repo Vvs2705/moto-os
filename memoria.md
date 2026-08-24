@@ -786,7 +786,7 @@ cl
 
 ## Estamos aqui
 
-Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), commit `fcead5f`, enviada ao GitHub.
+Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), enviada ao GitHub. Sessao de 2026-08-23 encerrada com stacks 22-24 (updates offline versionados, relatorios locais, multiusuario offline + rate limiting) e validacao final ALL_GREEN (50 unit, 6 e2e, smoke UI 10/10, multiuser 2/2).
 
 Estado consolidado (2026-08-23):
 
