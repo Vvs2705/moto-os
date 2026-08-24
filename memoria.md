@@ -784,6 +784,24 @@ cl
 
 - Stack 24 concluida. Commit: `feat: per-user offline login and api rate limiting`.
 
+### 2026-08-23 - Stacks 25-26: versoes de orcamento + reabertura de OS com log
+
+**O que foi feito**
+
+- Stack 25 `addLocalQuoteVersion`: editar orcamento nao aprovado = NOVA versao (itens imutaveis por versao, `current_version`/total recalculados, otimista por `version`, evento `QuoteVersionCreated`); aprovacao congela a versao mais recente (itens/total/reservas da v atual); orcamento aprovado bloqueia novas versoes. Handlers no servidor (valida sucessao de versao) e no pull (conflito explicito). UI: botao "Revisar (vN+1)" pre-carrega itens da versao atual no formulario.
+- Stack 26 dominio: `reopenableWorkOrderStatuses` (COMPLETED/READY/DELIVERED) + `assertWorkOrderReopen` (motivo >= 5 chars). `reopenLocalWorkOrder`: volta para IN_PROGRESS com historico `Reabertura: <motivo>`, auditoria `work_order.reopen` e evento `WorkOrderReopened` (novo no catalogo); handlers servidor/pull com verificacao de estado (conflito se divergiu). UI: campo de motivo + "Reabrir OS" no detalhe quando finalizada.
+
+**Validacao**
+
+- `npm test -- --run`: 56 (v2 preserva v1; aprovacao usa v2 e reserva 3.000; reabertura exige motivo e estado final; replay remoto + conflito de replay obsoleto).
+- `npm run test:e2e`: 6/6. Smoke UI no app instalado: 12/12 (novos QUOTE_V2_OK e REOPEN_OK).
+- Postgres conferido: `currentVersion=2, approvedVersion=2, total=105.00`, OS `IN_PROGRESS` com historico `DELIVERED -> IN_PROGRESS (Reabertura: ...)`, QuoteItem 1 por versao.
+
+**Status**
+
+- Stacks 25-26 concluidas. Commit: `feat: quote versions and audited work order reopen across local, cloud and pull`.
+- Regras 4 e 5 do prompt ("nunca sobrescrever orcamento aprovado", "OS concluida exige log/reabertura") agora cobertas de ponta a ponta.
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), enviada ao GitHub. Sessao de 2026-08-23 encerrada com stacks 22-24 (updates offline versionados, relatorios locais, multiusuario offline + rate limiting) e validacao final ALL_GREEN (50 unit, 6 e2e, smoke UI 10/10, multiuser 2/2).
@@ -813,7 +831,7 @@ Infra local de desenvolvimento nesta maquina:
 ## O que falta fazer (proximas fases)
 
 - [x] Relatorios locais basicos e edicao inline de cliente/moto/produto no desktop.
-- [ ] Versoes de orcamento alem da v1 e reabertura de OS com log (alem do P0).
+- [x] Versoes de orcamento (revisao ate aprovar) e reabertura de OS com log/auditoria.
 - [x] `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` com versionamento otimista (local + servidor + pull + UI inline).
 - [x] Multiusuario no desktop (credencial offline por usuario).
 - [ ] Assinatura do binario + auto-update; object storage na nuvem (rate limiting feito).
