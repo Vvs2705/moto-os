@@ -7,6 +7,7 @@ import { CashPage } from "./pages/CashPage";
 import { FinancePage } from "./pages/FinancePage";
 import { InventoryPage } from "./pages/InventoryPage";
 import { QuotesPage } from "./pages/QuotesPage";
+import { ReportsPage } from "./pages/ReportsPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
@@ -117,7 +118,7 @@ function useSync(db: LocalDbExecutor, auth: StoredAuth) {
 
 const pages = [
   ["customers", "Clientes"], ["vehicles", "Motos"], ["inventory", "Produtos/Estoque"], ["quotes", "Orçamentos"],
-  ["orders", "OS"], ["finance", "Financeiro"], ["cash", "Caixa"], ["sync", "Sincronização"],
+  ["orders", "OS"], ["finance", "Financeiro"], ["cash", "Caixa"], ["reports", "Relatórios"], ["sync", "Sincronização"],
 ] as const;
 type PageKey = (typeof pages)[number][0];
 
@@ -148,6 +149,7 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
         {page === "orders" && <WorkOrdersPage db={db} ctx={ctx} onChanged={onChanged} />}
         {page === "finance" && <FinancePage db={db} ctx={ctx} onChanged={onChanged} />}
         {page === "cash" && <CashPage db={db} ctx={ctx} onChanged={onChanged} />}
+        {page === "reports" && <ReportsPage db={db} ctx={ctx} />}
         {page === "sync" && <SyncDiagnostics db={db} deviceId={deviceId} auth={auth} state={sync.state} onSyncNow={() => void sync.run()} />}
       </section>
     </main>
