@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { canTransitionWorkOrder, workOrderStatuses } from "@/packages/domain/src";
+import { canTransitionWorkOrder, reopenableWorkOrderStatuses, workOrderStatuses } from "@/packages/domain/src";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -104,6 +104,16 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: p.to, userId: p.userId, note: p.note, createdAt: when } });
   },
 
+  async WorkOrderReopened(tx, event, ctx) {
+    const p = z.object({ from: status, to: z.literal("IN_PROGRESS"), reason: z.string().min(5), userId: z.string(), historyId: uuid }).parse(event.payload);
+    const wo = await assertOwned(tx.workOrder.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "OS não encontrada.");
+    if (wo.status !== p.from) throw new Error(`Conflito: OS está em ${wo.status}, reabertura partia de ${p.from}.`);
+    if (!reopenableWorkOrderStatuses.includes(p.from)) throw new Error(`OS em ${p.from} não pode ser reaberta.`);
+    const when = new Date(event.createdAt);
+    await tx.workOrder.update({ where: { id: wo.id }, data: { status: "IN_PROGRESS", completedAt: null, deliveredAt: null } });
+    await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: "IN_PROGRESS", userId: p.userId, note: `Reabertura: ${p.reason}`, createdAt: when } });
+  },
+
   async ChecklistCompleted(tx, event, ctx) {
     const p = z.object({ id: uuid, workOrderId: z.string(), userId: z.string(), payload: z.record(z.string(), z.unknown()), templateName: z.string().default("Entrada padrão"), signedName: optionalText }).parse(event.payload);
     await assertOwned(tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } }), "OS inválida.");
@@ -124,6 +134,23 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       items.push({ version: 1, type: i.type, description: i.description, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), product: i.productId ? { connect: { id: i.productId } } : undefined });
     }
     await tx.quote.create({ data: { id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, vehicleId: p.vehicleId, number: p.number, total: cents(p.totalCents), validUntil: new Date(p.validUntil), notes: p.notes, createdAt: new Date(event.createdAt), items: { create: items } } });
+  },
+
+  async QuoteVersionCreated(tx, event, ctx) {
+    const item = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.default(0) });
+    const p = z.object({ quoteVersion: int.min(2), items: z.array(item).min(1), totalCents: int, userId: z.string(), baseVersion: int.positive(), resultVersion: int.positive() }).parse(event.payload);
+    const quote = await assertOwned(tx.quote.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Orçamento não encontrado.");
+    if (quote.status !== "DRAFT" && quote.status !== "SENT") throw new Error(`Conflito: orçamento já está ${quote.status}.`);
+    if (p.quoteVersion !== quote.currentVersion + 1) throw new Error(`Conflito: versão de orçamento ${p.quoteVersion} não sucede a atual ${quote.currentVersion}.`);
+    for (const i of p.items) {
+      let unitCost = "0.00";
+      if (i.productId) {
+        const product = await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
+        unitCost = product.cost.toString();
+      }
+      await tx.quoteItem.create({ data: { quoteId: quote.id, version: p.quoteVersion, type: i.type, description: i.description, productId: i.productId ?? undefined, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents) } });
+    }
+    await tx.quote.update({ where: { id: quote.id }, data: { currentVersion: p.quoteVersion, total: cents(p.totalCents) } });
   },
 
   async QuoteApproved(tx, event, ctx) {

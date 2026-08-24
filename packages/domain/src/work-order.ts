@@ -41,3 +41,16 @@ export function assertWorkOrderTransition(from: WorkOrderStatusValue, to: WorkOr
     throw new Error(`Invalid work order transition: ${from} -> ${to}`);
   }
 }
+
+// Rule 9/5 of the product spec: a finished work order can only change through an explicit,
+// logged reopen (never a silent edit). Reopen always lands back in IN_PROGRESS.
+export const reopenableWorkOrderStatuses: WorkOrderStatusValue[] = ["COMPLETED", "READY", "DELIVERED"];
+
+export function assertWorkOrderReopen(from: WorkOrderStatusValue, reason: string) {
+  if (!reopenableWorkOrderStatuses.includes(from)) {
+    throw new Error(`Apenas OS finalizada (COMPLETED/READY/DELIVERED) pode ser reaberta; atual: ${from}. OS não finalizada usa transição normal.`);
+  }
+  if (reason.trim().length < 5) {
+    throw new Error("Informe o motivo da reabertura (mínimo 5 caracteres).");
+  }
+}

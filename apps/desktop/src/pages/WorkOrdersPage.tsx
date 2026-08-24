@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { workOrderTransitions } from "../../../../packages/domain/src";
+import { reopenableWorkOrderStatuses, workOrderTransitions } from "../../../../packages/domain/src";
 import {
-  changeLocalWorkOrderStatus, consumeLocalStockForWorkOrder, createLocalChecklistEntry, createLocalWorkOrder, listLocalChecklistEntries,
+  changeLocalWorkOrderStatus, consumeLocalStockForWorkOrder, createLocalChecklistEntry, createLocalWorkOrder, listLocalChecklistEntries, reopenLocalWorkOrder,
   listLocalCustomers, listLocalMedia, listLocalProducts, listLocalVehicles, listLocalWorkOrderHistory, listLocalWorkOrders,
   type LocalCustomerRow, type LocalDbExecutor, type LocalMediaRow, type LocalProductRow, type LocalVehicleRow, type LocalWorkOrderHistoryRow, type LocalWorkOrderRow,
 } from "../../../../packages/database-local/src";
@@ -83,6 +83,7 @@ function WorkOrderDetail({ db, ctx, order, onChanged }: { db: LocalDbExecutor; c
   const [consume, setConsume] = useState({ productId: "", quantity: "1" });
   const [checklist, setChecklist] = useState<Record<string, string>>({});
   const [signedName, setSignedName] = useState("");
+  const [reopenReason, setReopenReason] = useState("");
 
   const refresh = useCallback(async () => {
     setHistory(await listLocalWorkOrderHistory(db, ctx.organizationId, order.id));
@@ -105,6 +106,14 @@ function WorkOrderDetail({ db, ctx, order, onChanged }: { db: LocalDbExecutor; c
           </button>
         ))}
       </p>
+      {reopenableWorkOrderStatuses.includes(order.status) && (
+        <div style={{ display: "flex", gap: 8, background: "#fef2f2", padding: 8, borderRadius: 4 }}>
+          <input style={{ ...styles.input, minWidth: 280 }} placeholder="Motivo da reabertura (obrigatório)" value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
+          <button style={styles.secondary} onClick={() => void act(async () => { await reopenLocalWorkOrder(db, { organizationId: ctx.organizationId, workOrderId: order.id, userId: ctx.userId, reason: reopenReason }, { deviceId: ctx.deviceId }); setReopenReason(""); })}>
+            Reabrir OS
+          </button>
+        </div>
+      )}
       <h4>Consumir peça</h4>
       <div style={{ display: "flex", gap: 8 }}>
         <select style={styles.input} value={consume.productId} onChange={(e) => setConsume({ ...consume, productId: e.target.value })}>

@@ -138,6 +138,58 @@ export function listLocalQuoteItems(db: LocalDbExecutor, organizationId: string,
   );
 }
 
+export type AddQuoteVersionInput = { organizationId: string; quoteId: string; userId: string; items: LocalQuoteItemInput[] };
+
+// Editing an unapproved quote = creating a NEW version; previous versions stay immutable.
+export async function addLocalQuoteVersion(db: LocalDbExecutor, input: AddQuoteVersionInput, ctx: LocalWriteContext) {
+  const items = input.items.filter((i) => i.description.trim());
+  if (items.length === 0) throw new Error("Inclua ao menos um item.");
+  for (const item of items) {
+    if (!Number.isInteger(item.quantityThousandths) || item.quantityThousandths <= 0 || !Number.isInteger(item.unitPriceCents)) {
+      throw new Error("Quantidade e preço devem ser inteiros (milésimos/centavos).");
+    }
+  }
+  const quote = await getLocalQuote(db, input.organizationId, input.quoteId);
+  if (!quote) throw new Error("Orçamento não encontrado.");
+  if (!approvableQuoteStatuses.includes(quote.status)) throw new Error("Orçamento aprovado/encerrado não pode receber novas versões.");
+
+  const costs = new Map<string, number>();
+  for (const item of items) {
+    if (!item.productId) continue;
+    const [product] = await db.select<{ cost_cents: number }>("SELECT cost_cents FROM products WHERE organization_id = ? AND id = ? AND deleted_at IS NULL", [input.organizationId, item.productId]);
+    if (!product) throw new Error("Produto inválido.");
+    costs.set(item.productId, product.cost_cents);
+  }
+
+  const now = ctx.now ?? new Date();
+  const nowIso = now.toISOString();
+  const quoteVersion = quote.current_version + 1;
+  const totalCents = items.reduce((sum, item) => sum + lineTotalCents(item), 0);
+  const statements: SqlStatement[] = [
+    {
+      sql: "UPDATE quotes SET current_version = ?, total_cents = ?, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?",
+      params: [quoteVersion, totalCents, nowIso, quote.id, input.organizationId, quote.version],
+    },
+    ...items.map((item) => ({
+      sql: `INSERT INTO quote_items (id, organization_id, quote_id, quote_version, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, discount_cents,
+              version, sync_status, device_id, created_by_device_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
+      params: [globalThis.crypto.randomUUID(), input.organizationId, quote.id, quoteVersion, item.type, item.description.trim(), item.productId ?? null, item.quantityThousandths,
+        item.unitPriceCents, item.productId ? (costs.get(item.productId) ?? 0) : 0, item.discountCents ?? 0, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
+    })),
+  ];
+  const event = buildOutboxEvent(
+    { organizationId: input.organizationId, entityType: "Quote", entityId: quote.id, eventType: "QuoteVersionCreated", operation: "UPDATE",
+      payload: { quoteId: quote.id, quoteVersion, items, totalCents, userId: input.userId, baseVersion: quote.version, resultVersion: quote.version + 1 } },
+    { ...ctx, now },
+  );
+  await runStatements(db, [...statements, outboxInsert(event)]);
+
+  const updated = await getLocalQuote(db, input.organizationId, input.quoteId);
+  if (!updated || updated.version !== quote.version + 1) throw new Error("Orçamento mudou durante a edição; recarregue.");
+  return { quoteVersion, totalCents, outboxEventId: event.id };
+}
+
 export type ApproveQuoteInput = { organizationId: string; quoteId: string; userId: string; channel: string };
 
 // Mirrors app/actions.ts approveQuote, but as ONE atomic batch: freeze quote, create APPROVED work order with the

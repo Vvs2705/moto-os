@@ -1,4 +1,4 @@
-import { canTransitionWorkOrder } from "../../domain/src";
+import { canTransitionWorkOrder, reopenableWorkOrderStatuses, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { runStatements, type SqlStatement, type SqlValue } from "./entity-write";
 
@@ -112,6 +112,17 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
       eventRow("work_order_status_history", p.historyId, { work_order_id: ctx.change.entityId, from_status: p.from, to_status: p.to, user_id: p.userId, note: p.note ?? null }, ctx),
     ] };
   },
+  async WorkOrderReopened(db, p, ctx) {
+    const [wo] = await db.select<{ status: string }>("SELECT status FROM work_orders WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
+    if (!wo) return { conflict: { reason: "OS não existe localmente", localState: null } };
+    if (wo.status !== p.from || !reopenableWorkOrderStatuses.includes(p.from as WorkOrderStatusValue)) {
+      return { conflict: { reason: `OS local em ${wo.status}; reabertura remota partia de ${p.from}`, localState: wo } };
+    }
+    return { statements: [
+      touched("work_orders", ctx.change.entityId, ctx, { status: "IN_PROGRESS", completed_at: null, delivered_at: null }),
+      eventRow("work_order_status_history", p.historyId, { work_order_id: ctx.change.entityId, from_status: p.from, to_status: "IN_PROGRESS", user_id: p.userId, note: `Reabertura: ${p.reason}` }, ctx),
+    ] };
+  },
   async ChecklistCompleted(_db, p, ctx) {
     return { statements: [eventRow("checklist_entries", p.id, { work_order_id: p.workOrderId, user_id: p.userId, template_name: p.templateName ?? "Entrada padrão", payload: JSON.stringify(p.payload ?? {}), signed_name: p.signedName ?? null }, ctx)] };
   },
@@ -124,6 +135,25 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
         unitCost = product?.cost_cents ?? 0;
       }
       statements.push(entityRow("quote_items", globalThis.crypto.randomUUID(), { quote_id: p.id, quote_version: 1, type: item.type, description: item.description, product_id: item.productId ?? null, quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: unitCost, discount_cents: item.discountCents ?? 0 }, ctx));
+    }
+    return { statements };
+  },
+  async QuoteVersionCreated(db, p, ctx) {
+    const [quote] = await db.select<{ status: string; current_version: number; version: number }>("SELECT status, current_version, version FROM quotes WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
+    if (!quote) return { conflict: { reason: "Orçamento não existe localmente", localState: null } };
+    if (quote.status !== "DRAFT" && quote.status !== "SENT") return { conflict: { reason: `Orçamento local já está ${quote.status}`, localState: quote } };
+    if (p.quoteVersion !== quote.current_version + 1 || quote.version !== p.baseVersion) return { conflict: { reason: `Versão local ${quote.current_version}/${quote.version} difere da base remota ${p.quoteVersion - 1}/${p.baseVersion}`, localState: quote } };
+    const statements: SqlStatement[] = [
+      { sql: "UPDATE quotes SET current_version = ?, total_cents = ?, version = ?, sync_status = 'SYNCED', synced_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?",
+        params: [p.quoteVersion, p.totalCents ?? 0, p.resultVersion, ctx.now, ctx.change.createdAt, ctx.change.entityId, ctx.organizationId] },
+    ];
+    for (const item of (p.items ?? []) as P[]) {
+      let unitCost = 0;
+      if (item.productId) {
+        const [product] = await db.select<{ cost_cents: number }>("SELECT cost_cents FROM products WHERE id = ? AND organization_id = ?", [item.productId, ctx.organizationId]);
+        unitCost = product?.cost_cents ?? 0;
+      }
+      statements.push(entityRow("quote_items", globalThis.crypto.randomUUID(), { quote_id: ctx.change.entityId, quote_version: p.quoteVersion, type: item.type, description: item.description, product_id: item.productId ?? null, quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: unitCost, discount_cents: item.discountCents ?? 0 }, ctx));
     }
     return { statements };
   },

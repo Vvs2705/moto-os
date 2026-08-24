@@ -1,5 +1,6 @@
-import { assertWorkOrderTransition, type WorkOrderStatusValue } from "../../domain/src";
+import { assertWorkOrderReopen, assertWorkOrderTransition, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
+import { auditInsert } from "./audit";
 import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext, type SqlStatement, type SqlValue } from "./entity-write";
 
 export type LocalWorkOrderInput = {
@@ -179,4 +180,35 @@ export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: Cha
     throw new Error(`Work order ${input.workOrderId} changed concurrently; reload and retry`);
   }
   return { historyId, outboxEventId: event.id, status: updated.status };
+}
+
+export type ReopenWorkOrderInput = { organizationId: string; workOrderId: string; userId: string; reason: string };
+
+// Finished work orders never change silently: reopen requires a reason and leaves history + audit + sync event.
+export async function reopenLocalWorkOrder(db: LocalDbExecutor, input: ReopenWorkOrderInput, ctx: LocalWriteContext) {
+  const current = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
+  if (!current) throw new Error(`Work order not found: ${input.workOrderId}`);
+  assertWorkOrderReopen(current.status, input.reason);
+
+  const now = (ctx.now ?? new Date()).toISOString();
+  const historyId = globalThis.crypto.randomUUID();
+  const note = `Reabertura: ${input.reason.trim()}`;
+  const event = buildOutboxEvent(
+    { organizationId: input.organizationId, entityType: "WorkOrder", entityId: input.workOrderId, eventType: "WorkOrderReopened", operation: "UPDATE",
+      payload: { from: current.status, to: "IN_PROGRESS", reason: input.reason.trim(), userId: input.userId, historyId, version: current.version + 1 } },
+    { ...ctx, now: new Date(now) },
+  );
+  await runStatements(db, [
+    {
+      sql: "UPDATE work_orders SET status = 'IN_PROGRESS', completed_at = NULL, delivered_at = NULL, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?",
+      params: [now, input.workOrderId, input.organizationId, current.version],
+    },
+    historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId: input.workOrderId, from: current.status, to: "IN_PROGRESS", userId: input.userId, note, deviceId: ctx.deviceId, now }),
+    auditInsert({ organizationId: input.organizationId, userId: input.userId, action: "work_order.reopen", entity: "WorkOrder", entityId: input.workOrderId, before: { status: current.status }, after: { status: "IN_PROGRESS", reason: input.reason.trim() } }, { deviceId: ctx.deviceId, now }),
+    outboxInsert(event),
+  ]);
+
+  const updated = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
+  if (!updated || updated.version !== current.version + 1) throw new Error(`Work order ${input.workOrderId} changed concurrently; reload and retry`);
+  return { historyId, outboxEventId: event.id };
 }
