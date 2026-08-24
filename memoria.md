@@ -1147,6 +1147,14 @@ Infra local de desenvolvimento nesta maquina:
       Object storage na nuvem segue pendente (rate limiting feito).
 - [ ] App mobile e portal do cliente (gap vs. lideres: DVI/aprovacao pelo celular).
 - [ ] Emissao fiscal/WhatsApp/consulta de placa (dependentes de internet, fora do P0).
+- [ ] COMISSAO AUTOMATICA POR MECANICO (roadmap p/ empresas maiores). DECISAO 2026-08-24:
+      a oficina do Caio hoje tem SO ELE como mecanico + alguns assistentes, entao a comissao/mao de
+      obra fica MANUAL: no Financeiro, a area "Mao de obra / comissao do mecanico" lanca uma saida
+      (categoria COMISSAO) com o nome do mecanico digitado e o valor. Mantido assim de proposito
+      NESTE projeto. FUTURO (empresas com varios mecanicos): cadastro de mecanicos + comissao
+      calculada automaticamente por % da mao de obra da OS (ou por servico), atribuida ao mecanico
+      responsavel, com relatorio de comissao por pessoa. So implementar quando houver mais de um
+      mecanico a controlar.
 
 ## Riscos conhecidos
 

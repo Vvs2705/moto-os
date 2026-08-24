@@ -22,6 +22,9 @@ export function FinancePage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: 
   const [form, setForm] = useState({ type: "PAYABLE", category: "PECA", description: "", amount: "", dueDate: "" });
   const [method, setMethod] = useState<string>("PIX");
   // Mão de obra / comissão do mecânico — vira uma saída categorizada como COMISSAO.
+  // ponytail: comissão MANUAL de propósito. A oficina do Caio tem só ele como mecânico + assistentes,
+  // então o operador digita o nome e o valor. Upgrade p/ empresas maiores (roadmap em memoria.md):
+  // cadastro de mecânicos + comissão automática por % da mão de obra da OS, com relatório por pessoa.
   const [labor, setLabor] = useState({ mechanic: "", amount: "", dueDate: "" });
 
   const refresh = useCallback(async () => {
