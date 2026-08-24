@@ -213,7 +213,7 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
     return { statements: [entityRow("stock_reservations", p.id, { product_id: p.productId, quote_id: p.quoteId, quantity_thousandths: p.quantityThousandths, active: 1, released_at: null }, ctx)] };
   },
   async FinancialAccountCreated(_db, p, ctx) {
-    return { statements: [entityRow("financial_accounts", p.id, { customer_id: p.customerId ?? null, type: p.type, description: p.description, amount_cents: p.amountCents, due_date: p.dueDate, status: "OPEN", origin_type: p.originType ?? null, origin_id: p.originId ?? null }, ctx)] };
+    return { statements: [entityRow("financial_accounts", p.id, { customer_id: p.customerId ?? null, type: p.type, description: p.description, amount_cents: p.amountCents, due_date: p.dueDate, status: "OPEN", origin_type: p.originType ?? null, origin_id: p.originId ?? null, category: p.category ?? null }, ctx)] };
   },
   async PaymentReceived(db, p, ctx) {
     const [account] = await db.select<{ status: string }>("SELECT status FROM financial_accounts WHERE id = ? AND organization_id = ?", [p.accountId, ctx.organizationId]);

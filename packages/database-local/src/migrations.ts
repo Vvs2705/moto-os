@@ -419,4 +419,12 @@ ALTER TABLE part_sale_items ADD COLUMN nature TEXT;
 ALTER TABLE work_orders ADD COLUMN parts_authorization TEXT;
 ALTER TABLE part_sales ADD COLUMN parts_authorization TEXT;`,
   },
+  {
+    version: 10,
+    name: "financial-category",
+    // Categoria do lançamento financeiro (SERVICO/VENDA nas entradas; PECA/MAO_DE_OBRA/COMISSAO/... nas
+    // saídas). NULL em contas antigas. É o que transforma o financeiro num controle real de entrada e
+    // saída, com mão de obra e comissão do mecânico separadas.
+    sql: `ALTER TABLE financial_accounts ADD COLUMN category TEXT;`,
+  },
 ];

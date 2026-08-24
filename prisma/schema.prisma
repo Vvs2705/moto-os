@@ -439,6 +439,7 @@ model FinancialAccount {
   status         AccountStatus @default(OPEN)
   originType     String?
   originId       String?
+  category       String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)

@@ -17,6 +17,7 @@ export type LocalFinancialAccountInput = {
   customerId?: string | null;
   originType?: string | null;
   originId?: string | null;
+  category?: string | null;
 };
 
 export type LocalFinancialAccountRow = {
@@ -31,6 +32,7 @@ export type LocalFinancialAccountRow = {
   status: AccountStatusValue;
   origin_type: string | null;
   origin_id: string | null;
+  category: string | null;
   version: number;
   sync_status: string;
 };
@@ -66,6 +68,7 @@ export async function createLocalFinancialAccount(db: LocalDbExecutor, input: Lo
         status: "OPEN",
         origin_type: input.originType ?? null,
         origin_id: input.originId ?? null,
+        category: input.category ?? null,
       },
       payload: { ...input },
       extra: [auditInsert({ organizationId: input.organizationId, userId: input.userId, action: "finance.account.create", entity: "FinancialAccount", entityId: accountId, after: { type: input.type, amountCents: input.amountCents } }, { deviceId: ctx.deviceId, now: (ctx.now ?? new Date()).toISOString() })],

@@ -3,8 +3,9 @@ import {
   cashMovementTypes, closeLocalCash, createLocalCashMovement, getLocalCashExpectedCents, getOpenLocalCashSession, openLocalCash,
   type CashMovementTypeValue, type LocalCashSessionRow, type LocalDbExecutor,
 } from "../../../../packages/database-local/src";
+import { cashMovementLabel } from "../../../../packages/domain/src";
 import { IconCash, IconCheck, IconPlus } from "../icons";
-import { EmptyState, ErrorLine, PageHead, errorMessage, money, parseCents, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, PageHead, errorMessage, money, moneyMask, parseCents, type PageContext } from "../ui";
 
 type MovementRow = { id: string; type: string; description: string; amount_cents: number; created_at: string };
 
@@ -14,7 +15,7 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
   const [movements, setMovements] = useState<MovementRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState("");
-  const [movement, setMovement] = useState({ type: "SALE" as CashMovementTypeValue, description: "", amount: "" });
+  const [movement, setMovement] = useState({ type: "SALE" as CashMovementTypeValue, direction: "in" as "in" | "out", description: "", amount: "" });
   const [counted, setCounted] = useState("");
 
   const refresh = useCallback(async () => {
@@ -45,7 +46,7 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
           <div className="row"><IconCash size={18} /><h3>Abrir o caixa do dia</h3></div>
           <p className="mute-2" style={{ fontSize: 12.5 }}>Informe o fundo de troco para começar a registrar entradas e saídas.</p>
           <div className="form-bar">
-            <input className="input input-w-md" placeholder="Fundo de troco (R$)" value={opening} onChange={(e) => setOpening(e.target.value)} />
+            <input className="input input-w-md" placeholder="Fundo de troco (R$)" inputMode="decimal" value={opening} onChange={(e) => setOpening(moneyMask(e.target.value))} />
             <button className="btn btn-primary" onClick={() => void act(() => openLocalCash(db, { organizationId: ctx.organizationId, openingAmountCents: parseCents(opening || "0"), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
               <IconPlus size={15} /> Abrir caixa
             </button>
@@ -65,14 +66,18 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
             <div className="card card-pad col">
               <h4>Novo lançamento</h4>
               <div className="form-bar">
+                <select className="select input-w-sm" value={movement.direction} onChange={(e) => setMovement({ ...movement, direction: e.target.value as "in" | "out" })}>
+                  <option value="in">Entrada</option>
+                  <option value="out">Saída</option>
+                </select>
                 <select className="select input-w-md" value={movement.type} onChange={(e) => setMovement({ ...movement, type: e.target.value as CashMovementTypeValue })}>
-                  {cashMovementTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+                  {cashMovementTypes.map((t) => <option key={t} value={t}>{cashMovementLabel(t)}</option>)}
                 </select>
                 <input className="input input-grow" placeholder="Descrição" value={movement.description} onChange={(e) => setMovement({ ...movement, description: e.target.value })} />
               </div>
               <div className="form-bar">
-                <input className="input input-w-md" placeholder="Valor (R$) — negativo = saída" value={movement.amount} onChange={(e) => setMovement({ ...movement, amount: e.target.value })} />
-                <button className="btn btn-ghost" onClick={() => void act(async () => { await createLocalCashMovement(db, { organizationId: ctx.organizationId, type: movement.type, description: movement.description.trim(), amountCents: parseCents(movement.amount), userId: ctx.userId }, { deviceId: ctx.deviceId }); setMovement({ ...movement, description: "", amount: "" }); })}>
+                <input className="input input-w-md" placeholder="Valor (R$)" inputMode="decimal" value={movement.amount} onChange={(e) => setMovement({ ...movement, amount: moneyMask(e.target.value) })} />
+                <button className="btn btn-ghost" onClick={() => void act(async () => { const cents = parseCents(movement.amount); await createLocalCashMovement(db, { organizationId: ctx.organizationId, type: movement.type, description: movement.description.trim(), amountCents: movement.direction === "out" ? -Math.abs(cents) : Math.abs(cents), userId: ctx.userId }, { deviceId: ctx.deviceId }); setMovement({ ...movement, description: "", amount: "" }); })}>
                   Lançar
                 </button>
               </div>
@@ -81,7 +86,7 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
             <div className="card card-pad col panel-accent">
               <h4>Fechamento</h4>
               <div className="form-bar">
-                <input className="input input-w-md" placeholder="Valor contado (R$)" value={counted} onChange={(e) => setCounted(e.target.value)} />
+                <input className="input input-w-md" placeholder="Valor contado (R$)" inputMode="decimal" value={counted} onChange={(e) => setCounted(moneyMask(e.target.value))} />
                 <button className="btn btn-primary" onClick={() => void act(() => closeLocalCash(db, { organizationId: ctx.organizationId, closingCountedCents: parseCents(counted || "0"), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
                   <IconCheck size={15} /> Fechar caixa
                 </button>
@@ -110,7 +115,7 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
                     {movements.map((m) => (
                       <tr key={m.id}>
                         <td className="num mute-2">{new Date(m.created_at).toLocaleTimeString("pt-BR")}</td>
-                        <td><span className="badge badge-mute">{m.type}</span></td>
+                        <td><span className="badge badge-mute">{cashMovementLabel(m.type)}</span></td>
                         <td>{m.description}</td>
                         <td className="t-right num t-strong" style={{ color: m.amount_cents < 0 ? "var(--danger)" : "var(--ok)" }}>{money(m.amount_cents)}</td>
                       </tr>

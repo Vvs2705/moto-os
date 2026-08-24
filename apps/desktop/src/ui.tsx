@@ -22,6 +22,14 @@ export function parseThousandths(text: string): number {
 
 export const centsToInput = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
 
+// Campo de dinheiro que se auto-ajusta pelos decimais: o operador digita os números e a vírgula
+// caminha da direita (1 -> 0,01; 12345 -> 123,45; 100000 -> 1.000,00). parseCents lê o resultado.
+export const moneyMask = (text: string) => {
+  const digits = text.replace(/\D/g, "").slice(0, 11);
+  if (!digits) return "";
+  return (parseInt(digits, 10) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
 // --- Disciplina de preenchimento (evita símbolo especial que quebra QA) ---
 // Campo de valor inteiro (KM, ano digitado): só dígitos.
 export const onlyDigits = (text: string, maxLen = 9) => text.replace(/\D/g, "").slice(0, maxLen);

@@ -55,3 +55,32 @@ export function statusLabel(status: string, kind?: "quote"): string {
 
 export const paymentMethodLabel = (method: string): string => paymentMethodLabels[method] ?? method;
 export const itemTypeLabel = (type: string): string => itemTypeLabels[type] ?? type;
+
+export const cashMovementLabels: Record<string, string> = {
+  SALE: "Venda",
+  RECEIPT: "Recebimento",
+  WITHDRAWAL: "Sangria",
+  SUPPLY: "Suprimento",
+  EXPENSE: "Despesa",
+  CORRECTION: "Correção",
+};
+export const cashMovementLabel = (type: string): string => cashMovementLabels[type] ?? type;
+
+// Categorias do controle financeiro — o que dá profundidade ao "entrada e saída".
+// Entradas nascem de serviço/venda; saídas o operador classifica (inclui mão de obra e comissão).
+export const expenseCategories = ["PECA", "MAO_DE_OBRA", "COMISSAO", "ALUGUEL", "CONTA", "IMPOSTO", "OUTROS"] as const;
+export type ExpenseCategory = (typeof expenseCategories)[number];
+
+export const financialCategoryLabels: Record<string, string> = {
+  SERVICO: "Serviço",
+  VENDA: "Venda de balcão",
+  PECA: "Peça / material",
+  MAO_DE_OBRA: "Mão de obra",
+  COMISSAO: "Comissão do mecânico",
+  ALUGUEL: "Aluguel",
+  CONTA: "Conta (água/luz/internet)",
+  IMPOSTO: "Imposto / taxa",
+  OUTROS: "Outros",
+};
+export const financialCategoryLabel = (category: string | null | undefined): string =>
+  category ? financialCategoryLabels[category] ?? category : "—";

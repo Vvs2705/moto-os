@@ -5,7 +5,7 @@ import {
 } from "../../../../packages/database-local/src";
 import { assertPartNatureAuthorization, isPartNature, partsRequiringAuthorization, type PartNature } from "../../../../packages/domain/src";
 import { IconCheck, IconEdit, IconPlus, IconX } from "../icons";
-import { EmptyState, ErrorLine, NatureSelect, PageHead, StatusBadge, SyncBadge, centsToInput, errorMessage, money, parseCents, parseThousandths, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, NatureSelect, PageHead, StatusBadge, SyncBadge, centsToInput, errorMessage, money, moneyMask, parseCents, parseThousandths, type PageContext } from "../ui";
 
 type DraftItem = { type: LocalQuoteItemInput["type"]; description: string; productId: string; quantity: string; unitPrice: string; nature: PartNature };
 const emptyItem: DraftItem = { type: "SERVICE", description: "", productId: "", quantity: "1", unitPrice: "", nature: "NOVA_ORIGINAL" };
@@ -152,7 +152,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
               </select>
               <input className="input input-grow" placeholder="Descrição do item" value={item.description} onChange={(e) => updateItem(i, { description: e.target.value })} />
               <input className="input input-w-sm" placeholder="Qtd" value={item.quantity} onChange={(e) => updateItem(i, { quantity: e.target.value })} />
-              <input className="input input-w-md" placeholder="Preço (R$)" value={item.unitPrice} onChange={(e) => updateItem(i, { unitPrice: e.target.value })} />
+              <input className="input input-w-md" placeholder="Preço (R$)" value={item.unitPrice} onChange={(e) => updateItem(i, { unitPrice: moneyMask(e.target.value) })} />
               {item.type === "PART" && <NatureSelect className="input-w-md" value={item.nature} onChange={(nature) => updateItem(i, { nature })} />}
               {items.length > 1 && <button type="button" className="btn btn-quiet btn-sm" onClick={() => setItems(items.filter((_, j) => j !== i))}><IconX size={13} /></button>}
             </div>

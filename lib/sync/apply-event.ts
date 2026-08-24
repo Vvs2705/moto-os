@@ -247,10 +247,10 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async FinancialAccountCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, type: z.enum(["RECEIVABLE", "PAYABLE"]), description: z.string().min(1), amountCents: int.positive(), dueDate: z.string(), customerId: optionalText, originType: optionalText, originId: optionalText }).parse(event.payload);
+    const p = z.object({ id: uuid, type: z.enum(["RECEIVABLE", "PAYABLE"]), description: z.string().min(1), amountCents: int.positive(), dueDate: z.string(), customerId: optionalText, originType: optionalText, originId: optionalText, category: optionalText }).parse(event.payload);
     // isolamento de tenant: o cliente referenciado tem de ser da mesma organização do token
     if (p.customerId) await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
-    await tx.financialAccount.create({ data: { id: p.id, organizationId: ctx.organizationId, type: p.type, description: p.description, amount: cents(p.amountCents), dueDate: new Date(p.dueDate.length === 10 ? `${p.dueDate}T12:00:00Z` : p.dueDate), customerId: p.customerId ?? undefined, originType: p.originType, originId: p.originId, createdAt: new Date(event.createdAt) } });
+    await tx.financialAccount.create({ data: { id: p.id, organizationId: ctx.organizationId, type: p.type, description: p.description, amount: cents(p.amountCents), dueDate: new Date(p.dueDate.length === 10 ? `${p.dueDate}T12:00:00Z` : p.dueDate), customerId: p.customerId ?? undefined, originType: p.originType, originId: p.originId, category: p.category, createdAt: new Date(event.createdAt) } });
   },
 
   async PaymentReceived(tx, event, ctx) {
