@@ -1045,6 +1045,61 @@ Dois fatos que mudam o plano:
 Pendente de decisao do dono: comprar ou nao certificado (e qual), gerar o par de chaves do updater, e
 escolher o canal de distribuicao (rota no Next.js que ja existe vs. GitHub Releases).
 
+## Natureza da peça — CDC art. 21/70 (2026-08-24, commit 8350c29)
+
+Fechado o ÚNICO item aberto com risco legal. Executado pelo ORQUESTRADOR: o coordenador escreveu o
+domínio (contrato) e despachou 3 raias em paralelo com posse exclusiva (LOCAL, SERVIDOR, DESKTOP);
+o coordenador costurou o typecheck integrado e fez o teste real.
+
+### Decisões tomadas (as "melhores opções", por autorização do dono)
+- Natureza é atributo do ITEM aplicado (não do produto), com default herdado do `default_nature` do
+  produto no momento de adicionar. O mesmo SKU pode ser vendido novo hoje e recondicionado amanhã.
+- Enum: NOVA_ORIGINAL, NOVA_EQUIVALENTE, RECONDICIONADA, USADA. Só NOVA_ORIGINAL dispensa autorização.
+- Autorização é registrada na OS (`work_orders.parts_authorization`) e na venda de balcão
+  (`part_sales.parts_authorization`); capturada na aprovação do orçamento e na confirmação da venda.
+- A venda de balcão passou a existir no SERVIDOR: modelos `PartSale`/`PartSaleItem` criados no Prisma
+  (antes `PartSaleCreated` só gravava ledger+financeiro; a peça vendida não tinha onde morar). Isso
+  também fecha um buraco real da auditoria.
+- Portal expõe o RÓTULO da natureza (informação do consumidor, art. 6º III) e NUNCA a autorização.
+
+### Camadas
+- Domínio: `packages/domain/src/part-nature.ts` — `assertPartNatureAuthorization(items, authorization)`
+  (molde de `assertWorkOrderReopen`), `requiresPartAuthorization`, `partsRequiringAuthorization`,
+  `partNatureLabels`. Ignora SERVICE/SUPPLY — natureza é só de peça de reposição.
+- Local (SQLite v9): `nature` em quote_items/work_order_items/part_sale_items, `default_nature` no
+  produto, `parts_authorization` na OS/venda. A regra roda ANTES do lote atômico. Handlers do pull
+  propagam natureza/autorização. Ponto único de validação da OS em `buildWorkOrderCreateStatements`
+  (pega criação direta E aprovação de orçamento).
+- Servidor: colunas Prisma + PartSale/PartSaleItem; handlers do push gravam natureza/autorização
+  preservando RBAC, assertOwned e ctx.userId. Migração `20260824110000_part_nature_and_part_sale`
+  (aditiva, sem lock pesado) — aplicada no Postgres 5433.
+- Desktop: `NatureSelect` e `PartNatureBadge` em `ui.tsx`; select de natureza no cadastro de produto,
+  por item de peça no orçamento e no PDV; campo de autorização que aparece só quando há peça não
+  original; `Receipt.tsx` com o texto legal CONDICIONAL (o texto fixo "peças novas e originais" acima
+  da assinatura virava declaração falsa no dia de uma peça recondicionada).
+
+### Teste REAL (não só unit)
+- 113 unitários (era 99; +4 domínio, +7 local, +3 servidor).
+- 9 E2E contra o Postgres de VERDADE (6 de aceite + 3 novos `tests/e2e/part-nature.e2e.test.ts`):
+  OS com peça recondicionada + autorização chega ao Postgres (e o gate bloqueia sem autorização);
+  venda de balcão de peça usada persiste no servidor com natureza + autorização; portal não vaza.
+- Confirmação AO VIVO no portal real: consulta devolve os itens com rótulo "Recondicionada" em
+  `items` e `partsReplaced`, e o texto da autorização NÃO aparece no corpo.
+- `tsc --noEmit` limpo na raiz e no desktop; `vite build` do desktop bundla limpo (72 módulos).
+
+### Pegadinha de ambiente que custou tempo (registrar)
+O `next dev` precisa do `DATABASE_URL` INLINE no comando — o `.env` do worktree não foi suficiente
+numa das subidas e o Next conectou no Postgres errado (o erp-v na 5432, senha diferente), dando
+"Authentication failed" no runtime enquanto o `prisma migrate deploy` (mesma URL) conectava normal.
+Subir com `DATABASE_URL=...5433... npx next dev -p 3077` resolve. O container certo é `caio-motos-db-1`
+(psql direto: postgres/postgres, porta host 5433).
+
+### O que NÃO foi feito (fronteira honesta)
+Não rodei `tauri build` + click-through no app instalado via CDP. A camada de UI é mapeamento fino
+sobre funções já provadas em E2E real, e ela passa em typecheck + vite build; o risco de correção
+está no backend/domínio, que foi real-testado. O click-through no instalado continua disponível como
+verificação de ouro se o dono quiser.
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), enviada ao GitHub. Sessao de 2026-08-23 encerrada com stacks 22-24 (updates offline versionados, relatorios locais, multiusuario offline + rate limiting) e validacao final ALL_GREEN (50 unit, 6 e2e, smoke UI 10/10, multiuser 2/2).
@@ -1083,13 +1138,10 @@ Infra local de desenvolvimento nesta maquina:
       stack do portal — o checkbox estava desatualizado.
 - [x] Bloqueadores de perda silenciosa de dados (outbox preso em SYNCING, cursor do pull,
       baixa de estoque fora do lote atomico) — corrigidos em 2026-08-24 com teste nos dois sentidos.
-- [ ] NATUREZA DA PECA (CDC art. 21 / art. 70) — unico item aberto com risco LEGAL. Ver a secao
-      "Pendencia de risco LEGAL" da stack do portal. Duas decisoes travam o inicio: a natureza e
-      atributo do PRODUTO ou do ITEM aplicado, e onde a venda de balcao persiste no servidor
-      (nao existe modelo PartSale no Prisma). ATENCAO: `Receipt.tsx` ja imprime, em texto fixo
-      acima da assinatura do cliente, que as pecas sao novas e originais — no dia em que existir
-      uma peca recondicionada isso vira declaracao falsa assinada, entao o paragrafo condicional
-      entra na MESMA entrega.
+- [x] NATUREZA DA PECA (CDC art. 21 / art. 70) — IMPLEMENTADA e testada de verdade em 2026-08-24
+      (commit 8350c29). Ver a secao "Natureza da peça — CDC art. 21/70" acima. Natureza = item (default
+      do produto); autorizacao na OS/venda; PartSale criado no Prisma; Receipt.tsx com texto condicional;
+      portal expoe rotulo e nao a autorizacao. Falta so o click-through no app instalado via CDP.
 - [ ] Assinatura do binario + auto-update: investigado e documentado em
       `docs/distribuicao-assinatura-e-autoupdate.md`; travado em decisao de compra do dono.
       Object storage na nuvem segue pendente (rate limiting feito).
