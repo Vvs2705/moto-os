@@ -802,6 +802,53 @@ cl
 - Stacks 25-26 concluidas. Commit: `feat: quote versions and audited work order reopen across local, cloud and pull`.
 - Regras 4 e 5 do prompt ("nunca sobrescrever orcamento aprovado", "OS concluida exige log/reabertura") agora cobertas de ponta a ponta.
 
+### 2026-08-23 - Stack 27: redesign completo do desktop + auditoria + comparativo de mercado
+
+**Pesquisa de mercado (base do design)**
+
+- 24 buscas/fetches sobre concorrentes 2026 (9 internacionais + 21 brasileiros). Achados que mudaram decisoes:
+  - Offline-first e diferencial REAL: 8 dos 9 lideres sao nuvem pura (Tekmetric declara nao ter offline). No Brasil offline so existe em desktop legado, sem sync/multi-tenant/UI moderna.
+  - Os lideres usam TEMA CLARO por padrao (oficina e ambiente iluminado); dark e pedido recorrente entregue por poucos => entregamos os DOIS com toggle.
+  - Criticas dos lideres: Tekmetric "cliques demais" + curva 2-4 semanas; Shop-Ware "queria mais cor"; Mitchell 1 "layout de planilha".
+  - BLOQUEADOR: nao emitimos NF-e/NFS-e; obrigatoria para Simples em 01/11/2026; todo concorrente BR emite.
+  - Caso CDK Global (2024): ransomware parou ~15 mil concessionarias por 2 semanas, >US$ 1 bi de prejuizo — melhor argumento de venda do offline-first.
+
+**Redesign (estetica "carbon/racing")**
+
+- `apps/desktop/src/styles.css`: design system com tokens (base carbono + laranja unico), animacoes (fadeUp/pop/pulse/sweep), componentes (btn/input/card/table/badge/kpi/timeline/rail), tema claro completo em `[data-theme="light"]`, `prefers-reduced-motion`.
+- Fonte Inter variavel EMBUTIDA em `src/assets/fonts/` (offline-first nao pode depender de CDN).
+- `src/icons.tsx`: 24 icones SVG inline (sem dependencia).
+- `src/ui.tsx`: helpers + componentes compartilhados (SyncBadge, StatusBadge, EmptyState, ErrorLine, PageHead).
+- Shell novo: sidebar agrupada (Atendimento/Oficina/Gestao/Sistema), topbar com indicador de sync animado e toggle de tema, transicao de pagina.
+- Todas as 8 paginas reescritas com KPIs, tabelas densas, badges semanticos, estados vazios e trilho de status da OS.
+
+**BUG CRITICO encontrado e corrigido**
+
+- Uma corrida no smoke expos: quando o `UPDATE ... WHERE version = ?` otimista nao casava, **o resto do lote ainda commitava** — OS, reserva, conta a receber e o evento de sync gravados com dados obsoletos, e o `QuoteApproved` errado foi ate sincronizado com o servidor. A checagem de versao era pos-commit.
+- Correcao: migracao v5 cria `_tx_guard (ok INTEGER CHECK (ok = 1))` e `guardChanged()` insere 0 quando `changes() = 0` — viola o CHECK e ABORTA a transacao inteira dentro do SQLite. Aplicado em updateWithOutbox, changeLocalWorkOrderStatus, reopenLocalWorkOrder, addLocalQuoteVersion, approveLocalQuote, receive/reversePayment e closeLocalCash.
+- Teste de regressao `optimistic-guard.test.ts` validado nos DOIS sentidos: 2 testes falham sem o guard, todos passam com ele.
+
+**Auditoria de seguranca** (`docs/security/REVIEW-2026-08-23.md`)
+
+- ALTO: `SESSION_SECRET` tem fallback hardcoded sem guarda de producao (permite forjar token de qualquer tenant).
+- MEDIO: fotos em `public/uploads` servidas sem autenticacao (LGPD); `FinancialAccountCreated`/`FileQueued` sem checagem de dono cross-tenant.
+- BAIXO: CSP `connect-src https:` amplo; rate limit em memoria por instancia.
+- 6 CVEs high em dependencias — nenhuma alcancavel hoje (sem `next/image`, sharp nao processa upload).
+- Nada foi corrigido automaticamente: aguarda decisao.
+
+**Validacao**
+
+- `npm test -- --run`: 59. `npm run test:e2e`: 6/6. Smoke funcional na UI NOVA (app instalado, CDP): 10/10, `NO_PAGE_ERRORS`. tsc limpo (raiz + desktop). `tauri build` OK.
+- 12 screenshots das telas em dark e light no scratchpad da sessao.
+- Aprendizado de teste: `innerText` reflete `text-transform: uppercase` do CSS — comparacoes de texto no smoke passaram a ser case-insensitive.
+
+**Comparativo de mercado**: publicado como artifact (veredito por dimensao, tabelas de preco EUA/BR, lacuna offline, estetica, seguranca e recomendacao de precificacao R$ 149-199).
+
+**Status**
+
+- Commits: `52f2284` (redesign + guard), `4c4b1ad` (auditoria).
+- Proximo: NF-e/NFS-e (bloqueador comercial), fechar achado ALTO de seguranca e tirar fotos da pasta publica.
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), enviada ao GitHub. Sessao de 2026-08-23 encerrada com stacks 22-24 (updates offline versionados, relatorios locais, multiusuario offline + rate limiting) e validacao final ALL_GREEN (50 unit, 6 e2e, smoke UI 10/10, multiuser 2/2).
@@ -834,7 +881,10 @@ Infra local de desenvolvimento nesta maquina:
 - [x] Versoes de orcamento (revisao ate aprovar) e reabertura de OS com log/auditoria.
 - [x] `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` com versionamento otimista (local + servidor + pull + UI inline).
 - [x] Multiusuario no desktop (credencial offline por usuario).
+- [ ] **NF-e / NFS-e nacional (bloqueador comercial — obrigatorio 01/11/2026)**.
+- [ ] Corrigir achado ALTO da auditoria (SESSION_SECRET) e tirar uploads de `public/`.
 - [ ] Assinatura do binario + auto-update; object storage na nuvem (rate limiting feito).
+- [ ] App mobile e portal do cliente (gap vs. lideres: DVI/aprovacao pelo celular).
 - [ ] Emissao fiscal/WhatsApp/consulta de placa (dependentes de internet, fora do P0).
 
 ## Riscos conhecidos
