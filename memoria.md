@@ -722,6 +722,32 @@ cl
 - Commit: `feat: complete desktop P0 screens and rust-side pooled transactions`.
 - Proximo: merge em `phase-2-desktop-offline-foundation` e push; consolidar checkpoint final.
 
+### 2026-08-23 - Stack 22: edicoes offline com versionamento otimista
+
+**O que foi feito**
+
+- `entity-write.ts`: `updateWithOutbox` (UPDATE condicionado a `version = baseVersion`; evento com `{patch, baseVersion, resultVersion}`; erro claro em versao obsoleta sem efeitos colaterais).
+- `updateLocalCustomer` / `updateLocalVehicle` / `updateLocalProduct` com allowlist de campos e validacao (inteiros para centavos/km).
+- Prisma: `syncVersion Int @default(1)` em Customer/Vehicle/Product (nao pode ser `version`: Vehicle ja usa esse nome para a versao do modelo da moto). Migracao `20260823120000_entity_versions`.
+- Servidor (`apply-event.ts`): handlers `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` — zod `.strict()` no patch, conflito de versao => REJECTED.
+- Pull (`apply-remote.ts`): `applyRemotePatch` aplica so quando a versao local == base remota; divergencia => `sync_conflicts` (nunca last-write-wins).
+- UI: edicao inline em Clientes (nome/telefone), Motos (km/cor) e Produtos (preco), enviando `baseVersion` da linha.
+
+**Incidente de migracao (aprendizado)**
+
+- A primeira versao da migracao usava coluna `version` e conflitou com `Vehicle.version` (texto, versao do modelo); o deploy falhou no meio e ficou marcado como failed, e o erro so apareceu no E2E como enxurrada de REJECTED "column does not exist". Correcao: `prisma migrate resolve --rolled-back` + SQL corrigido. Regra: sempre conferir a saida de `migrate deploy` (nao engolir com tail/grep).
+
+**Validacao**
+
+- `npm test -- --run`: 49 (update local, versao obsoleta, patch remoto ok/conflito).
+- `npm run test:e2e`: 6/6 (novo teste: update sincroniza => `syncVersion 2` no Postgres; reenvio ACK idempotente; update com base obsoleta REJECTED sem sobrescrever).
+- Smoke UI no app instalado: 9/9 (novo passo EDIT_OK; telefone editado chegou ao Postgres com `syncVersion 2`).
+
+**Status**
+
+- Stack 22 concluida. Commit: `feat: offline entity updates with optimistic versioning across local, cloud and pull`.
+- Proximo: multiusuario offline / relatorios locais / assinatura+auto-update (roadmap).
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), commit `fcead5f`, enviada ao GitHub.
@@ -751,7 +777,7 @@ Infra local de desenvolvimento nesta maquina:
 ## O que falta fazer (proximas fases)
 
 - [ ] Portar UX completa das telas web restantes (relatorios locais, edicao de cliente/moto/produto, versoes de orcamento alem da v1, reabertura de OS com log).
-- [ ] `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` (updates offline com merge otimista) — hoje so criacao offline.
+- [x] `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` com versionamento otimista (local + servidor + pull + UI inline).
 - [ ] Multiusuario no desktop (login offline por usuario alem do ultimo online).
 - [ ] Assinatura do binario + auto-update; object storage na nuvem; rate limiting nas rotas de sync.
 - [ ] Emissao fiscal/WhatsApp/consulta de placa (dependentes de internet, fora do P0).
