@@ -27,6 +27,16 @@ const boardColumns = [
   { name: "Concluídas", statuses: ["DELIVERED", "CANCELED"] },
 ] as const;
 
+// Cor semântica na borda do card — mesma leitura das badges de status, para bater o olho e saber a
+// etapa sem ler o texto. Alinhado com o mapa de StatusBadge.
+function statusAccent(status: string): string {
+  if (["APPROVED", "IN_PROGRESS"].includes(status)) return "os-card--accent";
+  if (["WAITING_APPROVAL", "WAITING_PARTS", "PAUSED"].includes(status)) return "os-card--warn";
+  if (["COMPLETED", "READY", "DELIVERED"].includes(status)) return "os-card--ok";
+  if (status === "CANCELED") return "os-card--danger";
+  return "os-card--info"; // OPEN, DIAGNOSIS, QUOTE, QUALITY_CHECK
+}
+
 export function WorkOrdersPage({
   db, ctx, version, shopName, onChanged,
 }: { db: LocalDbExecutor; ctx: PageContext; version: number; shopName: string; onChanged: () => void }) {
@@ -122,7 +132,7 @@ export function WorkOrdersPage({
                 {items.map((o) => (
                   <button
                     key={o.id}
-                    className={`os-card ${o.id === selectedId ? "is-selected" : ""}`}
+                    className={`os-card ${statusAccent(o.status)} ${o.id === selectedId ? "is-selected" : ""}`}
                     onClick={() => setSelectedId(o.id === selectedId ? null : o.id)}
                   >
                     <div className="os-card-n">{o.number}</div>

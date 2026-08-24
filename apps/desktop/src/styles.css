@@ -472,8 +472,8 @@ table.tbl tbody tr:last-child td { border-bottom: 0; }
   /* color explícito: <button> não herda cor de texto — sem isto o número usava o preto padrão
      do navegador, visível no tema claro e invisível no escuro (bug de fontes que sumiam). */
   width: 100%; text-align: left; font: inherit; color: var(--text); cursor: pointer;
-  background: var(--surface-2); border: 1px solid var(--border); border-left: 2px solid var(--border-hot);
-  border-radius: 8px; padding: 9px; margin-bottom: 7px; transition: border-color var(--t), transform 90ms ease;
+  background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--border-hot);
+  border-radius: 8px; padding: 11px 12px; margin-bottom: 7px; transition: border-color var(--t), background var(--t), transform 90ms ease;
 }
 
 /* Abas de OS por etapa: cada etapa é uma aba; clicar mostra só as OS daquela etapa (evita a lista
@@ -481,16 +481,23 @@ table.tbl tbody tr:last-child td { border-bottom: 0; }
 .os-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--border-soft); padding-bottom: 12px; }
 .os-tab { display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px; border-radius: var(--r-sm); border: 1px solid var(--border-soft); background: var(--surface); color: var(--text-dim); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: color var(--t), background var(--t), border-color var(--t); }
 .os-tab:hover { color: var(--text); border-color: var(--border-hot); }
-.os-tab.is-active { color: var(--text); background: var(--accent-wash); border-color: var(--accent); }
+.os-tab.is-active { color: var(--text); background: var(--accent-wash); border-color: var(--accent); font-weight: 700; box-shadow: inset 0 -2px 0 var(--accent); }
 .os-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--surface-3); color: var(--text-dim); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .os-tab.is-active .os-tab-count { background: var(--accent); color: #fff; }
 .os-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
 .os-grid .os-card { margin-bottom: 0; }
-.os-card:hover { border-color: var(--border-hot); border-left-color: var(--accent); }
+/* hover realça pelo fundo, preservando a cor semântica da borda; seleção usa o contorno de acento */
+.os-card:hover { border-color: var(--border-hot); background: var(--surface-3); }
 .os-card:active { transform: translateY(1px); }
-.os-card.is-selected { border-left-color: var(--accent); background: var(--accent-wash); }
+.os-card.is-selected { border-color: var(--accent); background: var(--accent-wash); }
 .os-card.is-late { border-left-color: var(--danger); }
-.os-card-n { font-size: 11.5px; font-weight: 680; font-variant-numeric: tabular-nums; }
+/* cor da etapa na borda esquerda (mesma leitura das badges de status) */
+.os-card--accent { border-left-color: var(--accent); }
+.os-card--warn { border-left-color: var(--warn); }
+.os-card--ok { border-left-color: var(--ok); }
+.os-card--info { border-left-color: var(--info); }
+.os-card--danger { border-left-color: var(--danger); }
+.os-card-n { font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .os-card-c { font-size: 11.5px; color: var(--text-dim); margin: 2px 0 6px; }
 .os-card-f { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--text-mute); gap: 6px; }
 .private-note { border: 1px dashed var(--border-hot); border-radius: var(--r); padding: 12px 14px; background: rgba(255,176,32,.05); }
