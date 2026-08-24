@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { createLocalCustomer, listLocalCustomers, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
+import { createLocalCustomer, listLocalCustomers, updateLocalCustomer, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
 import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./auth";
 import { runDailyBackup } from "./backup";
 import { DEFAULT_API_BASE_URL, openLocalDb, type LocalBoot } from "./local-db";
@@ -159,6 +159,7 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; baseVersion: number; name: string; phone: string } | null>(null);
   const refresh = useCallback(() => listLocalCustomers(db, ctx.organizationId).then(setCustomers).catch((e: unknown) => setError(errorMessage(e))), [db, ctx.organizationId]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -168,6 +169,19 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
     try {
       await createLocalCustomer(db, { organizationId: ctx.organizationId, name: name.trim(), phone: phone.trim() || null }, { deviceId: ctx.deviceId });
       setName(""); setPhone(""); setError(null);
+      await refresh();
+      onChanged();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  async function saveEdit() {
+    if (!editing) return;
+    try {
+      await updateLocalCustomer(db, { organizationId: ctx.organizationId, customerId: editing.id, baseVersion: editing.baseVersion, patch: { name: editing.name.trim(), phone: editing.phone.trim() || null } }, { deviceId: ctx.deviceId });
+      setEditing(null);
+      setError(null);
       await refresh();
       onChanged();
     } catch (e) {
@@ -186,7 +200,21 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
       {error && <p style={{ color: "crimson" }}>{error}</p>}
       <ul>
         {customers.map((c) => (
-          <li key={c.id}>{c.name} {c.phone ? `— ${c.phone}` : ""} <small style={{ color: c.sync_status === "SYNCED" ? "#15803d" : "#b45309" }}>[{c.sync_status}]</small></li>
+          <li key={c.id} style={{ marginBottom: 4 }}>
+            {editing?.id === c.id ? (
+              <span style={{ display: "inline-flex", gap: 8 }}>
+                <input style={styles.input} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+                <input style={styles.input} value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} placeholder="Telefone" />
+                <button style={styles.button} onClick={() => void saveEdit()}>Salvar edição</button>
+                <button style={styles.secondary} onClick={() => setEditing(null)}>Cancelar</button>
+              </span>
+            ) : (
+              <>
+                {c.name} {c.phone ? `— ${c.phone}` : ""} <small style={{ color: c.sync_status === "SYNCED" ? "#15803d" : "#b45309" }}>[{c.sync_status} v{c.version}]</small>
+                <button style={{ ...styles.secondary, marginLeft: 8, padding: "2px 8px" }} onClick={() => setEditing({ id: c.id, baseVersion: c.version, name: c.name, phone: c.phone ?? "" })}>Editar</button>
+              </>
+            )}
+          </li>
         ))}
       </ul>
     </>

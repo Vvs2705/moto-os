@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { createLocalProduct, createLocalStockMovement, getLocalStockAvailability, listLocalProducts, type LocalDbExecutor, type LocalProductRow, type StockAvailabilityRow } from "../../../../packages/database-local/src";
+import { createLocalProduct, createLocalStockMovement, getLocalStockAvailability, listLocalProducts, updateLocalProduct, type LocalDbExecutor, type LocalProductRow, type StockAvailabilityRow } from "../../../../packages/database-local/src";
 import { errorMessage, money, parseCents, parseThousandths, qty, styles, type PageContext } from "../ui";
 
 export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
@@ -14,6 +14,21 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
     setAvailability(new Map((await getLocalStockAvailability(db, ctx.organizationId)).map((a) => [a.id, a])));
   }, [db, ctx.organizationId]);
   useEffect(() => { refresh().catch((e: unknown) => setError(errorMessage(e))); }, [refresh]);
+
+  const [editing, setEditing] = useState<{ id: string; baseVersion: number; price: string } | null>(null);
+
+  async function saveEdit() {
+    if (!editing) return;
+    try {
+      await updateLocalProduct(db, { organizationId: ctx.organizationId, productId: editing.id, baseVersion: editing.baseVersion, patch: { priceCents: parseCents(editing.price) } }, { deviceId: ctx.deviceId });
+      setEditing(null);
+      setError(null);
+      await refresh();
+      onChanged();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
 
   async function submitProduct(event: FormEvent) {
     event.preventDefault();
@@ -68,7 +83,21 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
             const a = availability.get(p.id);
             return (
               <tr key={p.id} style={styles.row}>
-                <td>{p.sku}</td><td>{p.name}</td><td align="right">{money(p.cost_cents)}</td><td align="right">{money(p.price_cents)}</td>
+                <td>{p.sku}</td><td>{p.name}</td><td align="right">{money(p.cost_cents)}</td>
+                <td align="right">
+                  {editing?.id === p.id ? (
+                    <>
+                      <input style={{ ...styles.input, width: 90 }} value={editing.price} onChange={(e) => setEditing({ ...editing, price: e.target.value })} />
+                      <button style={styles.button} onClick={() => void saveEdit()}>Salvar edição</button>
+                      <button style={styles.secondary} onClick={() => setEditing(null)}>Cancelar</button>
+                    </>
+                  ) : (
+                    <>
+                      {money(p.price_cents)}
+                      <button style={{ ...styles.secondary, marginLeft: 6, padding: "2px 8px" }} onClick={() => setEditing({ id: p.id, baseVersion: p.version, price: (p.price_cents / 100).toFixed(2).replace(".", ",") })}>Editar</button>
+                    </>
+                  )}
+                </td>
                 <td align="right">{qty(a?.stock ?? 0)}</td><td align="right">{qty(a?.reserved ?? 0)}</td><td align="right"><strong>{qty(a?.available ?? 0)}</strong></td>
                 <td><small>[{p.sync_status}]</small></td>
               </tr>

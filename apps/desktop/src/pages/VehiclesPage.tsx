@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { createLocalVehicle, listLocalCustomers, listLocalVehicles, type LocalCustomerRow, type LocalDbExecutor, type LocalVehicleRow } from "../../../../packages/database-local/src";
+import { createLocalVehicle, listLocalCustomers, listLocalVehicles, updateLocalVehicle, type LocalCustomerRow, type LocalDbExecutor, type LocalVehicleRow } from "../../../../packages/database-local/src";
 import { errorMessage, styles, type PageContext } from "../ui";
 
 export function VehiclesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
@@ -15,6 +15,20 @@ export function VehiclesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx:
   useEffect(() => { refresh().catch((e: unknown) => setError(errorMessage(e))); }, [refresh]);
 
   const customerName = (id: string) => customers.find((c) => c.id === id)?.name ?? id.slice(0, 8);
+  const [editing, setEditing] = useState<{ id: string; baseVersion: number; currentKm: string; color: string } | null>(null);
+
+  async function saveEdit() {
+    if (!editing) return;
+    try {
+      await updateLocalVehicle(db, { organizationId: ctx.organizationId, vehicleId: editing.id, baseVersion: editing.baseVersion, patch: { currentKm: Number(editing.currentKm) || 0, color: editing.color.trim() || null } }, { deviceId: ctx.deviceId });
+      setEditing(null);
+      setError(null);
+      await refresh();
+      onChanged();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -54,12 +68,24 @@ export function VehiclesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx:
       </form>
       {error && <p style={{ color: "crimson" }}>{error}</p>}
       <table style={styles.table}>
-        <thead><tr><th align="left">Cliente</th><th align="left">Moto</th><th align="left">Placa</th><th align="left">KM</th><th align="left">Sync</th></tr></thead>
+        <thead><tr><th align="left">Cliente</th><th align="left">Moto</th><th align="left">Placa</th><th align="left">KM</th><th align="left">Sync</th><th /></tr></thead>
         <tbody>
           {vehicles.map((v) => (
             <tr key={v.id} style={styles.row}>
-              <td>{customerName(v.customer_id)}</td><td>{v.brand} {v.model}{v.model_year ? ` ${v.model_year}` : ""}</td><td>{v.plate ?? "—"}</td><td>{v.current_km}</td>
+              <td>{customerName(v.customer_id)}</td><td>{v.brand} {v.model}{v.model_year ? ` ${v.model_year}` : ""}</td><td>{v.plate ?? "—"}</td>
+              <td>{editing?.id === v.id ? <input style={{ ...styles.input, width: 90 }} value={editing.currentKm} onChange={(e) => setEditing({ ...editing, currentKm: e.target.value })} /> : v.current_km}</td>
               <td><small>[{v.sync_status}]</small></td>
+              <td>
+                {editing?.id === v.id ? (
+                  <>
+                    <input style={{ ...styles.input, width: 90 }} placeholder="Cor" value={editing.color} onChange={(e) => setEditing({ ...editing, color: e.target.value })} />
+                    <button style={styles.button} onClick={() => void saveEdit()}>Salvar edição</button>
+                    <button style={styles.secondary} onClick={() => setEditing(null)}>Cancelar</button>
+                  </>
+                ) : (
+                  <button style={{ ...styles.secondary, padding: "2px 8px" }} onClick={() => setEditing({ id: v.id, baseVersion: v.version, currentKm: String(v.current_km), color: v.color ?? "" })}>Editar</button>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>

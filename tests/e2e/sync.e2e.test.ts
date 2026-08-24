@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  approveLocalQuote, bindDeviceToOrganization, closeLocalCash, consumeLocalStockForWorkOrder, createLocalCashMovement, createLocalChecklistEntry,
+  approveLocalQuote, updateLocalCustomer, bindDeviceToOrganization, closeLocalCash, consumeLocalStockForWorkOrder, createLocalCashMovement, createLocalChecklistEntry,
   createLocalCustomer, createLocalProduct, createLocalQuote, createLocalStockMovement, createLocalVehicle, changeLocalWorkOrderStatus, ensureDeviceId,
   getLocalSyncSummary, initializeLocalDatabase, listLocalFinancialAccounts, openLocalCash, pushLocalOutbox, receiveLocalPayment, registerLocalMedia,
   type LocalDbExecutor, type PendingOutboxEvent,
@@ -152,6 +152,30 @@ describe("offline-first acceptance: local writes -> restart -> sync -> Postgres"
     const [local] = await listLocalFinancialAccounts(executor2, organizationId).then((rows) => rows.filter((r) => r.id === ids.account));
     expect(local.sync_status).toBe("SYNCED");
     db2.close();
+  });
+
+  it("offline update syncs with optimistic version and a stale update is rejected", async () => {
+    const { db, executor } = openFileDb(dbPath);
+    await updateLocalCustomer(executor, { organizationId, customerId: ids.customer, baseVersion: 1, patch: { phone: "11900001111", notes: "atualizado offline" } }, { deviceId });
+    const push = await pushLocalOutbox(executor, organizationId, httpTransport(token), { now: new Date() });
+    expect(push).toMatchObject({ pushed: 1, acked: 1, rejected: 0 });
+
+    const remote = await prisma.customer.findUnique({ where: { id: ids.customer } });
+    expect(remote).toMatchObject({ phone: "11900001111", notes: "atualizado offline", syncVersion: 2 });
+
+    // resend: idempotent ACK, nothing double-applied
+    db.exec("UPDATE sync_outbox SET status = 'PENDING' WHERE event_type = 'CustomerUpdated'");
+    expect(await pushLocalOutbox(executor, organizationId, httpTransport(token), { now: new Date() })).toMatchObject({ acked: 1 });
+    expect((await prisma.customer.findUnique({ where: { id: ids.customer } }))?.syncVersion).toBe(2);
+
+    // stale edit (baseVersion already consumed on the server) must be REJECTED, not overwrite
+    db.prepare("UPDATE customers SET version = 1 WHERE id = ?").run(ids.customer);
+    await updateLocalCustomer(executor, { organizationId, customerId: ids.customer, baseVersion: 1, patch: { phone: "11999990000" } }, { deviceId });
+    const stale = await pushLocalOutbox(executor, organizationId, httpTransport(token), { now: new Date() });
+    expect(stale).toMatchObject({ pushed: 1, acked: 0, rejected: 1 });
+    expect((await prisma.customer.findUnique({ where: { id: ids.customer } }))?.phone).toBe("11900001111");
+    db.exec("DELETE FROM sync_outbox WHERE status = 'ERROR'");
+    db.close();
   });
 
   it("pull exposes applied events to other devices with a cursor", async () => {

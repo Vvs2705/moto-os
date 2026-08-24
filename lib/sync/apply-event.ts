@@ -31,6 +31,46 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     await tx.customer.create({ data: { id: p.id, organizationId: ctx.organizationId, name: p.name, document: p.document, phone: p.phone, whatsapp: p.whatsapp, email: p.email, address: p.address, city: p.city, notes: p.notes, marketingConsent: p.marketingConsent, createdAt: new Date(event.createdAt) } });
   },
 
+  async CustomerUpdated(tx, event, ctx) {
+    const p = z.object({
+      baseVersion: int.positive(), resultVersion: int.positive(),
+      patch: z.object({ name: z.string().min(1).optional(), document: optionalText, phone: optionalText, whatsapp: optionalText, email: optionalText, address: optionalText, city: optionalText, notes: optionalText, marketingConsent: z.boolean().optional() }).strict(),
+    }).parse(event.payload);
+    const row = await assertOwned(tx.customer.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Cliente não encontrado.");
+    if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: cliente está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
+    await tx.customer.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: p.resultVersion } });
+  },
+
+  async VehicleUpdated(tx, event, ctx) {
+    const p = z.object({
+      baseVersion: int.positive(), resultVersion: int.positive(),
+      patch: z.object({ brand: z.string().min(1).optional(), model: z.string().min(1).optional(), plate: optionalText, chassis: optionalText, modelYear: int.nullish(), color: optionalText, currentKm: int.nonnegative().optional(), notes: optionalText }).strict(),
+    }).parse(event.payload);
+    const row = await assertOwned(tx.vehicle.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Moto não encontrada.");
+    if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: moto está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
+    await tx.vehicle.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: p.resultVersion } });
+  },
+
+  async ProductUpdated(tx, event, ctx) {
+    const p = z.object({
+      baseVersion: int.positive(), resultVersion: int.positive(),
+      patch: z.object({ name: z.string().min(1).optional(), barcode: optionalText, oemCode: optionalText, category: optionalText, brand: optionalText, unit: z.string().min(1).optional(), location: optionalText, costCents: int.nonnegative().optional(), priceCents: int.nonnegative().optional(), minStockThousandths: int.nonnegative().optional(), active: z.boolean().optional() }).strict(),
+    }).parse(event.payload);
+    const row = await assertOwned(tx.product.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Produto não encontrado.");
+    if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: produto está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
+    const { costCents, priceCents, minStockThousandths, ...rest } = p.patch;
+    await tx.product.update({
+      where: { id: row.id },
+      data: {
+        ...rest,
+        ...(costCents !== undefined ? { cost: cents(costCents) } : {}),
+        ...(priceCents !== undefined ? { price: cents(priceCents) } : {}),
+        ...(minStockThousandths !== undefined ? { minStock: thousandths(minStockThousandths) } : {}),
+        syncVersion: p.resultVersion,
+      },
+    });
+  },
+
   async VehicleCreated(tx, event, ctx) {
     const p = z.object({ id: uuid, customerId: z.string(), brand: z.string().min(1), model: z.string().min(1), plate: optionalText, chassis: optionalText, modelYear: int.nullish(), color: optionalText, currentKm: int.default(0), notes: optionalText }).parse(event.payload);
     await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");

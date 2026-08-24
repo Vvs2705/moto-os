@@ -67,3 +67,45 @@ export async function insertWithOutbox(db: LocalDbExecutor, input: WriteWithOutb
 
   return { id, outboxEventId: event.id, createdAt: now };
 }
+
+type UpdateWithOutboxInput = {
+  table: string;
+  entityType: string;
+  eventType: SyncEventType;
+  organizationId: string;
+  id: string;
+  baseVersion: number;
+  /** snake_case columns to set (already validated by the repository). */
+  columns: Record<string, SqlValue>;
+  /** camelCase patch as sent to the server. */
+  patch: Record<string, unknown>;
+};
+
+// Optimistic update: only applies when the row still is at baseVersion; the outbox event carries the patch
+// plus base/result versions so the server and other devices can detect conflicts instead of overwriting.
+export async function updateWithOutbox(db: LocalDbExecutor, input: UpdateWithOutboxInput, ctx: LocalWriteContext) {
+  const columns = Object.keys(input.columns);
+  if (columns.length === 0) throw new Error("Nenhum campo para atualizar.");
+  const now = (ctx.now ?? new Date()).toISOString();
+  const [current] = await db.select<{ version: number }>(
+    `SELECT version FROM ${input.table} WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
+    [input.id, input.organizationId],
+  );
+  if (!current) throw new Error(`Registro não encontrado: ${input.id}`);
+  if (current.version !== input.baseVersion) throw new Error(`Versão desatualizada (local ${current.version}, esperada ${input.baseVersion}); recarregue e tente de novo.`);
+
+  const event = buildOutboxEvent(
+    { organizationId: input.organizationId, entityType: input.entityType, entityId: input.id, eventType: input.eventType, operation: "UPDATE",
+      payload: { id: input.id, patch: input.patch, baseVersion: input.baseVersion, resultVersion: input.baseVersion + 1 } },
+    { ...ctx, now: new Date(now) },
+  );
+  await runStatements(db, [
+    {
+      sql: `UPDATE ${input.table} SET ${columns.map((c) => `${c} = ?`).join(", ")}, version = version + 1, sync_status = 'PENDING', updated_at = ?
+            WHERE id = ? AND organization_id = ? AND version = ?`,
+      params: [...columns.map((c) => input.columns[c]), now, input.id, input.organizationId, input.baseVersion],
+    },
+    outboxInsert(event),
+  ]);
+  return { outboxEventId: event.id, resultVersion: input.baseVersion + 1 };
+}

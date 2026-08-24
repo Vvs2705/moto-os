@@ -1,5 +1,5 @@
 import type { LocalDbExecutor } from "./bootstrap";
-import { insertWithOutbox, type LocalWriteContext } from "./entity-write";
+import { insertWithOutbox, updateWithOutbox, type LocalWriteContext } from "./entity-write";
 
 export type LocalCustomerInput = {
   organizationId: string;
@@ -63,5 +63,30 @@ export function listLocalCustomers(db: LocalDbExecutor, organizationId: string) 
   return db.select<LocalCustomerRow>(
     "SELECT * FROM customers WHERE organization_id = ? AND deleted_at IS NULL ORDER BY name",
     [organizationId],
+  );
+}
+
+export type LocalCustomerPatch = Partial<Pick<LocalCustomerInput, "name" | "document" | "phone" | "whatsapp" | "email" | "address" | "city" | "notes" | "marketingConsent">>;
+
+export async function updateLocalCustomer(
+  db: LocalDbExecutor,
+  input: { organizationId: string; customerId: string; baseVersion: number; patch: LocalCustomerPatch },
+  ctx: LocalWriteContext,
+) {
+  const columns: Record<string, string | number | null> = {};
+  const p = input.patch;
+  if (p.name !== undefined) {
+    if (!p.name?.trim()) throw new Error("Nome obrigatório.");
+    columns.name = p.name.trim();
+  }
+  for (const key of ["document", "phone", "whatsapp", "email", "address", "city", "notes"] as const) {
+    if (p[key] !== undefined) columns[key] = p[key] ?? null;
+  }
+  if (p.marketingConsent !== undefined) columns.marketing_consent = p.marketingConsent ? 1 : 0;
+  if (Object.keys(columns).length === 0) throw new Error("Nenhum campo para atualizar.");
+  return updateWithOutbox(
+    db,
+    { table: "customers", entityType: "Customer", eventType: "CustomerUpdated", organizationId: input.organizationId, id: input.customerId, baseVersion: input.baseVersion, columns, patch: p },
+    ctx,
   );
 }

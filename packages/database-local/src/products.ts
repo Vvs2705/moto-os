@@ -1,5 +1,5 @@
 import type { LocalDbExecutor } from "./bootstrap";
-import { insertWithOutbox, type LocalWriteContext } from "./entity-write";
+import { insertWithOutbox, updateWithOutbox, type LocalWriteContext } from "./entity-write";
 
 export type LocalProductInput = {
   organizationId: string;
@@ -25,6 +25,7 @@ export type LocalProductRow = {
   price_cents: number;
   unit: string;
   active: number;
+  version: number;
   sync_status: string;
 };
 
@@ -64,5 +65,35 @@ export function listLocalProducts(db: LocalDbExecutor, organizationId: string) {
   return db.select<LocalProductRow>(
     "SELECT * FROM products WHERE organization_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY name",
     [organizationId],
+  );
+}
+
+export type LocalProductPatch = Partial<Pick<LocalProductInput, "name" | "barcode" | "oemCode" | "category" | "brand" | "unit" | "location" | "costCents" | "priceCents" | "minStockThousandths">> & { active?: boolean };
+
+export async function updateLocalProduct(
+  db: LocalDbExecutor,
+  input: { organizationId: string; productId: string; baseVersion: number; patch: LocalProductPatch },
+  ctx: LocalWriteContext,
+) {
+  const columns: Record<string, string | number | null> = {};
+  const p = input.patch;
+  if (p.name !== undefined) columns.name = p.name;
+  for (const [key, col] of [["barcode", "barcode"], ["oemCode", "oem_code"], ["category", "category"], ["brand", "brand"], ["location", "location"]] as const) {
+    if (p[key] !== undefined) columns[col] = p[key] ?? null;
+  }
+  if (p.unit !== undefined) columns.unit = p.unit;
+  for (const [key, col] of [["costCents", "cost_cents"], ["priceCents", "price_cents"], ["minStockThousandths", "min_stock_thousandths"]] as const) {
+    const value = p[key];
+    if (value !== undefined) {
+      if (!Number.isInteger(value) || value < 0) throw new Error(`${key} must be a non-negative integer`);
+      columns[col] = value;
+    }
+  }
+  if (p.active !== undefined) columns.active = p.active ? 1 : 0;
+  if (Object.keys(columns).length === 0) throw new Error("Nenhum campo para atualizar.");
+  return updateWithOutbox(
+    db,
+    { table: "products", entityType: "Product", eventType: "ProductUpdated", organizationId: input.organizationId, id: input.productId, baseVersion: input.baseVersion, columns, patch: p },
+    ctx,
   );
 }

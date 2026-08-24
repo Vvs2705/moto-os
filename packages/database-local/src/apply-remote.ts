@@ -39,11 +39,57 @@ function touched(table: string, id: string, ctx: Ctx, set: Record<string, SqlVal
 
 type Outcome = { statements: SqlStatement[] } | { conflict: { reason: string; localState: unknown } };
 
+// Remote optimistic patch: applies only when the local row is exactly at baseVersion; otherwise explicit conflict.
+async function applyRemotePatch(db: LocalDbExecutor, table: string, columns: Record<string, SqlValue>, p: P, ctx: Ctx): Promise<Outcome> {
+  const [row] = await db.select<{ version: number }>(`SELECT version FROM ${table} WHERE id = ? AND organization_id = ?`, [ctx.change.entityId, ctx.organizationId]);
+  if (!row) return { conflict: { reason: "Registro não existe localmente", localState: null } };
+  if (row.version !== p.baseVersion) return { conflict: { reason: `Versão local ${row.version} difere da base remota ${p.baseVersion}`, localState: row } };
+  const keys = Object.keys(columns);
+  return { statements: [{
+    sql: `UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(", ")}, version = ?, sync_status = 'SYNCED', synced_at = ?, updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?`,
+    params: [...keys.map((k) => columns[k]), p.resultVersion, ctx.now, ctx.change.createdAt, ctx.change.entityId, ctx.organizationId, p.baseVersion],
+  }] };
+}
+
+const customerPatchColumns = (patch: P): Record<string, SqlValue> => {
+  const columns: Record<string, SqlValue> = {};
+  if (patch.name !== undefined) columns.name = patch.name;
+  for (const key of ["document", "phone", "whatsapp", "email", "address", "city", "notes"]) if (patch[key] !== undefined) columns[key] = patch[key] ?? null;
+  if (patch.marketingConsent !== undefined) columns.marketing_consent = patch.marketingConsent ? 1 : 0;
+  return columns;
+};
+
+const vehiclePatchColumns = (patch: P): Record<string, SqlValue> => {
+  const columns: Record<string, SqlValue> = {};
+  for (const [key, col] of [["brand", "brand"], ["model", "model"], ["plate", "plate"], ["chassis", "chassis"], ["modelYear", "model_year"], ["color", "color"], ["currentKm", "current_km"], ["notes", "notes"]] as const) {
+    if (patch[key] !== undefined) columns[col] = patch[key] ?? null;
+  }
+  return columns;
+};
+
+const productPatchColumns = (patch: P): Record<string, SqlValue> => {
+  const columns: Record<string, SqlValue> = {};
+  for (const [key, col] of [["name", "name"], ["barcode", "barcode"], ["oemCode", "oem_code"], ["category", "category"], ["brand", "brand"], ["unit", "unit"], ["location", "location"], ["costCents", "cost_cents"], ["priceCents", "price_cents"], ["minStockThousandths", "min_stock_thousandths"]] as const) {
+    if (patch[key] !== undefined) columns[col] = patch[key] ?? null;
+  }
+  if (patch.active !== undefined) columns.active = patch.active ? 1 : 0;
+  return columns;
+};
+
 // Mirrors lib/sync/apply-event.ts for SQLite. Creates are INSERT OR IGNORE (idempotent); state transitions check the
 // local state first and raise an explicit conflict instead of overwriting (never last-write-wins on critical entities).
 const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<Outcome>> = {
   async CustomerCreated(_db, p, ctx) {
     return { statements: [entityRow("customers", p.id, { name: p.name, document: p.document ?? null, phone: p.phone ?? null, whatsapp: p.whatsapp ?? null, email: p.email ?? null, address: p.address ?? null, city: p.city ?? null, notes: p.notes ?? null, marketing_consent: p.marketingConsent ? 1 : 0 }, ctx)] };
+  },
+  async CustomerUpdated(db, p, ctx) {
+    return applyRemotePatch(db, "customers", customerPatchColumns(p.patch ?? {}), p, ctx);
+  },
+  async VehicleUpdated(db, p, ctx) {
+    return applyRemotePatch(db, "vehicles", vehiclePatchColumns(p.patch ?? {}), p, ctx);
+  },
+  async ProductUpdated(db, p, ctx) {
+    return applyRemotePatch(db, "products", productPatchColumns(p.patch ?? {}), p, ctx);
   },
   async VehicleCreated(_db, p, ctx) {
     return { statements: [entityRow("vehicles", p.id, { customer_id: p.customerId, brand: p.brand, model: p.model, plate: p.plate ?? null, chassis: p.chassis ?? null, model_year: p.modelYear ?? null, color: p.color ?? null, current_km: p.currentKm ?? 0, notes: p.notes ?? null }, ctx)] };
