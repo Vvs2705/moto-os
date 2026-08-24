@@ -11,3 +11,4 @@ public/uploads/*
 
 # uploads privados (fora de public/)
 .data/
+.preview/

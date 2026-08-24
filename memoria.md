@@ -849,6 +849,33 @@ cl
 - Commits: `52f2284` (redesign + guard), `4c4b1ad` (auditoria).
 - Proximo: NF-e/NFS-e (bloqueador comercial), fechar achado ALTO de seguranca e tirar fotos da pasta publica.
 
+### 2026-08-24 - Stack 28: correcoes de seguranca + venda de balcao + baixa automatica de estoque
+
+**Decisao do usuario**: NF-e/NFS-e NAO e necessaria agora (o Caio nao trabalha assim) — fica como avanco futuro, sem prazo.
+
+**Seguranca (achados da auditoria fechados)**
+
+- ALTO resolvido: `loadSessionSecret()` em `lib/api-auth.ts` e `lib/session.ts` — em producao lanca no boot se `SESSION_SECRET` faltar ou tiver < 32 chars. Sem mais fallback silencioso com segredo publico do repo.
+- MEDIO resolvido: uploads sairam de `public/`. Novo `lib/media-storage.ts` (dir privado, `MEDIA_DIR` ou `.data/uploads`) + rota `GET /api/v1/media/:id` que aceita cookie (web) OU bearer (desktop), valida tenant e responde `no-store`. `scripts/migrate-media-private.ts` move o acervo antigo e reescreve as URLs (rodado: 1 arquivo movido, publico agora 404).
+- MEDIO resolvido: `FinancialAccountCreated` e `FileQueued` agora validam que a entidade referenciada e da organizacao do token.
+- Verificado por curl: sem token 401, token invalido 401, token valido 200 image/png.
+
+**Estoque conectado aos demais setores (pedido do usuario)**
+
+- Diagnostico antes: reserva na aprovacao do orcamento OK; consumo na OS so por clique manual; itens PART da OS nao davam baixa; venda avulsa NAO existia (tipo `POS_SALE` no ledger sem nenhum uso).
+- Migracao v6: `work_order_items.consumed_thousandths` + tabelas `part_sales` / `part_sale_items`.
+- `sales.ts` `createLocalPartSale`: venda de balcao sem OS — UM lote atomico com venda + itens + BAIXA de estoque (POS_SALE negativo) + conta a receber + pagamento (ou fiado) + movimento de caixa quando ha caixa aberto e o pagamento e dinheiro + auditoria + evento `PartSaleCreated`.
+- `changeLocalWorkOrderStatus`: ao ir para COMPLETED, consome automaticamente o que resta dos itens PART; bloqueia a transicao nomeando a peca se faltar saldo (ledger nunca mente sobre a prateleira).
+- BUG DE DESIGN encontrado pelo teste: o consumo manual nao abatia do planejado, entao a conclusao daria baixa EM DOBRO. Corrigido com `attributeToWorkOrderItems` — distribui o consumido entre os itens do produto, e o excedente fica como material extra sem alterar o plano.
+- Handlers de servidor e de pull para `PartSaleCreated`.
+
+**Validacao**: 64 unit (5 novos), 6/6 E2E, tsc limpo. Commit `7e9aa86`.
+
+**Proposta de UI (aguardando aprovacao — NAO aplicada)**
+
+- `modelo de teste` publicado como artifact com 3 telas novas: **Painel** (hoje o app abre em Clientes; todo lider abre num painel), **Venda de balcao** (PDV com carrinho, formas de pagamento e aviso de baixa automatica) e **Quadro de OS** (kanban no padrao Tekmetric/AutoLeap, com a lista mantida). Mesmos tokens/tipografia/componentes do app.
+- Imagens geradas com Chrome headless a partir de `.preview/proposta-telas.html` (params `?tela=` e `?tema=claro`).
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), enviada ao GitHub. Sessao de 2026-08-23 encerrada com stacks 22-24 (updates offline versionados, relatorios locais, multiusuario offline + rate limiting) e validacao final ALL_GREEN (50 unit, 6 e2e, smoke UI 10/10, multiuser 2/2).
@@ -881,8 +908,9 @@ Infra local de desenvolvimento nesta maquina:
 - [x] Versoes de orcamento (revisao ate aprovar) e reabertura de OS com log/auditoria.
 - [x] `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` com versionamento otimista (local + servidor + pull + UI inline).
 - [x] Multiusuario no desktop (credencial offline por usuario).
-- [ ] **NF-e / NFS-e nacional (bloqueador comercial — obrigatorio 01/11/2026)**.
-- [ ] Corrigir achado ALTO da auditoria (SESSION_SECRET) e tirar uploads de `public/`.
+- [ ] NF-e / NFS-e — DESPRIORIZADO pelo usuario em 2026-08-24 (o Caio nao emite nota); manter como avanco futuro.
+- [x] Achado ALTO (SESSION_SECRET) e uploads publicos corrigidos e verificados.
+- [ ] Aplicar as 3 telas propostas (Painel, Venda de balcao, Quadro de OS) apos aprovacao.
 - [ ] Assinatura do binario + auto-update; object storage na nuvem (rate limiting feito).
 - [ ] App mobile e portal do cliente (gap vs. lideres: DVI/aprovacao pelo celular).
 - [ ] Emissao fiscal/WhatsApp/consulta de placa (dependentes de internet, fora do P0).
