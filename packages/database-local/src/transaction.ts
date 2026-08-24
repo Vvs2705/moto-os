@@ -32,3 +32,14 @@ export async function runAtomically(db: LocalDbExecutor, sqls: string[], params:
   });
   await runStatements(db, statements);
 }
+
+/**
+ * Precondição DENTRO da transação: se o UPDATE imediatamente anterior não alterou nenhuma linha
+ * (versão otimista não bateu), este INSERT viola o CHECK de `_tx_guard` e aborta TUDO.
+ * Sem isso, um UPDATE que não casa deixa o resto do lote (OS, reservas, contas, evento de sync)
+ * commitado com dados obsoletos — foi um bug real encontrado em 2026-08-23.
+ * Deve vir IMEDIATAMENTE após o UPDATE que se quer garantir (changes() é da última statement).
+ */
+export function guardChanged(): SqlStatement {
+  return { sql: "INSERT INTO _tx_guard (ok) SELECT 0 WHERE (SELECT changes()) = 0", params: [] };
+}

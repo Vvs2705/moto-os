@@ -1,0 +1,69 @@
+import type { ReactNode } from "react";
+import { IconAlert, IconInbox } from "./icons";
+
+export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+export const qty = (thousandths: number) => (thousandths / 1000).toLocaleString("pt-BR");
+
+// "12,34" -> 1234 cents; rejects NaN
+export function parseCents(text: string): number {
+  const value = Number(text.replace(/\./g, "").replace(",", "."));
+  if (!Number.isFinite(value)) throw new Error(`Valor inválido: ${text}`);
+  return Math.round(value * 100);
+}
+
+export function parseThousandths(text: string): number {
+  const value = Number(text.replace(",", "."));
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`Quantidade inválida: ${text}`);
+  return Math.round(value * 1000);
+}
+
+export const centsToInput = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
+
+export type PageContext = { organizationId: string; userId: string; deviceId: string };
+
+/** Selo do estado de sincronização de uma linha. */
+export function SyncBadge({ status }: { status: string }) {
+  const cls = status === "SYNCED" ? "badge-ok" : status === "ERROR" ? "badge-error" : "badge-pending";
+  const label = status === "SYNCED" ? "sincronizado" : status === "ERROR" ? "erro" : "pendente";
+  return <span className={`badge ${cls}`} title={`Sincronização: ${label}`}>{label}</span>;
+}
+
+export function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, string> = {
+    OPEN: "badge-info", DIAGNOSIS: "badge-info", QUOTE: "badge-info", WAITING_APPROVAL: "badge-pending",
+    WAITING_PARTS: "badge-pending", APPROVED: "badge-accent", IN_PROGRESS: "badge-accent", PAUSED: "badge-pending",
+    QUALITY_CHECK: "badge-info", COMPLETED: "badge-ok", READY: "badge-ok", DELIVERED: "badge-mute", CANCELED: "badge-error",
+    DRAFT: "badge-mute", SENT: "badge-info", REJECTED: "badge-error", EXPIRED: "badge-mute",
+    PAID: "badge-ok",
+  };
+  return <span className={`badge ${map[status] ?? "badge-mute"}`}>{status}</span>;
+}
+
+export function ErrorLine({ children }: { children: ReactNode }) {
+  if (!children) return null;
+  return <p className="err anim-in"><IconAlert size={15} /> {children}</p>;
+}
+
+export function EmptyState({ title, hint }: { title: string; hint?: string }) {
+  return (
+    <div className="empty anim-in">
+      <div className="empty-icon"><IconInbox size={30} /></div>
+      <div style={{ fontWeight: 600, color: "var(--text-dim)" }}>{title}</div>
+      {hint && <div style={{ fontSize: 12.5, marginTop: 4 }}>{hint}</div>}
+    </div>
+  );
+}
+
+export function PageHead({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+  return (
+    <header className="page-head">
+      <div>
+        <h2>{title}</h2>
+        {subtitle && <p className="page-sub">{subtitle}</p>}
+      </div>
+      {actions && <div className="btn-row">{actions}</div>}
+    </header>
+  );
+}

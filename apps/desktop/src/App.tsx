@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createLocalCustomer, listLocalCustomers, updateLocalCustomer, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
 import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./auth";
 import { runDailyBackup } from "./backup";
+import {
+  IconAlert, IconBike, IconBolt, IconCash, IconChart, IconCheck, IconEdit, IconFile, IconLogout,
+  IconMoon, IconPackage, IconPlus, IconShield, IconSun, IconSync, IconUsers, IconWallet, IconWrench, IconX,
+} from "./icons";
 import { DEFAULT_API_BASE_URL, openLocalDb, type LocalBoot } from "./local-db";
 import { CashPage } from "./pages/CashPage";
 import { FinancePage } from "./pages/FinancePage";
@@ -11,7 +15,18 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
-import { errorMessage, styles, type PageContext } from "./ui";
+import { EmptyState, ErrorLine, PageHead, SyncBadge, errorMessage, type PageContext } from "./ui";
+
+type Theme = "dark" | "light";
+
+function useTheme() {
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem("theme") as Theme) ?? "dark");
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("theme", theme);
+  }, [theme]);
+  return { theme, toggle: () => setTheme((t) => (t === "dark" ? "light" : "dark")) };
+}
 
 type Boot = { status: "loading" } | { status: "ready"; boot: LocalBoot; stored: StoredAuth | null } | { status: "error"; message: string };
 
@@ -28,14 +43,28 @@ export function App() {
       .catch((error: unknown) => setBoot({ status: "error", message: errorMessage(error) }));
   }, []);
 
-  if (boot.status === "loading") return <Frame><p>Abrindo banco local…</p></Frame>;
-  if (boot.status === "error") return <Frame><p style={{ color: "crimson" }}>Erro ao abrir banco local: {boot.message}</p></Frame>;
-  if (!auth) return <Frame><Login boot={boot.boot} stored={boot.stored} onLogin={setAuth} /></Frame>;
+  if (boot.status === "loading") {
+    return (
+      <div className="login-wrap">
+        <div className="row anim-in" style={{ color: "var(--text-dim)" }}><span className="spinner" /> Abrindo banco local…</div>
+      </div>
+    );
+  }
+  if (boot.status === "error") {
+    return (
+      <div className="login-wrap">
+        <div className="login-card card card-pad anim-pop">
+          <ErrorLine>Erro ao abrir o banco local: {boot.message}</ErrorLine>
+        </div>
+      </div>
+    );
+  }
+  if (!auth) return <Login boot={boot.boot} stored={boot.stored} onLogin={setAuth} />;
   return <Shell db={boot.boot.db} deviceId={boot.boot.deviceId} auth={auth} onLogout={() => setAuth(null)} />;
 }
 
-function Frame({ children }: { children: React.ReactNode }) {
-  return <main style={{ fontFamily: "system-ui", padding: 24, maxWidth: 1100, margin: "0 auto" }}><h1>Caio Motos — Desktop</h1>{children}</main>;
+function BrandMark({ big }: { big?: boolean }) {
+  return <span className="brand-mark"><IconBolt size={big ? 22 : 18} /></span>;
 }
 
 function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth | null; onLogin: (a: StoredAuth) => void }) {
@@ -44,6 +73,7 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const online = navigator.onLine;
 
   async function submit(event: FormEvent, mode: "online" | "offline") {
     event.preventDefault();
@@ -59,20 +89,53 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
   }
 
   return (
-    <form onSubmit={(e) => submit(e, navigator.onLine ? "online" : "offline")} style={{ display: "grid", gap: 8, maxWidth: 420 }}>
-      <h2>Entrar</h2>
-      <p style={{ color: "#475569" }}>
-        Dispositivo <code>{boot.deviceId}</code>. {stored ? `Último login online: ${new Date(stored.lastOnlineLoginAt).toLocaleString()}` : "Primeiro acesso neste computador exige internet."}
-      </p>
-      <input style={styles.input} value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="URL do servidor (ex.: https://app.caiomotos.com.br)" required />
-      <input style={styles.input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail" required autoComplete="username" />
-      <input style={styles.input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Senha" required autoComplete="current-password" />
-      <div style={{ display: "flex", gap: 8 }}>
-        <button style={styles.button} type="button" disabled={busy} onClick={(e) => submit(e, "online")}>Entrar (online)</button>
-        <button style={styles.secondary} type="button" disabled={busy || !stored} onClick={(e) => submit(e, "offline")}>Entrar offline</button>
-      </div>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
-    </form>
+    <div className="login-wrap">
+      <form className="login-card anim-pop" onSubmit={(e) => submit(e, online ? "online" : "offline")}>
+        <div className="login-brand">
+          <BrandMark big />
+          <div>
+            <div className="brand-name" style={{ fontSize: 20 }}>Caio Motos</div>
+            <div className="brand-sub">Gestão de oficina · offline-first</div>
+          </div>
+        </div>
+
+        <div className="card card-pad col" style={{ gap: 14 }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3>Entrar</h3>
+            <span className={`sync-pill ${online ? "is-ok" : "is-pending"}`}><span className="sync-dot" />{online ? "conectado" : "sem internet"}</span>
+          </div>
+
+          <div className="field">
+            <label htmlFor="srv">Servidor</label>
+            <input id="srv" className="input" value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="https://app.caiomotos.com.br" required />
+          </div>
+          <div className="field">
+            <label htmlFor="mail">E-mail</label>
+            <input id="mail" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="voce@oficina.com.br" required autoComplete="username" />
+          </div>
+          <div className="field">
+            <label htmlFor="pwd">Senha</label>
+            <input id="pwd" className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required autoComplete="current-password" />
+          </div>
+
+          <div className="btn-row" style={{ marginTop: 2 }}>
+            <button className="btn btn-primary" type="button" disabled={busy} onClick={(e) => submit(e, "online")}>
+              {busy ? <span className="spinner" /> : <IconShield size={15} />} Entrar (online)
+            </button>
+            <button className="btn btn-ghost" type="button" disabled={busy || !stored} onClick={(e) => submit(e, "offline")}>Entrar offline</button>
+          </div>
+
+          <ErrorLine>{error}</ErrorLine>
+
+          <p className="mute-2" style={{ fontSize: 11.5, borderTop: "1px solid var(--border-soft)", paddingTop: 12 }}>
+            {stored
+              ? <>Último acesso online: {new Date(stored.lastOnlineLoginAt).toLocaleString("pt-BR")}. Você pode entrar offline.</>
+              : <>O primeiro acesso neste computador exige internet. Depois, a oficina trabalha mesmo sem conexão.</>}
+            <br />Dispositivo <code>{boot.deviceId.slice(0, 8)}</code>
+          </p>
+        </div>
+      </form>
+    </div>
   );
 }
 
@@ -80,6 +143,7 @@ function useSync(db: LocalDbExecutor, auth: StoredAuth) {
   const deviceId = auth.session.deviceId;
   const organizationId = auth.session.organizationId;
   const [state, setState] = useState<SyncState | null>(null);
+  const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const lastError = useRef<string | null>(null);
   const lastRunAt = useRef<string | null>(null);
@@ -92,6 +156,7 @@ function useSync(db: LocalDbExecutor, auth: StoredAuth) {
   const run = useCallback(async () => {
     if (running.current || !navigator.onLine) return refresh();
     running.current = true;
+    setBusy(true);
     try {
       const summary = await readSyncState(db, organizationId, { online: true, lastError: null, lastRunAt: null });
       const result = await syncNow(db, organizationId, deviceId, auth.apiBaseUrl);
@@ -100,6 +165,7 @@ function useSync(db: LocalDbExecutor, auth: StoredAuth) {
       await refresh(summary.pending + summary.error);
     } finally {
       running.current = false;
+      setBusy(false);
     }
   }, [db, organizationId, deviceId, auth.apiBaseUrl, refresh]);
 
@@ -113,46 +179,102 @@ function useSync(db: LocalDbExecutor, auth: StoredAuth) {
     return () => { clearInterval(timer); window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
   }, [run, refresh]);
 
-  return { state, run, refresh };
+  return { state, run, refresh, busy };
 }
 
 const pages = [
-  ["customers", "Clientes"], ["vehicles", "Motos"], ["inventory", "Produtos/Estoque"], ["quotes", "Orçamentos"],
-  ["orders", "OS"], ["finance", "Financeiro"], ["cash", "Caixa"], ["reports", "Relatórios"], ["sync", "Sincronização"],
+  { key: "customers", label: "Clientes", icon: IconUsers, group: "Atendimento" },
+  { key: "vehicles", label: "Motos", icon: IconBike, group: "Atendimento" },
+  { key: "quotes", label: "Orçamentos", icon: IconFile, group: "Atendimento" },
+  { key: "orders", label: "Ordens de serviço", icon: IconWrench, group: "Oficina" },
+  { key: "inventory", label: "Produtos e estoque", icon: IconPackage, group: "Oficina" },
+  { key: "finance", label: "Financeiro", icon: IconWallet, group: "Gestão" },
+  { key: "cash", label: "Caixa", icon: IconCash, group: "Gestão" },
+  { key: "reports", label: "Relatórios", icon: IconChart, group: "Gestão" },
+  { key: "sync", label: "Sincronização", icon: IconSync, group: "Sistema" },
 ] as const;
-type PageKey = (typeof pages)[number][0];
+type PageKey = (typeof pages)[number]["key"];
+
+function SyncPill({ state, busy }: { state: SyncState | null; busy: boolean }) {
+  if (!state) return <span className="sync-pill"><span className="sync-dot" />verificando</span>;
+  const tone = state.error > 0 ? "is-error" : busy || state.syncing > 0 ? "is-syncing" : !state.online ? "is-pending" : state.pending > 0 ? "is-pending" : "is-ok";
+  return <span className={`sync-pill ${tone}`} title={state.lastError ?? undefined}><span className="sync-dot" />{state.indicator}</span>;
+}
 
 function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId: string; auth: StoredAuth; onLogout: () => void }) {
   const [page, setPage] = useState<PageKey>("customers");
+  const theme = useTheme();
   const sync = useSync(db, auth);
-  const indicator = sync.state?.indicator ?? "VERIFICANDO…";
-  const tone = indicator.startsWith("ERRO") ? "#b91c1c" : indicator.startsWith("OFFLINE") ? "#b45309" : indicator.startsWith("SINCRONIZANDO") ? "#1d4ed8" : "#15803d";
   const ctx: PageContext = { organizationId: auth.session.organizationId, userId: auth.session.userId, deviceId };
   const onChanged = () => void sync.refresh();
+  const pending = (sync.state?.pending ?? 0) + (sync.state?.error ?? 0);
+  const current = pages.find((p) => p.key === page)!;
+  let lastGroup = "";
 
   return (
-    <main style={{ fontFamily: "system-ui", maxWidth: 1100, margin: "0 auto" }}>
-      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 24px", background: tone, color: "white" }}>
-        <strong>{indicator}</strong>
-        <span>{auth.session.name} · <button style={{ ...styles.secondary, padding: "2px 8px" }} onClick={onLogout}>Sair</button></span>
-      </header>
-      <nav style={{ display: "flex", gap: 8, padding: "8px 24px", borderBottom: "1px solid #e2e8f0", flexWrap: "wrap" }}>
-        {pages.map(([key, label]) => (
-          <button key={key} style={page === key ? styles.button : styles.secondary} onClick={() => setPage(key)}>{label}</button>
-        ))}
-      </nav>
-      <section style={{ padding: 24 }}>
-        {page === "customers" && <Customers db={db} ctx={ctx} onChanged={onChanged} />}
-        {page === "vehicles" && <VehiclesPage db={db} ctx={ctx} onChanged={onChanged} />}
-        {page === "inventory" && <InventoryPage db={db} ctx={ctx} onChanged={onChanged} />}
-        {page === "quotes" && <QuotesPage db={db} ctx={ctx} onChanged={onChanged} />}
-        {page === "orders" && <WorkOrdersPage db={db} ctx={ctx} onChanged={onChanged} />}
-        {page === "finance" && <FinancePage db={db} ctx={ctx} onChanged={onChanged} />}
-        {page === "cash" && <CashPage db={db} ctx={ctx} onChanged={onChanged} />}
-        {page === "reports" && <ReportsPage db={db} ctx={ctx} />}
-        {page === "sync" && <SyncDiagnostics db={db} deviceId={deviceId} auth={auth} state={sync.state} onSyncNow={() => void sync.run()} />}
-      </section>
-    </main>
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <BrandMark />
+          <div>
+            <div className="brand-name">Caio Motos</div>
+            <div className="brand-sub">Oficina</div>
+          </div>
+        </div>
+
+        <nav className="nav">
+          {pages.map((p) => {
+            const header = p.group !== lastGroup ? ((lastGroup = p.group), p.group) : null;
+            const Icon = p.icon;
+            return (
+              <div key={p.key}>
+                {header && <div className="nav-label">{header}</div>}
+                <button className={`nav-item ${page === p.key ? "is-active" : ""}`} onClick={() => setPage(p.key)}>
+                  <Icon size={16} />
+                  {p.label}
+                  {p.key === "sync" && pending > 0 && <span className="nav-count">{pending}</span>}
+                </button>
+              </div>
+            );
+          })}
+        </nav>
+
+        <div className="sidebar-foot">
+          <div className="device-line"><IconShield size={12} /> {auth.session.name} · {auth.session.role}</div>
+          <div className="device-line" style={{ marginTop: 5 }}>Dispositivo <code>{deviceId.slice(0, 8)}</code></div>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="topbar">
+          <current.icon size={17} />
+          <span className="topbar-title">{current.label}</span>
+          <span className="topbar-spacer" />
+          <SyncPill state={sync.state} busy={sync.busy} />
+          <button className="btn btn-quiet" onClick={() => void sync.run()} disabled={sync.busy || !navigator.onLine} title="Sincronizar agora">
+            {sync.busy ? <span className="spinner" /> : <IconSync size={15} />}
+          </button>
+          <button className="btn btn-quiet" onClick={theme.toggle} title={theme.theme === "dark" ? "Tema claro (oficina iluminada)" : "Tema escuro"}>
+            {theme.theme === "dark" ? <IconSun size={15} /> : <IconMoon size={15} />}
+          </button>
+          <button className="btn btn-quiet" onClick={onLogout} title="Sair"><IconLogout size={15} /></button>
+        </header>
+
+        <main className="content">
+          <div key={page} className="anim-page">
+            {page === "customers" && <Customers db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "vehicles" && <VehiclesPage db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "inventory" && <InventoryPage db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "quotes" && <QuotesPage db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "orders" && <WorkOrdersPage db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "finance" && <FinancePage db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "cash" && <CashPage db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "reports" && <ReportsPage db={db} ctx={ctx} />}
+            {page === "sync" && <SyncDiagnostics db={db} deviceId={deviceId} auth={auth} state={sync.state} busy={sync.busy} onSyncNow={() => void sync.run()} />}
+          </div>
+        </main>
+      </div>
+    </div>
   );
 }
 
@@ -160,6 +282,7 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; baseVersion: number; name: string; phone: string } | null>(null);
   const refresh = useCallback(() => listLocalCustomers(db, ctx.organizationId).then(setCustomers).catch((e: unknown) => setError(errorMessage(e))), [db, ctx.organizationId]);
@@ -182,8 +305,7 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
     if (!editing) return;
     try {
       await updateLocalCustomer(db, { organizationId: ctx.organizationId, customerId: editing.id, baseVersion: editing.baseVersion, patch: { name: editing.name.trim(), phone: editing.phone.trim() || null } }, { deviceId: ctx.deviceId });
-      setEditing(null);
-      setError(null);
+      setEditing(null); setError(null);
       await refresh();
       onChanged();
     } catch (e) {
@@ -191,88 +313,174 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
     }
   }
 
+  const term = search.trim().toLowerCase();
+  const shown = term ? customers.filter((c) => c.name.toLowerCase().includes(term) || (c.phone ?? "").includes(term)) : customers;
+
   return (
     <>
-      <h2>Clientes</h2>
-      <form onSubmit={submit} style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        <input style={styles.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome" required />
-        <input style={styles.input} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Telefone" />
-        <button style={styles.button} type="submit">Salvar</button>
+      <PageHead title="Clientes" subtitle={`${customers.length} cadastrado${customers.length === 1 ? "" : "s"} neste computador`} />
+
+      <form className="card card-pad form-bar mb" onSubmit={submit}>
+        <input className="input input-grow" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome do cliente" required />
+        <input className="input input-w-md" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Telefone" />
+        <button className="btn btn-primary" type="submit"><IconPlus size={15} /> Novo cliente</button>
       </form>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
-      <ul>
-        {customers.map((c) => (
-          <li key={c.id} style={{ marginBottom: 4 }}>
-            {editing?.id === c.id ? (
-              <span style={{ display: "inline-flex", gap: 8 }}>
-                <input style={styles.input} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
-                <input style={styles.input} value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} placeholder="Telefone" />
-                <button style={styles.button} onClick={() => void saveEdit()}>Salvar edição</button>
-                <button style={styles.secondary} onClick={() => setEditing(null)}>Cancelar</button>
-              </span>
-            ) : (
-              <>
-                {c.name} {c.phone ? `— ${c.phone}` : ""} <small style={{ color: c.sync_status === "SYNCED" ? "#15803d" : "#b45309" }}>[{c.sync_status} v{c.version}]</small>
-                <button style={{ ...styles.secondary, marginLeft: 8, padding: "2px 8px" }} onClick={() => setEditing({ id: c.id, baseVersion: c.version, name: c.name, phone: c.phone ?? "" })}>Editar</button>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+
+      <div className="card">
+        <div className="card-head">
+          <h3>Cadastrados</h3>
+          <input className="input input-w-md" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar…" />
+        </div>
+        <ErrorLine>{error}</ErrorLine>
+        {shown.length === 0 ? (
+          <EmptyState title={term ? "Nenhum cliente encontrado" : "Nenhum cliente ainda"} hint={term ? "Tente outro termo." : "Cadastre o primeiro cliente acima — funciona sem internet."} />
+        ) : (
+          <div className="table-wrap">
+            <table className="tbl">
+              <thead><tr><th>Cliente</th><th>Telefone</th><th>Versão</th><th>Sync</th><th /></tr></thead>
+              <tbody>
+                {shown.map((c) => (
+                  <tr key={c.id}>
+                    {editing?.id === c.id ? (
+                      <>
+                        <td><input className="input" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} autoFocus /></td>
+                        <td><input className="input input-w-md" value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} placeholder="Telefone" /></td>
+                        <td colSpan={2} className="mute-2">editando…</td>
+                        <td>
+                          <div className="cell-actions">
+                            <button className="btn btn-primary btn-sm" onClick={() => void saveEdit()}><IconCheck size={13} /> Salvar edição</button>
+                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing(null)}><IconX size={13} /></button>
+                          </div>
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="t-strong">{c.name}</td>
+                        <td className="num muted">{c.phone ?? "—"}</td>
+                        <td className="num mute-2">v{c.version}</td>
+                        <td><SyncBadge status={c.sync_status} /></td>
+                        <td>
+                          <div className="cell-actions">
+                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing({ id: c.id, baseVersion: c.version, name: c.name, phone: c.phone ?? "" })}><IconEdit size={13} /> Editar</button>
+                          </div>
+                        </td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </>
   );
 }
 
-function SyncDiagnostics({ db, deviceId, auth, state, onSyncNow }: { db: LocalDbExecutor; deviceId: string; auth: StoredAuth; state: SyncState | null; onSyncNow: () => void }) {
+function SyncDiagnostics({ db, deviceId, auth, state, busy, onSyncNow }: { db: LocalDbExecutor; deviceId: string; auth: StoredAuth; state: SyncState | null; busy: boolean; onSyncNow: () => void }) {
   const [errors, setErrors] = useState<Awaited<ReturnType<typeof listLocalOutboxErrors>>>([]);
   const [conflicts, setConflicts] = useState<Awaited<ReturnType<typeof listLocalSyncConflicts>>>([]);
   const organizationId = auth.session.organizationId;
   const reload = useCallback(() => Promise.all([listLocalOutboxErrors(db, organizationId).then(setErrors), listLocalSyncConflicts(db, organizationId).then(setConflicts)]), [db, organizationId]);
   useEffect(() => { void reload(); }, [reload, state]);
 
+  const info = (label: string, value: ReactNode) => (
+    <div className="row" style={{ justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid var(--border-soft)", gap: 20 }}>
+      <span className="mute-2" style={{ fontSize: 12 }}>{label}</span>
+      <span style={{ fontSize: 12.5, textAlign: "right" }}>{value}</span>
+    </div>
+  );
+
   return (
     <>
-      <h2>Diagnóstico de sincronização</h2>
-      <button style={styles.button} onClick={onSyncNow} disabled={!navigator.onLine}>Sincronizar agora</button>
-      <dl style={{ display: "grid", gridTemplateColumns: "220px 1fr", rowGap: 4, marginTop: 16 }}>
-        <dt>Servidor</dt><dd>{auth.apiBaseUrl}</dd>
-        <dt>Dispositivo</dt><dd><code>{deviceId}</code></dd>
-        <dt>Organização</dt><dd><code>{auth.session.organizationId}</code></dd>
-        <dt>Conexão</dt><dd>{navigator.onLine ? "online" : "offline"}</dd>
-        <dt>Pendentes / Enviando / Erros</dt><dd>{state ? `${state.pending} / ${state.syncing} / ${state.error}` : "—"}</dd>
-        <dt>Última sincronização</dt><dd>{state?.lastSyncedAt ? new Date(state.lastSyncedAt).toLocaleString() : "nunca"}</dd>
-        <dt>Última tentativa</dt><dd>{state?.lastRunAt ? new Date(state.lastRunAt).toLocaleString() : "—"}</dd>
-        <dt>Último erro de transporte</dt><dd style={{ color: "crimson" }}>{state?.lastError ?? "—"}</dd>
-        <dt>Último login online</dt><dd>{new Date(auth.lastOnlineLoginAt).toLocaleString()}</dd>
-        <dt>Token expira em</dt><dd>{new Date(auth.tokenExpiresAt).toLocaleString()}</dd>
-      </dl>
-      <h3>Conflitos de sincronização ({conflicts.length})</h3>
-      {conflicts.length === 0 ? <p>Nenhum.</p> : (
-        <table style={styles.table}>
-          <thead><tr><th align="left">Evento remoto</th><th align="left">Entidade</th><th align="left">Motivo</th><th align="left">Ação</th></tr></thead>
-          <tbody>
-            {conflicts.map((c) => (
-              <tr key={c.id} style={styles.row}>
-                <td>{c.event_type}</td><td>{c.entity_type} <code>{c.entity_id.slice(0, 8)}</code></td><td>{c.reason}</td>
-                <td><button style={styles.secondary} onClick={() => void resolveLocalSyncConflict(db, organizationId, c.id, "KEEP_LOCAL", "Mantido estado local pelo operador").then(reload)}>Manter local</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <h3>Eventos com erro</h3>
-      {errors.length === 0 ? <p>Nenhum.</p> : (
-        <table style={styles.table}>
-          <thead><tr><th align="left">Evento</th><th align="left">Entidade</th><th align="left">Tentativas</th><th align="left">Erro</th><th align="left">Próxima tentativa</th></tr></thead>
-          <tbody>
-            {errors.map((e) => (
-              <tr key={e.id} style={styles.row}>
-                <td>{e.event_type}</td><td>{e.entity_type} <code>{e.entity_id.slice(0, 8)}</code></td><td>{e.attempts}</td><td style={{ color: "crimson" }}>{e.last_error}</td><td>{e.next_retry_at ? new Date(e.next_retry_at).toLocaleTimeString() : "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <PageHead
+        title="Sincronização"
+        subtitle="Estado da fila local, conflitos e diagnóstico do dispositivo"
+        actions={<button className="btn btn-primary" onClick={onSyncNow} disabled={busy || !navigator.onLine}>{busy ? <span className="spinner" /> : <IconSync size={15} />} Sincronizar agora</button>}
+      />
+
+      <div className="grid grid-auto stagger mb">
+        <div className="card card-pad kpi">
+          <span className="kpi-label">Pendentes</span>
+          <span className={`kpi-value ${(state?.pending ?? 0) > 0 ? "is-accent" : ""}`}>{state?.pending ?? 0}</span>
+          <span className="kpi-foot">aguardando envio ao servidor</span>
+        </div>
+        <div className="card card-pad kpi">
+          <span className="kpi-label">Enviando</span>
+          <span className="kpi-value">{state?.syncing ?? 0}</span>
+          <span className="kpi-foot">no lote atual</span>
+        </div>
+        <div className="card card-pad kpi">
+          <span className="kpi-label">Com erro</span>
+          <span className={`kpi-value ${(state?.error ?? 0) > 0 ? "is-danger" : "is-ok"}`}>{state?.error ?? 0}</span>
+          <span className="kpi-foot">serão reenviados com backoff</span>
+        </div>
+        <div className="card card-pad kpi">
+          <span className="kpi-label">Conflitos abertos</span>
+          <span className={`kpi-value ${conflicts.length > 0 ? "is-danger" : "is-ok"}`}>{conflicts.length}</span>
+          <span className="kpi-foot">exigem decisão manual</span>
+        </div>
+      </div>
+
+      <div className="grid" style={{ gridTemplateColumns: "minmax(280px, 380px) 1fr", alignItems: "start" }}>
+        <div className="card card-pad">
+          <h4 className="mb">Dispositivo</h4>
+          {info("Servidor", <code>{auth.apiBaseUrl}</code>)}
+          {info("Dispositivo", <code>{deviceId.slice(0, 13)}…</code>)}
+          {info("Organização", <code>{auth.session.organizationId}</code>)}
+          {info("Conexão", navigator.onLine ? <span className="badge badge-ok">online</span> : <span className="badge badge-pending">offline</span>)}
+          {info("Última sincronização", state?.lastSyncedAt ? new Date(state.lastSyncedAt).toLocaleString("pt-BR") : "nunca")}
+          {info("Última tentativa", state?.lastRunAt ? new Date(state.lastRunAt).toLocaleTimeString("pt-BR") : "—")}
+          {info("Último login online", new Date(auth.lastOnlineLoginAt).toLocaleString("pt-BR"))}
+          {info("Token expira", new Date(auth.tokenExpiresAt).toLocaleDateString("pt-BR"))}
+          {state?.lastError && <p className="err mt"><IconAlert size={14} /> {state.lastError}</p>}
+        </div>
+
+        <div className="col">
+          <div className="card">
+            <div className="card-head"><h3>Conflitos</h3><span className="badge badge-mute">{conflicts.length}</span></div>
+            {conflicts.length === 0 ? <EmptyState title="Nenhum conflito" hint="Alterações remotas foram aplicadas sem divergência." /> : (
+              <div className="table-wrap">
+                <table className="tbl">
+                  <thead><tr><th>Evento</th><th>Entidade</th><th>Motivo</th><th /></tr></thead>
+                  <tbody>
+                    {conflicts.map((c) => (
+                      <tr key={c.id}>
+                        <td className="t-strong">{c.event_type}</td>
+                        <td className="muted">{c.entity_type} <code>{c.entity_id.slice(0, 8)}</code></td>
+                        <td className="muted">{c.reason}</td>
+                        <td><div className="cell-actions"><button className="btn btn-ghost btn-sm" onClick={() => void resolveLocalSyncConflict(db, organizationId, c.id, "KEEP_LOCAL", "Mantido estado local pelo operador").then(reload)}>Manter local</button></div></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <div className="card-head"><h3>Eventos com erro</h3><span className="badge badge-mute">{errors.length}</span></div>
+            {errors.length === 0 ? <EmptyState title="Fila limpa" hint="Nenhum evento falhou no envio." /> : (
+              <div className="table-wrap">
+                <table className="tbl">
+                  <thead><tr><th>Evento</th><th>Entidade</th><th className="t-right">Tentativas</th><th>Erro</th><th>Próxima</th></tr></thead>
+                  <tbody>
+                    {errors.map((e) => (
+                      <tr key={e.id}>
+                        <td className="t-strong">{e.event_type}</td>
+                        <td className="muted">{e.entity_type} <code>{e.entity_id.slice(0, 8)}</code></td>
+                        <td className="t-right num">{e.attempts}</td>
+                        <td style={{ color: "var(--danger)", maxWidth: 320 }}>{e.last_error}</td>
+                        <td className="num mute-2">{e.next_retry_at ? new Date(e.next_retry_at).toLocaleTimeString("pt-BR") : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </>
   );
 }

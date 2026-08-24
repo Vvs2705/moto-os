@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createLocalProduct, createLocalStockMovement, getLocalStockAvailability, listLocalProducts, updateLocalProduct, type LocalDbExecutor, type LocalProductRow, type StockAvailabilityRow } from "../../../../packages/database-local/src";
-import { errorMessage, money, parseCents, parseThousandths, qty, styles, type PageContext } from "../ui";
+import { IconCheck, IconPlus, IconX } from "../icons";
+import { EmptyState, ErrorLine, PageHead, SyncBadge, centsToInput, errorMessage, money, parseCents, parseThousandths, qty, type PageContext } from "../ui";
 
 export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [products, setProducts] = useState<LocalProductRow[]>([]);
@@ -8,6 +9,7 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({ sku: "", name: "", cost: "", price: "" });
   const [entry, setEntry] = useState({ productId: "", quantity: "", unitCost: "" });
+  const [editing, setEditing] = useState<{ id: string; baseVersion: number; price: string } | null>(null);
 
   const refresh = useCallback(async () => {
     setProducts(await listLocalProducts(db, ctx.organizationId));
@@ -15,14 +17,11 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
   }, [db, ctx.organizationId]);
   useEffect(() => { refresh().catch((e: unknown) => setError(errorMessage(e))); }, [refresh]);
 
-  const [editing, setEditing] = useState<{ id: string; baseVersion: number; price: string } | null>(null);
-
   async function saveEdit() {
     if (!editing) return;
     try {
       await updateLocalProduct(db, { organizationId: ctx.organizationId, productId: editing.id, baseVersion: editing.baseVersion, patch: { priceCents: parseCents(editing.price) } }, { deviceId: ctx.deviceId });
-      setEditing(null);
-      setError(null);
+      setEditing(null); setError(null);
       await refresh();
       onChanged();
     } catch (e) {
@@ -56,55 +55,93 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
     }
   }
 
+  const low = products.filter((p) => (availability.get(p.id)?.available ?? 0) < (availability.get(p.id)?.minStock ?? 0)).length;
+  const stockValue = products.reduce((sum, p) => sum + Math.round(((availability.get(p.id)?.stock ?? 0) / 1000) * p.cost_cents), 0);
+
   return (
     <>
-      <h2>Produtos e estoque</h2>
-      <form onSubmit={submitProduct} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-        <input style={styles.input} placeholder="SKU" required value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
-        <input style={styles.input} placeholder="Nome" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <input style={styles.input} placeholder="Custo (R$)" required value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
-        <input style={styles.input} placeholder="Preço (R$)" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
-        <button style={styles.button} type="submit">Cadastrar produto</button>
-      </form>
-      <form onSubmit={submitEntry} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-        <select style={styles.input} required value={entry.productId} onChange={(e) => setEntry({ ...entry, productId: e.target.value })}>
-          <option value="">Produto…</option>
-          {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
-        </select>
-        <input style={styles.input} placeholder="Quantidade" required value={entry.quantity} onChange={(e) => setEntry({ ...entry, quantity: e.target.value })} />
-        <input style={styles.input} placeholder="Custo unit. (R$)" required value={entry.unitCost} onChange={(e) => setEntry({ ...entry, unitCost: e.target.value })} />
-        <button style={styles.secondary} type="submit">Entrada (compra)</button>
-      </form>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
-      <table style={styles.table}>
-        <thead><tr><th align="left">SKU</th><th align="left">Produto</th><th align="right">Custo</th><th align="right">Preço</th><th align="right">Estoque</th><th align="right">Reservado</th><th align="right">Disponível</th><th align="left">Sync</th></tr></thead>
-        <tbody>
-          {products.map((p) => {
-            const a = availability.get(p.id);
-            return (
-              <tr key={p.id} style={styles.row}>
-                <td>{p.sku}</td><td>{p.name}</td><td align="right">{money(p.cost_cents)}</td>
-                <td align="right">
-                  {editing?.id === p.id ? (
-                    <>
-                      <input style={{ ...styles.input, width: 90 }} value={editing.price} onChange={(e) => setEditing({ ...editing, price: e.target.value })} />
-                      <button style={styles.button} onClick={() => void saveEdit()}>Salvar edição</button>
-                      <button style={styles.secondary} onClick={() => setEditing(null)}>Cancelar</button>
-                    </>
-                  ) : (
-                    <>
-                      {money(p.price_cents)}
-                      <button style={{ ...styles.secondary, marginLeft: 6, padding: "2px 8px" }} onClick={() => setEditing({ id: p.id, baseVersion: p.version, price: (p.price_cents / 100).toFixed(2).replace(".", ",") })}>Editar</button>
-                    </>
-                  )}
-                </td>
-                <td align="right">{qty(a?.stock ?? 0)}</td><td align="right">{qty(a?.reserved ?? 0)}</td><td align="right"><strong>{qty(a?.available ?? 0)}</strong></td>
-                <td><small>[{p.sync_status}]</small></td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <PageHead title="Produtos e estoque" subtitle="O saldo é sempre derivado do ledger de movimentos — nunca editado direto" />
+
+      <div className="grid grid-auto stagger mb">
+        <div className="card card-pad kpi"><span className="kpi-label">Itens ativos</span><span className="kpi-value">{products.length}</span><span className="kpi-foot">produtos cadastrados</span></div>
+        <div className="card card-pad kpi"><span className="kpi-label">Valor em estoque</span><span className="kpi-value is-accent num">{money(stockValue)}</span><span className="kpi-foot">a preço de custo</span></div>
+        <div className="card card-pad kpi"><span className="kpi-label">Abaixo do mínimo</span><span className={`kpi-value ${low > 0 ? "is-danger" : "is-ok"}`}>{low}</span><span className="kpi-foot">itens para repor</span></div>
+      </div>
+
+      <div className="grid mb" style={{ gridTemplateColumns: "1fr 1fr" }}>
+        <form className="card card-pad col" onSubmit={submitProduct}>
+          <h4>Novo produto</h4>
+          <div className="form-bar">
+            <input className="input input-w-md" placeholder="SKU" required value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
+            <input className="input input-grow" placeholder="Nome" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </div>
+          <div className="form-bar">
+            <input className="input input-w-md" placeholder="Custo (R$)" required value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+            <input className="input input-w-md" placeholder="Preço (R$)" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+            <button className="btn btn-primary" type="submit"><IconPlus size={15} /> Cadastrar produto</button>
+          </div>
+        </form>
+
+        <form className="card card-pad col panel-accent" onSubmit={submitEntry}>
+          <h4>Entrada de compra</h4>
+          <select className="select" required value={entry.productId} onChange={(e) => setEntry({ ...entry, productId: e.target.value })}>
+            <option value="">Produto…</option>
+            {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
+          </select>
+          <div className="form-bar">
+            <input className="input input-w-sm" placeholder="Quantidade" required value={entry.quantity} onChange={(e) => setEntry({ ...entry, quantity: e.target.value })} />
+            <input className="input input-w-md" placeholder="Custo unit. (R$)" required value={entry.unitCost} onChange={(e) => setEntry({ ...entry, unitCost: e.target.value })} />
+            <button className="btn btn-ghost" type="submit">Registrar entrada</button>
+          </div>
+        </form>
+      </div>
+
+      <div className="card">
+        <div className="card-head"><h3>Estoque</h3><span className="badge badge-mute">{products.length}</span></div>
+        <ErrorLine>{error}</ErrorLine>
+        {products.length === 0 ? (
+          <EmptyState title="Nenhum produto cadastrado" hint="Cadastre um produto e registre a entrada de compra." />
+        ) : (
+          <div className="table-wrap">
+            <table className="tbl">
+              <thead>
+                <tr><th>SKU</th><th>Produto</th><th className="t-right">Custo</th><th className="t-right">Preço</th><th className="t-right">Saldo</th><th className="t-right">Reservado</th><th className="t-right">Disponível</th><th>Sync</th></tr>
+              </thead>
+              <tbody>
+                {products.map((p) => {
+                  const a = availability.get(p.id);
+                  const belowMin = (a?.available ?? 0) < (a?.minStock ?? 0);
+                  return (
+                    <tr key={p.id}>
+                      <td><span className="badge badge-mute">{p.sku}</span></td>
+                      <td className="t-strong">{p.name}</td>
+                      <td className="t-right num muted">{money(p.cost_cents)}</td>
+                      <td className="t-right num">
+                        {editing?.id === p.id ? (
+                          <div className="cell-actions">
+                            <input className="input input-w-sm" value={editing.price} onChange={(e) => setEditing({ ...editing, price: e.target.value })} autoFocus />
+                            <button className="btn btn-primary btn-sm" onClick={() => void saveEdit()}><IconCheck size={13} /> Salvar edição</button>
+                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing(null)}><IconX size={13} /></button>
+                          </div>
+                        ) : (
+                          <span className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                            {money(p.price_cents)}
+                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing({ id: p.id, baseVersion: p.version, price: centsToInput(p.price_cents) })}>Editar</button>
+                          </span>
+                        )}
+                      </td>
+                      <td className="t-right num">{qty(a?.stock ?? 0)}</td>
+                      <td className="t-right num muted">{qty(a?.reserved ?? 0)}</td>
+                      <td className="t-right num t-strong" style={{ color: belowMin ? "var(--danger)" : "var(--ok)" }}>{qty(a?.available ?? 0)}</td>
+                      <td><SyncBadge status={p.sync_status} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </>
   );
 }

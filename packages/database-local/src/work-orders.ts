@@ -1,3 +1,4 @@
+import { guardChanged } from "./transaction";
 import { assertWorkOrderReopen, assertWorkOrderTransition, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { auditInsert } from "./audit";
@@ -171,6 +172,7 @@ export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: Cha
             WHERE id = ? AND organization_id = ? AND version = ?`,
       params: [input.to, now, completedAt, deliveredAt, input.workOrderId, input.organizationId, current.version],
     },
+    guardChanged(),
     historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId: input.workOrderId, from: current.status, to: input.to, userId: input.userId, note: input.note ?? null, deviceId: ctx.deviceId, now }),
     outboxInsert(event),
   ]);
@@ -203,6 +205,7 @@ export async function reopenLocalWorkOrder(db: LocalDbExecutor, input: ReopenWor
       sql: "UPDATE work_orders SET status = 'IN_PROGRESS', completed_at = NULL, delivered_at = NULL, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?",
       params: [now, input.workOrderId, input.organizationId, current.version],
     },
+    guardChanged(),
     historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId: input.workOrderId, from: current.status, to: "IN_PROGRESS", userId: input.userId, note, deviceId: ctx.deviceId, now }),
     auditInsert({ organizationId: input.organizationId, userId: input.userId, action: "work_order.reopen", entity: "WorkOrder", entityId: input.workOrderId, before: { status: current.status }, after: { status: "IN_PROGRESS", reason: input.reason.trim() } }, { deviceId: ctx.deviceId, now }),
     outboxInsert(event),

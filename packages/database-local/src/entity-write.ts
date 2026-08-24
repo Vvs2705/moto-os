@@ -1,6 +1,6 @@
 import { createOutboxEvent, type OutboxOperation, type SyncEventType } from "../../sync/src";
 import type { LocalDbExecutor } from "./bootstrap";
-import { runStatements } from "./transaction";
+import { guardChanged, runStatements } from "./transaction";
 export type { SqlStatement, SqlValue } from "./transaction";
 import type { SqlStatement, SqlValue } from "./transaction";
 
@@ -105,6 +105,7 @@ export async function updateWithOutbox(db: LocalDbExecutor, input: UpdateWithOut
             WHERE id = ? AND organization_id = ? AND version = ?`,
       params: [...columns.map((c) => input.columns[c]), now, input.id, input.organizationId, input.baseVersion],
     },
+    guardChanged(),
     outboxInsert(event),
   ]);
   return { outboxEventId: event.id, resultVersion: input.baseVersion + 1 };

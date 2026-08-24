@@ -1,3 +1,4 @@
+import { guardChanged } from "./transaction";
 import { auditInsert } from "./audit";
 import type { LocalDbExecutor } from "./bootstrap";
 import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext } from "./entity-write";
@@ -100,6 +101,7 @@ export async function closeLocalCash(db: LocalDbExecutor, input: { organizationI
       sql: "UPDATE cash_sessions SET closed_at = ?, closed_by_user_id = ?, closing_counted_cents = ?, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND closed_at IS NULL AND version = ?",
       params: [now, input.userId, input.closingCountedCents, now, session.id, input.organizationId, session.version],
     },
+    guardChanged(),
     auditInsert({ organizationId: input.organizationId, userId: input.userId, action: "cash.close", entity: "CashSession", entityId: session.id, after: { expectedCents, countedCents: input.closingCountedCents, differenceCents } }, { deviceId: ctx.deviceId, now }),
     outboxInsert(event),
   ]);

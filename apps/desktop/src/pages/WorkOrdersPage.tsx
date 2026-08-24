@@ -6,9 +6,13 @@ import {
   type LocalCustomerRow, type LocalDbExecutor, type LocalMediaRow, type LocalProductRow, type LocalVehicleRow, type LocalWorkOrderHistoryRow, type LocalWorkOrderRow,
 } from "../../../../packages/database-local/src";
 import { saveLocalFile } from "../files";
-import { errorMessage, money, parseThousandths, styles, type PageContext } from "../ui";
+import { IconCamera, IconCheck, IconPlus, IconRotate, IconWrench } from "../icons";
+import { EmptyState, ErrorLine, PageHead, StatusBadge, SyncBadge, errorMessage, money, parseThousandths, type PageContext } from "../ui";
 
 const checklistKeys = ["combustivel", "quilometragem", "chave", "retrovisores", "manetes", "carenagem", "banco", "farol", "setas", "lanterna", "pneus", "rodas", "escapamento", "placa", "riscos", "trincas"] as const;
+
+// Sequência "feliz" para desenhar o trilho de progresso da OS.
+const rail = ["OPEN", "DIAGNOSIS", "QUOTE", "APPROVED", "IN_PROGRESS", "QUALITY_CHECK", "COMPLETED", "READY", "DELIVERED"] as const;
 
 export function WorkOrdersPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
@@ -40,41 +44,65 @@ export function WorkOrdersPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ct
 
   const customerName = (id: string) => customers.find((c) => c.id === id)?.name ?? id.slice(0, 8);
   const selected = orders.find((o) => o.id === selectedId) ?? null;
+  const open = orders.filter((o) => !["DELIVERED", "CANCELED"].includes(o.status)).length;
+  const inShop = orders.filter((o) => ["IN_PROGRESS", "QUALITY_CHECK", "WAITING_PARTS"].includes(o.status)).length;
 
   return (
     <>
-      <h2>Ordens de serviço</h2>
-      <form onSubmit={submit} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-        <select style={styles.input} required value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value, vehicleId: "" })}>
+      <PageHead title="Ordens de serviço" subtitle="Transições bloqueadas pela máquina de estados do domínio — não só pela tela" />
+
+      <div className="grid grid-auto stagger mb">
+        <div className="card card-pad kpi"><span className="kpi-label">Em aberto</span><span className="kpi-value is-accent">{open}</span><span className="kpi-foot">ainda não entregues</span></div>
+        <div className="card card-pad kpi"><span className="kpi-label">Na bancada</span><span className="kpi-value">{inShop}</span><span className="kpi-foot">em serviço, QC ou aguardando peça</span></div>
+        <div className="card card-pad kpi"><span className="kpi-label">Total</span><span className="kpi-value">{orders.length}</span><span className="kpi-foot">histórico neste dispositivo</span></div>
+      </div>
+
+      <form className="card card-pad form-bar mb" onSubmit={submit}>
+        <select className="select" required value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value, vehicleId: "" })}>
           <option value="">Cliente…</option>
           {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <select style={styles.input} required value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+        <select className="select" required value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
           <option value="">Moto…</option>
           {vehicles.filter((v) => v.customer_id === form.customerId).map((v) => <option key={v.id} value={v.id}>{v.brand} {v.model} {v.plate ?? ""}</option>)}
         </select>
-        <input style={styles.input} placeholder="KM entrada" type="number" required value={form.entryKm} onChange={(e) => setForm({ ...form, entryKm: e.target.value })} />
-        <input style={{ ...styles.input, minWidth: 220 }} placeholder="Reclamação" value={form.complaint} onChange={(e) => setForm({ ...form, complaint: e.target.value })} />
-        <button style={styles.button} type="submit">Abrir OS</button>
+        <input className="input input-w-sm" placeholder="KM entrada" type="number" required value={form.entryKm} onChange={(e) => setForm({ ...form, entryKm: e.target.value })} />
+        <input className="input input-grow" placeholder="Reclamação do cliente" value={form.complaint} onChange={(e) => setForm({ ...form, complaint: e.target.value })} />
+        <button className="btn btn-primary" type="submit"><IconPlus size={15} /> Abrir OS</button>
       </form>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
-      <table style={styles.table}>
-        <thead><tr><th align="left">Número</th><th align="left">Cliente</th><th align="left">Status</th><th align="right">Total</th><th align="left">Sync</th><th /></tr></thead>
-        <tbody>
-          {orders.map((o) => (
-            <tr key={o.id} style={styles.row}>
-              <td>{o.number}</td><td>{customerName(o.customer_id)}</td><td>{o.status}</td><td align="right">{money(o.total_cents)}</td><td><small>[{o.sync_status}]</small></td>
-              <td><button style={styles.secondary} onClick={() => setSelectedId(o.id === selectedId ? null : o.id)}>{o.id === selectedId ? "Fechar" : "Detalhes"}</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {selected && <WorkOrderDetail key={selected.id} db={db} ctx={ctx} order={selected} onChanged={() => { void refresh(); onChanged(); }} />}
+
+      <div className="card">
+        <div className="card-head"><h3>Ordens</h3><span className="badge badge-mute">{orders.length}</span></div>
+        <ErrorLine>{error}</ErrorLine>
+        {orders.length === 0 ? (
+          <EmptyState title="Nenhuma OS aberta" hint="Abra a primeira ordem de serviço acima." />
+        ) : (
+          <div className="table-wrap">
+            <table className="tbl">
+              <thead><tr><th>Número</th><th>Cliente</th><th>Status</th><th className="t-right">Total</th><th>Sync</th><th /></tr></thead>
+              <tbody>
+                {orders.map((o) => (
+                  <tr key={o.id} style={o.id === selectedId ? { background: "var(--accent-wash)" } : undefined}>
+                    <td className="t-strong num">{o.number}</td>
+                    <td className="muted">{customerName(o.customer_id)}</td>
+                    <td><StatusBadge status={o.status} /></td>
+                    <td className="t-right num t-strong">{money(o.total_cents)}</td>
+                    <td><SyncBadge status={o.sync_status} /></td>
+                    <td><div className="cell-actions"><button className="btn btn-ghost btn-sm" onClick={() => setSelectedId(o.id === selectedId ? null : o.id)}>{o.id === selectedId ? "Fechar" : "Detalhes"}</button></div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {selected && <WorkOrderDetail key={selected.id} db={db} ctx={ctx} order={selected} customerName={customerName(selected.customer_id)} onChanged={() => { void refresh(); onChanged(); }} />}
     </>
   );
 }
 
-function WorkOrderDetail({ db, ctx, order, onChanged }: { db: LocalDbExecutor; ctx: PageContext; order: LocalWorkOrderRow; onChanged: () => void }) {
+function WorkOrderDetail({ db, ctx, order, customerName, onChanged }: { db: LocalDbExecutor; ctx: PageContext; order: LocalWorkOrderRow; customerName: string; onChanged: () => void }) {
   const [history, setHistory] = useState<LocalWorkOrderHistoryRow[]>([]);
   const [checklists, setChecklists] = useState<Awaited<ReturnType<typeof listLocalChecklistEntries>>>([]);
   const [media, setMedia] = useState<LocalMediaRow[]>([]);
@@ -94,59 +122,126 @@ function WorkOrderDetail({ db, ctx, order, onChanged }: { db: LocalDbExecutor; c
   useEffect(() => { refresh().catch((e: unknown) => setError(errorMessage(e))); }, [refresh]);
 
   const act = (fn: () => Promise<unknown>) => fn().then(() => { setError(null); return refresh(); }).then(onChanged).catch((e: unknown) => setError(errorMessage(e)));
+  const currentIndex = rail.indexOf(order.status as (typeof rail)[number]);
 
   return (
-    <section style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 16, marginTop: 16 }}>
-      <h3>{order.number} — {order.status}</h3>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
-      <p>
-        {workOrderTransitions[order.status].map((to) => (
-          <button key={to} style={{ ...styles.secondary, marginRight: 8 }} onClick={() => void act(() => changeLocalWorkOrderStatus(db, { organizationId: ctx.organizationId, workOrderId: order.id, to, userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
-            → {to}
-          </button>
-        ))}
-      </p>
-      {reopenableWorkOrderStatuses.includes(order.status) && (
-        <div style={{ display: "flex", gap: 8, background: "#fef2f2", padding: 8, borderRadius: 4 }}>
-          <input style={{ ...styles.input, minWidth: 280 }} placeholder="Motivo da reabertura (obrigatório)" value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
-          <button style={styles.secondary} onClick={() => void act(async () => { await reopenLocalWorkOrder(db, { organizationId: ctx.organizationId, workOrderId: order.id, userId: ctx.userId, reason: reopenReason }, { deviceId: ctx.deviceId }); setReopenReason(""); })}>
-            Reabrir OS
-          </button>
+    <section className="card mt anim-pop">
+      <div className="card-head">
+        <div className="row">
+          <IconWrench size={16} />
+          <h3>{order.number}</h3>
+          <span className="mute-2">·</span>
+          <span className="muted">{customerName}</span>
+          <StatusBadge status={order.status} />
         </div>
-      )}
-      <h4>Consumir peça</h4>
-      <div style={{ display: "flex", gap: 8 }}>
-        <select style={styles.input} value={consume.productId} onChange={(e) => setConsume({ ...consume, productId: e.target.value })}>
-          <option value="">Produto…</option>
-          {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
-        </select>
-        <input style={{ ...styles.input, width: 90 }} value={consume.quantity} onChange={(e) => setConsume({ ...consume, quantity: e.target.value })} />
-        <button style={styles.secondary} disabled={!consume.productId} onClick={() => void act(() => consumeLocalStockForWorkOrder(db, { organizationId: ctx.organizationId, productId: consume.productId, workOrderId: order.id, quantityThousandths: parseThousandths(consume.quantity), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
-          Consumir
-        </button>
+        <span className="num t-strong" style={{ fontSize: 17 }}>{money(order.total_cents)}</span>
       </div>
-      <h4>Fotos</h4>
-      <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => { const file = e.target.files?.[0]; if (file) void act(() => saveLocalFile(db, { organizationId: ctx.organizationId, entityType: "WorkOrder", entityId: order.id, category: "ENTRADA", userId: ctx.userId, file }, { deviceId: ctx.deviceId })); }} />
-      <ul>{media.map((m) => <li key={m.id}><small>{m.original_name} [{m.upload_status}]</small></li>)}</ul>
-      <h4>Checklist de entrada ({checklists.length} registrado{checklists.length === 1 ? "" : "s"})</h4>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4, maxWidth: 720 }}>
-        {checklistKeys.map((key) => (
-          <label key={key} style={{ display: "flex", gap: 4, alignItems: "center" }}>
-            <span style={{ width: 110 }}>{key}</span>
-            <select style={styles.input} value={checklist[key] ?? "NA"} onChange={(e) => setChecklist({ ...checklist, [key]: e.target.value })}>
-              <option value="NA">NA</option><option value="OK">OK</option><option value="AVARIADO">AVARIADO</option>
-            </select>
-          </label>
-        ))}
+
+      <div className="card-pad col" style={{ gap: 18 }}>
+        <div className="rail">
+          {rail.map((s, i) => (
+            <span key={s} className="row" style={{ gap: 5 }}>
+              <span className={`rail-step ${order.status === s ? "is-now" : currentIndex > i ? "is-done" : ""}`}>{s}</span>
+              {i < rail.length - 1 && <span className="rail-sep">→</span>}
+            </span>
+          ))}
+        </div>
+
+        <ErrorLine>{error}</ErrorLine>
+
+        <div>
+          <h4 className="mb">Mover status</h4>
+          <div className="btn-row">
+            {workOrderTransitions[order.status].length === 0 && <span className="mute-2" style={{ fontSize: 12.5 }}>Estado final — sem transições disponíveis.</span>}
+            {workOrderTransitions[order.status].map((to) => (
+              <button key={to} className={`btn ${to === "CANCELED" ? "btn-danger" : "btn-ghost"} btn-sm`} onClick={() => void act(() => changeLocalWorkOrderStatus(db, { organizationId: ctx.organizationId, workOrderId: order.id, to, userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
+                → {to}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {reopenableWorkOrderStatuses.includes(order.status) && (
+          <div className="panel panel-danger">
+            <h4 className="mb" style={{ color: "var(--danger)" }}>Reabertura auditada</h4>
+            <div className="form-bar">
+              <input className="input input-grow" placeholder="Motivo da reabertura (obrigatório)" value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
+              <button className="btn btn-danger" onClick={() => void act(async () => { await reopenLocalWorkOrder(db, { organizationId: ctx.organizationId, workOrderId: order.id, userId: ctx.userId, reason: reopenReason }, { deviceId: ctx.deviceId }); setReopenReason(""); })}>
+                <IconRotate size={14} /> Reabrir OS
+              </button>
+            </div>
+            <p className="mute-2" style={{ fontSize: 11.5, marginTop: 7 }}>OS finalizada só muda com motivo registrado — fica no histórico e na auditoria.</p>
+          </div>
+        )}
+
+        <div className="grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
+          <div className="panel col">
+            <h4>Consumir peça do estoque</h4>
+            <div className="form-bar">
+              <select className="select input-grow" value={consume.productId} onChange={(e) => setConsume({ ...consume, productId: e.target.value })}>
+                <option value="">Produto…</option>
+                {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
+              </select>
+              <input className="input input-w-sm" value={consume.quantity} onChange={(e) => setConsume({ ...consume, quantity: e.target.value })} />
+              <button className="btn btn-ghost" disabled={!consume.productId} onClick={() => void act(() => consumeLocalStockForWorkOrder(db, { organizationId: ctx.organizationId, productId: consume.productId, workOrderId: order.id, quantityThousandths: parseThousandths(consume.quantity), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
+                Consumir
+              </button>
+            </div>
+          </div>
+
+          <div className="panel col">
+            <h4>Fotos e anexos</h4>
+            <label className="file-drop row">
+              <IconCamera size={16} />
+              <span>Anexar foto da moto (fica no computador e sobe depois)</span>
+              <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" style={{ display: "none" }}
+                onChange={(e) => { const file = e.target.files?.[0]; if (file) void act(() => saveLocalFile(db, { organizationId: ctx.organizationId, entityType: "WorkOrder", entityId: order.id, category: "ENTRADA", userId: ctx.userId, file }, { deviceId: ctx.deviceId })); }} />
+            </label>
+            {media.length === 0 ? <span className="mute-2" style={{ fontSize: 12 }}>Nenhum anexo.</span> : (
+              <div className="row">
+                {media.map((m) => (
+                  <span key={m.id} className={`badge ${m.upload_status === "UPLOADED" ? "badge-ok" : m.upload_status === "ERROR" ? "badge-error" : "badge-pending"}`}>{m.original_name}</span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="panel col">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h4>Checklist de entrada</h4>
+            <span className="badge badge-mute">{checklists.length} registrado{checklists.length === 1 ? "" : "s"}</span>
+          </div>
+          <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+            {checklistKeys.map((key) => (
+              <label key={key} className="row" style={{ gap: 7, flexWrap: "nowrap" }}>
+                <span className="mute-2" style={{ fontSize: 11.5, width: 92, textTransform: "capitalize" }}>{key}</span>
+                <select className="select" style={{ flex: 1 }} value={checklist[key] ?? "NA"} onChange={(e) => setChecklist({ ...checklist, [key]: e.target.value })}>
+                  <option value="NA">NA</option><option value="OK">OK</option><option value="AVARIADO">Avariado</option>
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className="form-bar">
+            <input className="input input-grow" placeholder="Assinado por (nome do cliente)" value={signedName} onChange={(e) => setSignedName(e.target.value)} />
+            <button className="btn btn-primary" onClick={() => void act(() => createLocalChecklistEntry(db, { organizationId: ctx.organizationId, workOrderId: order.id, userId: ctx.userId, payload: Object.fromEntries(checklistKeys.map((k) => [k, checklist[k] ?? "NA"])), signedName: signedName.trim() || null }, { deviceId: ctx.deviceId }))}>
+              <IconCheck size={15} /> Registrar checklist
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <h4 className="mb">Histórico</h4>
+          <ul className="timeline">
+            {[...history].reverse().map((h) => (
+              <li key={h.id}>
+                <div className="timeline-time">{new Date(h.created_at).toLocaleString("pt-BR")}</div>
+                <div className="timeline-text">{h.from_status ?? "abertura"} <span className="mute-2">→</span> <strong>{h.to_status}</strong>{h.note ? ` · ${h.note}` : ""}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
-      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <input style={styles.input} placeholder="Assinado por" value={signedName} onChange={(e) => setSignedName(e.target.value)} />
-        <button style={styles.secondary} onClick={() => void act(() => createLocalChecklistEntry(db, { organizationId: ctx.organizationId, workOrderId: order.id, userId: ctx.userId, payload: Object.fromEntries(checklistKeys.map((k) => [k, checklist[k] ?? "NA"])), signedName: signedName.trim() || null }, { deviceId: ctx.deviceId }))}>
-          Registrar checklist
-        </button>
-      </div>
-      <h4>Histórico</h4>
-      <ul>{history.map((h) => <li key={h.id}><small>{new Date(h.created_at).toLocaleString()} — {h.from_status ?? "•"} → {h.to_status}{h.note ? ` (${h.note})` : ""}</small></li>)}</ul>
     </section>
   );
 }

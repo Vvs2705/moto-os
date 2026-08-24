@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  closeLocalCash, createLocalCashMovement, getLocalCashExpectedCents, getOpenLocalCashSession, openLocalCash,
-  cashMovementTypes, type CashMovementTypeValue, type LocalCashSessionRow, type LocalDbExecutor,
+  cashMovementTypes, closeLocalCash, createLocalCashMovement, getLocalCashExpectedCents, getOpenLocalCashSession, openLocalCash,
+  type CashMovementTypeValue, type LocalCashSessionRow, type LocalDbExecutor,
 } from "../../../../packages/database-local/src";
-import { errorMessage, money, parseCents, styles, type PageContext } from "../ui";
+import { IconCash, IconCheck, IconPlus } from "../icons";
+import { EmptyState, ErrorLine, PageHead, errorMessage, money, parseCents, type PageContext } from "../ui";
+
+type MovementRow = { id: string; type: string; description: string; amount_cents: number; created_at: string };
 
 export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [session, setSession] = useState<LocalCashSessionRow | null>(null);
   const [expected, setExpected] = useState(0);
-  const [movements, setMovements] = useState<Array<{ id: string; type: string; description: string; amount_cents: number; created_at: string }>>([]);
+  const [movements, setMovements] = useState<MovementRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState("");
   const [movement, setMovement] = useState({ type: "SALE" as CashMovementTypeValue, description: "", amount: "" });
@@ -19,7 +22,7 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
     setSession(open);
     if (open) {
       setExpected(await getLocalCashExpectedCents(db, ctx.organizationId, open.id));
-      setMovements(await db.select("SELECT id, type, description, amount_cents, created_at FROM cash_movements WHERE cash_session_id = ? ORDER BY created_at, rowid", [open.id]));
+      setMovements(await db.select<MovementRow>("SELECT id, type, description, amount_cents, created_at FROM cash_movements WHERE cash_session_id = ? ORDER BY created_at DESC, rowid DESC", [open.id]));
     } else {
       setMovements([]);
     }
@@ -28,38 +31,95 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
 
   const act = (fn: () => Promise<unknown>) => fn().then(() => { setError(null); return refresh(); }).then(onChanged).catch((e: unknown) => setError(errorMessage(e)));
 
+  const inflow = movements.filter((m) => m.amount_cents > 0).reduce((s, m) => s + m.amount_cents, 0);
+  const outflow = movements.filter((m) => m.amount_cents < 0).reduce((s, m) => s - m.amount_cents, 0);
+  let difference: number | null = null;
+  try { difference = counted.trim() ? parseCents(counted) - expected : null; } catch { difference = null; }
+
   return (
     <>
-      <h2>Caixa</h2>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
+      <PageHead title="Caixa" subtitle="Caixa fechado não recebe lançamentos — correção só por movimento compensatório" />
+
       {!session ? (
-        <div style={{ display: "flex", gap: 8 }}>
-          <input style={styles.input} placeholder="Fundo de troco (R$)" value={opening} onChange={(e) => setOpening(e.target.value)} />
-          <button style={styles.button} onClick={() => void act(() => openLocalCash(db, { organizationId: ctx.organizationId, openingAmountCents: parseCents(opening || "0"), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>Abrir caixa</button>
+        <div className="card card-pad col" style={{ maxWidth: 460 }}>
+          <div className="row"><IconCash size={18} /><h3>Abrir o caixa do dia</h3></div>
+          <p className="mute-2" style={{ fontSize: 12.5 }}>Informe o fundo de troco para começar a registrar entradas e saídas.</p>
+          <div className="form-bar">
+            <input className="input input-w-md" placeholder="Fundo de troco (R$)" value={opening} onChange={(e) => setOpening(e.target.value)} />
+            <button className="btn btn-primary" onClick={() => void act(() => openLocalCash(db, { organizationId: ctx.organizationId, openingAmountCents: parseCents(opening || "0"), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
+              <IconPlus size={15} /> Abrir caixa
+            </button>
+          </div>
+          <ErrorLine>{error}</ErrorLine>
         </div>
       ) : (
         <>
-          <p>Aberto em {new Date(session.opened_at).toLocaleString()} — abertura {money(session.opening_amount_cents)} — <strong>esperado em caixa: {money(expected)}</strong></p>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-            <select style={styles.input} value={movement.type} onChange={(e) => setMovement({ ...movement, type: e.target.value as CashMovementTypeValue })}>
-              {cashMovementTypes.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-            <input style={{ ...styles.input, minWidth: 200 }} placeholder="Descrição" value={movement.description} onChange={(e) => setMovement({ ...movement, description: e.target.value })} />
-            <input style={styles.input} placeholder="Valor (R$, negativo = saída)" value={movement.amount} onChange={(e) => setMovement({ ...movement, amount: e.target.value })} />
-            <button style={styles.secondary} onClick={() => void act(async () => { await createLocalCashMovement(db, { organizationId: ctx.organizationId, type: movement.type, description: movement.description.trim(), amountCents: parseCents(movement.amount), userId: ctx.userId }, { deviceId: ctx.deviceId }); setMovement({ ...movement, description: "", amount: "" }); })}>Lançar</button>
+          <div className="grid grid-auto stagger mb">
+            <div className="card card-pad kpi"><span className="kpi-label">Abertura</span><span className="kpi-value num">{money(session.opening_amount_cents)}</span><span className="kpi-foot">{new Date(session.opened_at).toLocaleString("pt-BR")}</span></div>
+            <div className="card card-pad kpi"><span className="kpi-label">Entradas</span><span className="kpi-value is-ok num">{money(inflow)}</span><span className="kpi-foot">{movements.filter((m) => m.amount_cents > 0).length} lançamento(s)</span></div>
+            <div className="card card-pad kpi"><span className="kpi-label">Saídas</span><span className="kpi-value is-danger num">{money(outflow)}</span><span className="kpi-foot">{movements.filter((m) => m.amount_cents < 0).length} lançamento(s)</span></div>
+            <div className="card card-pad kpi"><span className="kpi-label">Esperado em caixa</span><span className="kpi-value is-accent num">{money(expected)}</span><span className="kpi-foot">abertura + entradas − saídas</span></div>
           </div>
-          <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-            <input style={styles.input} placeholder="Valor contado (R$)" value={counted} onChange={(e) => setCounted(e.target.value)} />
-            <button style={styles.button} onClick={() => void act(() => closeLocalCash(db, { organizationId: ctx.organizationId, closingCountedCents: parseCents(counted || "0"), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>Fechar caixa</button>
+
+          <div className="grid mb" style={{ gridTemplateColumns: "1fr 1fr" }}>
+            <div className="card card-pad col">
+              <h4>Novo lançamento</h4>
+              <div className="form-bar">
+                <select className="select input-w-md" value={movement.type} onChange={(e) => setMovement({ ...movement, type: e.target.value as CashMovementTypeValue })}>
+                  {cashMovementTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+                <input className="input input-grow" placeholder="Descrição" value={movement.description} onChange={(e) => setMovement({ ...movement, description: e.target.value })} />
+              </div>
+              <div className="form-bar">
+                <input className="input input-w-md" placeholder="Valor (R$) — negativo = saída" value={movement.amount} onChange={(e) => setMovement({ ...movement, amount: e.target.value })} />
+                <button className="btn btn-ghost" onClick={() => void act(async () => { await createLocalCashMovement(db, { organizationId: ctx.organizationId, type: movement.type, description: movement.description.trim(), amountCents: parseCents(movement.amount), userId: ctx.userId }, { deviceId: ctx.deviceId }); setMovement({ ...movement, description: "", amount: "" }); })}>
+                  Lançar
+                </button>
+              </div>
+            </div>
+
+            <div className="card card-pad col panel-accent">
+              <h4>Fechamento</h4>
+              <div className="form-bar">
+                <input className="input input-w-md" placeholder="Valor contado (R$)" value={counted} onChange={(e) => setCounted(e.target.value)} />
+                <button className="btn btn-primary" onClick={() => void act(() => closeLocalCash(db, { organizationId: ctx.organizationId, closingCountedCents: parseCents(counted || "0"), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
+                  <IconCheck size={15} /> Fechar caixa
+                </button>
+              </div>
+              {difference !== null && (
+                <p className="row" style={{ fontSize: 13 }}>
+                  Diferença:&nbsp;
+                  <strong className="num" style={{ color: difference === 0 ? "var(--ok)" : Math.abs(difference) < 500 ? "var(--warn)" : "var(--danger)" }}>{money(difference)}</strong>
+                  {difference === 0 && <span className="badge badge-ok">confere</span>}
+                </p>
+              )}
+            </div>
           </div>
-          <table style={styles.table}>
-            <thead><tr><th align="left">Hora</th><th align="left">Tipo</th><th align="left">Descrição</th><th align="right">Valor</th></tr></thead>
-            <tbody>
-              {movements.map((m) => (
-                <tr key={m.id} style={styles.row}><td>{new Date(m.created_at).toLocaleTimeString()}</td><td>{m.type}</td><td>{m.description}</td><td align="right">{money(m.amount_cents)}</td></tr>
-              ))}
-            </tbody>
-          </table>
+
+          <ErrorLine>{error}</ErrorLine>
+
+          <div className="card">
+            <div className="card-head"><h3>Movimentos do caixa</h3><span className="badge badge-mute">{movements.length}</span></div>
+            {movements.length === 0 ? (
+              <EmptyState title="Nenhum lançamento ainda" hint="Registre vendas, recebimentos e sangrias acima." />
+            ) : (
+              <div className="table-wrap">
+                <table className="tbl">
+                  <thead><tr><th>Hora</th><th>Tipo</th><th>Descrição</th><th className="t-right">Valor</th></tr></thead>
+                  <tbody>
+                    {movements.map((m) => (
+                      <tr key={m.id}>
+                        <td className="num mute-2">{new Date(m.created_at).toLocaleTimeString("pt-BR")}</td>
+                        <td><span className="badge badge-mute">{m.type}</span></td>
+                        <td>{m.description}</td>
+                        <td className="t-right num t-strong" style={{ color: m.amount_cents < 0 ? "var(--danger)" : "var(--ok)" }}>{money(m.amount_cents)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </>
       )}
     </>

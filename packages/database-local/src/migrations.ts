@@ -348,4 +348,10 @@ CREATE TABLE IF NOT EXISTS sync_conflicts (
 );
 CREATE INDEX IF NOT EXISTS idx_sync_conflicts_open ON sync_conflicts (organization_id, status, created_at);`,
   },
+  {
+    version: 5,
+    name: "tx-guard",
+    // Usado por escritas otimistas: inserir 0 viola o CHECK e ABORTA a transação inteira.
+    sql: `CREATE TABLE IF NOT EXISTS _tx_guard (ok INTEGER NOT NULL CHECK (ok = 1));`,
+  },
 ];

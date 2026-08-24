@@ -3,7 +3,8 @@ import {
   addLocalQuoteVersion, approveLocalQuote, createLocalQuote, listLocalCustomers, listLocalProducts, listLocalQuoteItems, listLocalQuotes, listLocalVehicles,
   type LocalCustomerRow, type LocalDbExecutor, type LocalProductRow, type LocalQuoteItemInput, type LocalQuoteRow, type LocalVehicleRow,
 } from "../../../../packages/database-local/src";
-import { errorMessage, money, parseCents, parseThousandths, styles, type PageContext } from "../ui";
+import { IconCheck, IconEdit, IconPlus, IconX } from "../icons";
+import { EmptyState, ErrorLine, PageHead, StatusBadge, SyncBadge, centsToInput, errorMessage, money, parseCents, parseThousandths, type PageContext } from "../ui";
 
 type DraftItem = { type: LocalQuoteItemInput["type"]; description: string; productId: string; quantity: string; unitPrice: string };
 const emptyItem: DraftItem = { type: "SERVICE", description: "", productId: "", quantity: "1", unitPrice: "" };
@@ -36,12 +37,16 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
         if (product) {
           next.description = product.name;
           next.type = "PART";
-          next.unitPrice = (product.price_cents / 100).toFixed(2).replace(".", ",");
+          next.unitPrice = centsToInput(product.price_cents);
         }
       }
       return next;
     }));
   }
+
+  const draftTotal = items.reduce((sum, i) => {
+    try { return sum + Math.round((parseThousandths(i.quantity) * parseCents(i.unitPrice)) / 1000); } catch { return sum; }
+  }, 0);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -76,67 +81,101 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
     }
   }
 
+  async function startRevision(q: LocalQuoteRow) {
+    setRevisingQuoteId(q.id);
+    const rows = await listLocalQuoteItems(db, ctx.organizationId, q.id, q.current_version);
+    setItems(rows.map((r) => ({ type: r.type as DraftItem["type"], description: r.description, productId: r.product_id ?? "", quantity: String(r.quantity_thousandths / 1000), unitPrice: centsToInput(r.unit_price_cents) })));
+  }
+
   const customerName = (id: string) => customers.find((c) => c.id === id)?.name ?? id.slice(0, 8);
+  const revising = quotes.find((q) => q.id === revisingQuoteId);
 
   return (
     <>
-      <h2>Orçamentos</h2>
-      <form onSubmit={submit} style={{ display: "grid", gap: 8, marginBottom: 16 }}>
-        {revisingQuoteId && (
-          <p style={{ background: "#fef9c3", padding: 8, borderRadius: 4 }}>
-            Editando o orçamento {quotes.find((q) => q.id === revisingQuoteId)?.number}: os itens abaixo criarão uma NOVA versão.
-            <button type="button" style={{ ...styles.secondary, marginLeft: 8 }} onClick={() => setRevisingQuoteId(null)}>Cancelar revisão</button>
-          </p>
-        )}
-        <div style={{ display: revisingQuoteId ? "none" : "flex", gap: 8 }}>
-          <select style={styles.input} required={!revisingQuoteId} value={customerId} onChange={(e) => { setCustomerId(e.target.value); setVehicleId(""); }}>
-            <option value="">Cliente…</option>
-            {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-          <select style={styles.input} required={!revisingQuoteId} value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
-            <option value="">Moto…</option>
-            {vehicles.filter((v) => v.customer_id === customerId).map((v) => <option key={v.id} value={v.id}>{v.brand} {v.model} {v.plate ?? ""}</option>)}
-          </select>
-        </div>
-        {items.map((item, i) => (
-          <div key={i} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <select style={styles.input} value={item.type} onChange={(e) => updateItem(i, { type: e.target.value as DraftItem["type"] })}>
-              <option value="SERVICE">Serviço</option><option value="PART">Peça</option><option value="SUPPLY">Insumo</option>
-            </select>
-            <select style={styles.input} value={item.productId} onChange={(e) => updateItem(i, { productId: e.target.value })}>
-              <option value="">(sem produto)</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
-            </select>
-            <input style={styles.input} placeholder="Descrição" value={item.description} onChange={(e) => updateItem(i, { description: e.target.value })} />
-            <input style={{ ...styles.input, width: 80 }} placeholder="Qtd" value={item.quantity} onChange={(e) => updateItem(i, { quantity: e.target.value })} />
-            <input style={{ ...styles.input, width: 110 }} placeholder="Preço (R$)" value={item.unitPrice} onChange={(e) => updateItem(i, { unitPrice: e.target.value })} />
+      <PageHead title="Orçamentos" subtitle="Editar um orçamento não aprovado cria uma nova versão — a anterior fica imutável" />
+
+      <form className={`card card-pad col mb ${revising ? "panel-accent" : ""}`} onSubmit={submit}>
+        {revising ? (
+          <div className="row panel panel-warn" style={{ justifyContent: "space-between" }}>
+            <span><IconEdit size={14} /> Revisando <strong>{revising.number}</strong> — os itens abaixo criarão a <strong>versão {revising.current_version + 1}</strong>.</span>
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => { setRevisingQuoteId(null); setItems([{ ...emptyItem }]); }}><IconX size={13} /> Cancelar revisão</button>
           </div>
-        ))}
-        <div style={{ display: "flex", gap: 8 }}>
-          <button style={styles.secondary} type="button" onClick={() => setItems([...items, { ...emptyItem }])}>+ Item</button>
-          <button style={styles.button} type="submit">{revisingQuoteId ? "Salvar nova versão" : "Criar orçamento"}</button>
-        </div>
-      </form>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
-      <table style={styles.table}>
-        <thead><tr><th align="left">Número</th><th align="left">Cliente</th><th align="left">Status</th><th align="right">Total</th><th align="left">Sync</th><th /></tr></thead>
-        <tbody>
-          {quotes.map((q) => (
-            <tr key={q.id} style={styles.row}>
-              <td>{q.number}</td><td>{customerName(q.customer_id)}</td><td>{q.status}{q.approved_version ? ` (v${q.approved_version})` : ""}</td>
-              <td align="right">{money(q.total_cents)}</td><td><small>[{q.sync_status}]</small></td>
-              <td style={{ display: "flex", gap: 6 }}>
-                {(q.status === "DRAFT" || q.status === "SENT") && (
-                  <>
-                    <button style={styles.secondary} onClick={() => void approve(q.id)}>Aprovar (presencial)</button>
-                    <button style={styles.secondary} onClick={() => { setRevisingQuoteId(q.id); void listLocalQuoteItems(db, ctx.organizationId, q.id, q.current_version).then((rows) => setItems(rows.map((r) => ({ type: r.type as DraftItem["type"], description: r.description, productId: r.product_id ?? "", quantity: String(r.quantity_thousandths / 1000), unitPrice: (r.unit_price_cents / 100).toFixed(2).replace(".", ",") })))); }}>Revisar (v{q.current_version + 1})</button>
-                  </>
-                )}
-              </td>
-            </tr>
+        ) : (
+          <div className="form-bar">
+            <select className="select input-grow" required value={customerId} onChange={(e) => { setCustomerId(e.target.value); setVehicleId(""); }}>
+              <option value="">Cliente…</option>
+              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <select className="select input-grow" required value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
+              <option value="">Moto…</option>
+              {vehicles.filter((v) => v.customer_id === customerId).map((v) => <option key={v.id} value={v.id}>{v.brand} {v.model} {v.plate ?? ""}</option>)}
+            </select>
+          </div>
+        )}
+
+        <div className="col" style={{ gap: 7 }}>
+          {items.map((item, i) => (
+            <div key={i} className="form-bar">
+              <select className="select input-w-md" value={item.type} onChange={(e) => updateItem(i, { type: e.target.value as DraftItem["type"] })}>
+                <option value="SERVICE">Serviço</option><option value="PART">Peça</option><option value="SUPPLY">Insumo</option>
+              </select>
+              <select className="select input-w-md" value={item.productId} onChange={(e) => updateItem(i, { productId: e.target.value })}>
+                <option value="">(sem produto)</option>
+                {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
+              </select>
+              <input className="input input-grow" placeholder="Descrição do item" value={item.description} onChange={(e) => updateItem(i, { description: e.target.value })} />
+              <input className="input input-w-sm" placeholder="Qtd" value={item.quantity} onChange={(e) => updateItem(i, { quantity: e.target.value })} />
+              <input className="input input-w-md" placeholder="Preço (R$)" value={item.unitPrice} onChange={(e) => updateItem(i, { unitPrice: e.target.value })} />
+              {items.length > 1 && <button type="button" className="btn btn-quiet btn-sm" onClick={() => setItems(items.filter((_, j) => j !== i))}><IconX size={13} /></button>}
+            </div>
           ))}
-        </tbody>
-      </table>
+        </div>
+
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <button className="btn btn-ghost" type="button" onClick={() => setItems([...items, { ...emptyItem }])}><IconPlus size={15} /> Item</button>
+          <div className="row">
+            <span className="mute-2" style={{ fontSize: 12 }}>Total do orçamento</span>
+            <strong className="num" style={{ fontSize: 19, color: "var(--accent)" }}>{money(draftTotal)}</strong>
+            <button className="btn btn-primary" type="submit">{revising ? "Salvar nova versão" : "Criar orçamento"}</button>
+          </div>
+        </div>
+        <ErrorLine>{error}</ErrorLine>
+      </form>
+
+      <div className="card">
+        <div className="card-head"><h3>Emitidos</h3><span className="badge badge-mute">{quotes.length}</span></div>
+        {quotes.length === 0 ? (
+          <EmptyState title="Nenhum orçamento" hint="Monte o primeiro orçamento acima — funciona sem internet." />
+        ) : (
+          <div className="table-wrap">
+            <table className="tbl">
+              <thead><tr><th>Número</th><th>Cliente</th><th>Status</th><th>Versão</th><th className="t-right">Total</th><th>Sync</th><th /></tr></thead>
+              <tbody>
+                {quotes.map((q) => (
+                  <tr key={q.id}>
+                    <td className="t-strong num">{q.number}</td>
+                    <td className="muted">{customerName(q.customer_id)}</td>
+                    <td><StatusBadge status={q.status} /></td>
+                    <td className="num mute-2">v{q.current_version}{q.approved_version ? ` · aprovada v${q.approved_version}` : ""}</td>
+                    <td className="t-right num t-strong">{money(q.total_cents)}</td>
+                    <td><SyncBadge status={q.sync_status} /></td>
+                    <td>
+                      <div className="cell-actions">
+                        {(q.status === "DRAFT" || q.status === "SENT") && (
+                          <>
+                            <button className="btn btn-quiet btn-sm" onClick={() => void startRevision(q)}><IconEdit size={13} /> Revisar (v{q.current_version + 1})</button>
+                            <button className="btn btn-primary btn-sm" onClick={() => void approve(q.id)}><IconCheck size={13} /> Aprovar (presencial)</button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </>
   );
 }

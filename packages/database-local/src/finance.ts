@@ -1,3 +1,4 @@
+import { guardChanged } from "./transaction";
 import { auditInsert } from "./audit";
 import type { LocalDbExecutor } from "./bootstrap";
 import { buildOutboxEvent, insertWithOutbox, outboxInsert, runStatements, type LocalWriteContext } from "./entity-write";
@@ -111,6 +112,7 @@ export async function receiveLocalPayment(db: LocalDbExecutor, input: ReceivePay
       sql: "UPDATE financial_accounts SET status = 'PAID', paid_at = ?, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?",
       params: [now, now, input.accountId, input.organizationId, account.version],
     },
+    guardChanged(),
     auditInsert({ organizationId: input.organizationId, userId: input.userId, action: "payment.receive", entity: "FinancialAccount", entityId: input.accountId, after: { paymentId, amountCents: input.amountCents, method: input.method } }, { deviceId: ctx.deviceId, now }),
     outboxInsert(event),
   ]);
@@ -144,6 +146,7 @@ export async function reverseLocalPayment(db: LocalDbExecutor, input: ReversePay
       sql: "UPDATE financial_accounts SET status = 'OPEN', paid_at = NULL, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?",
       params: [now, account.id, input.organizationId, account.version],
     },
+    guardChanged(),
     auditInsert({ organizationId: input.organizationId, userId: input.userId, action: "payment.reverse", entity: "FinancialAccount", entityId: account.id, before: { paymentId: payment.id }, after: { reversalId, note: input.note ?? null } }, { deviceId: ctx.deviceId, now }),
     outboxInsert(event),
   ]);

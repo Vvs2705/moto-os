@@ -1,3 +1,4 @@
+import { guardChanged } from "./transaction";
 import type { LocalDbExecutor } from "./bootstrap";
 import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext, type SqlStatement, type SqlValue } from "./entity-write";
 import { buildWorkOrderCreateStatements } from "./work-orders";
@@ -170,6 +171,7 @@ export async function addLocalQuoteVersion(db: LocalDbExecutor, input: AddQuoteV
       sql: "UPDATE quotes SET current_version = ?, total_cents = ?, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?",
       params: [quoteVersion, totalCents, nowIso, quote.id, input.organizationId, quote.version],
     },
+    guardChanged(),
     ...items.map((item) => ({
       sql: `INSERT INTO quote_items (id, organization_id, quote_id, quote_version, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, discount_cents,
               version, sync_status, device_id, created_by_device_id, created_at, updated_at)
@@ -233,6 +235,7 @@ export async function approveLocalQuote(db: LocalDbExecutor, input: ApproveQuote
             WHERE id = ? AND organization_id = ? AND version = ?`,
       params: [nowIso, input.channel, input.userId, nowIso, quote.id, input.organizationId, quote.version],
     },
+    guardChanged(),
     ...workOrder.statements,
     ...reservations.map((r) => ({
       sql: `INSERT INTO stock_reservations (id, organization_id, product_id, quote_id, quantity_thousandths, active, version, sync_status, device_id, created_by_device_id, created_at, updated_at)

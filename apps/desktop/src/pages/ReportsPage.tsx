@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { getLocalReport, type LocalDbExecutor, type LocalReport } from "../../../../packages/database-local/src";
-import { errorMessage, money, qty, styles, type PageContext } from "../ui";
+import { IconChart, IconTrend } from "../icons";
+import { EmptyState, ErrorLine, PageHead, errorMessage, money, qty, type PageContext } from "../ui";
 
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export function ReportsPage({ db, ctx }: { db: LocalDbExecutor; ctx: PageContext }) {
   const today = new Date();
@@ -21,49 +22,102 @@ export function ReportsPage({ db, ctx }: { db: LocalDbExecutor; ctx: PageContext
   }, [db, ctx.organizationId, from, to]);
   useEffect(() => { void refresh(); }, [refresh]);
 
+  const preset = (days: number) => {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - days);
+    setFrom(isoDay(start));
+    setTo(isoDay(end));
+  };
+
+  const statuses = Object.entries(report?.workOrders.byStatus ?? {}).sort((a, b) => b[1] - a[1]);
+  const maxStatus = Math.max(1, ...statuses.map(([, n]) => n));
+  const net = (report?.cash.inCents ?? 0) - (report?.cash.outCents ?? 0);
+
   return (
     <>
-      <h2>Relatórios (locais)</h2>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 16 }}>
-        <label>De <input style={styles.input} type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label>Até <input style={styles.input} type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-        <button style={styles.button} onClick={() => void refresh()}>Atualizar</button>
-      </div>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
+      <PageHead
+        title="Relatórios"
+        subtitle="Calculados direto do banco local — funcionam sem internet"
+        actions={
+          <>
+            <button className="btn btn-quiet btn-sm" onClick={() => preset(7)}>7 dias</button>
+            <button className="btn btn-quiet btn-sm" onClick={() => preset(30)}>30 dias</button>
+            <input className="input input-w-md" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <input className="input input-w-md" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            <button className="btn btn-primary" onClick={() => void refresh()}><IconChart size={15} /> Atualizar</button>
+          </>
+        }
+      />
+
+      <ErrorLine>{error}</ErrorLine>
+
       {report && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16 }}>
-          <section style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 16 }}>
-            <h3>Ordens de serviço ({report.workOrders.total})</h3>
-            <ul>{Object.entries(report.workOrders.byStatus).map(([status, n]) => <li key={status}>{status}: <strong>{n}</strong></li>)}</ul>
-            <p>Clientes novos no período: <strong>{report.customersCreated}</strong></p>
-          </section>
-          <section style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 16 }}>
-            <h3>Financeiro</h3>
-            <p>Recebido no período: <strong>{money(report.finance.receivedCents)}</strong></p>
-            <p>Estornado no período: {money(report.finance.reversedCents)}</p>
-            <p>A receber em aberto (total): <strong>{money(report.finance.openReceivableCents)}</strong></p>
-            <p>A pagar em aberto (total): {money(report.finance.openPayableCents)}</p>
-          </section>
-          <section style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 16 }}>
-            <h3>Caixa</h3>
-            <p>Sessões abertas no período: <strong>{report.cash.sessions}</strong></p>
-            <p>Entradas: <strong>{money(report.cash.inCents)}</strong></p>
-            <p>Saídas: {money(report.cash.outCents)}</p>
-          </section>
-          <section style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 16 }}>
-            <h3>Estoque abaixo do mínimo ({report.lowStock.length})</h3>
-            {report.lowStock.length === 0 ? <p>Nenhum.</p> : (
-              <table style={styles.table}>
-                <thead><tr><th align="left">SKU</th><th align="left">Produto</th><th align="right">Saldo</th><th align="right">Mínimo</th></tr></thead>
-                <tbody>
-                  {report.lowStock.map((p) => (
-                    <tr key={p.id} style={styles.row}><td>{p.sku}</td><td>{p.name}</td><td align="right" style={{ color: "crimson" }}>{qty(p.stock)}</td><td align="right">{qty(p.minStock)}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-        </div>
+        <>
+          <div className="grid grid-auto stagger mb">
+            <div className="card card-pad kpi">
+              <span className="kpi-label">Recebido no período</span>
+              <span className="kpi-value is-ok num">{money(report.finance.receivedCents)}</span>
+              <span className="kpi-foot">{report.finance.reversedCents > 0 ? `${money(report.finance.reversedCents)} estornado` : "sem estornos"}</span>
+            </div>
+            <div className="card card-pad kpi">
+              <span className="kpi-label">A receber em aberto</span>
+              <span className="kpi-value is-accent num">{money(report.finance.openReceivableCents)}</span>
+              <span className="kpi-foot">saldo total, independente do período</span>
+            </div>
+            <div className="card card-pad kpi">
+              <span className="kpi-label">Resultado de caixa</span>
+              <span className={`kpi-value num ${net >= 0 ? "is-ok" : "is-danger"}`}>{money(net)}</span>
+              <span className="kpi-foot">{report.cash.sessions} sessão(ões) · entradas {money(report.cash.inCents)}</span>
+            </div>
+            <div className="card card-pad kpi">
+              <span className="kpi-label">Ordens no período</span>
+              <span className="kpi-value">{report.workOrders.total}</span>
+              <span className="kpi-foot">{report.customersCreated} cliente(s) novo(s)</span>
+            </div>
+          </div>
+
+          <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", alignItems: "start" }}>
+            <div className="card">
+              <div className="card-head"><h3>Ordens por status</h3><IconTrend size={16} /></div>
+              <div className="card-pad col" style={{ gap: 12 }}>
+                {statuses.length === 0 ? <EmptyState title="Nenhuma OS no período" /> : statuses.map(([status, n]) => (
+                  <div key={status} className="col" style={{ gap: 5 }}>
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <span style={{ fontSize: 12.5 }}>{status}</span>
+                      <strong className="num">{n}</strong>
+                    </div>
+                    <div className="bar-track"><div className="bar-fill" style={{ width: `${(n / maxStatus) * 100}%` }} /></div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-head">
+                <h3>Estoque abaixo do mínimo</h3>
+                <span className={`badge ${report.lowStock.length > 0 ? "badge-error" : "badge-ok"}`}>{report.lowStock.length}</span>
+              </div>
+              {report.lowStock.length === 0 ? <EmptyState title="Estoque saudável" hint="Nenhum item abaixo do mínimo configurado." /> : (
+                <div className="table-wrap">
+                  <table className="tbl">
+                    <thead><tr><th>SKU</th><th>Produto</th><th className="t-right">Saldo</th><th className="t-right">Mínimo</th></tr></thead>
+                    <tbody>
+                      {report.lowStock.map((p) => (
+                        <tr key={p.id}>
+                          <td><span className="badge badge-mute">{p.sku}</span></td>
+                          <td className="t-strong">{p.name}</td>
+                          <td className="t-right num" style={{ color: "var(--danger)" }}>{qty(p.stock)}</td>
+                          <td className="t-right num muted">{qty(p.minStock)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
       )}
     </>
   );
