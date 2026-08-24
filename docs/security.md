@@ -8,4 +8,5 @@
 - CORS: apenas origens do app desktop (`http://tauri.localhost` etc. + `API_CORS_ORIGINS`), somente em `/api/v1/*`.
 - Idempotência em toda operação crítica (`device_id:event_id`); pagamentos/estoque/caixa imutáveis com compensação; auditoria gravada na mesma transação da ação (local) e por evento aplicado (nuvem).
 - Uploads: allowlist de mime, limite de tamanho, tamanho conferido contra a fila.
-- Roadmap: assinatura de binário do instalador, rate limiting nas rotas de sync, object storage na nuvem.
+- Rate limiting em `/api/v1/*`: 300 req/min por IP (10/min no login), em memória por instância (mover para store compartilhado ao escalar horizontalmente).
+- Roadmap: assinatura de binário do instalador, object storage na nuvem.

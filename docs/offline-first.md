@@ -16,7 +16,7 @@ Clientes, motos, produtos, checklist, orçamentos (criação e aprovação prese
 
 - O primeiro login no dispositivo exige internet (`POST /api/v1/auth/login`).
 - O token de dispositivo (30 dias) e o hash PBKDF2-SHA256 (210k iterações) da senha ficam no Windows Credential Manager — a senha nunca é armazenada.
-- Depois, o login offline é permitido pela janela configurável `app_settings.offline_login_days` (padrão 30 dias desde o último login online), para o mesmo usuário.
+- Depois, o login offline é permitido pela janela configurável `app_settings.offline_login_days` (padrão 30 dias desde o último login online daquele usuário). Multiusuário: cada usuário que já logou online neste computador tem sua própria credencial offline (hash por e-mail no Credential Manager); o token de dispositivo usado no sync é o do último login online.
 - Revogação: `Device.revokedAt` no servidor bloqueia o dispositivo no próximo contato online (401/403).
 
 ## Indicador permanente

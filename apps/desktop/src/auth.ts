@@ -7,7 +7,10 @@ export type StoredAuth = { session: AuthSession; apiBaseUrl: string; lastOnlineL
 
 const OFFLINE_LOGIN_DAYS_DEFAULT = 30;
 const SECRET_TOKEN = "device_token";
-const SECRET_OFFLINE = "offline_credential";
+// One offline credential per user e-mail, so any user who already logged in online on this
+// device can keep working offline (not only the last one).
+const offlineSecretKey = (email: string) => `offline_credential:${email.toLowerCase()}`;
+const userProfileKey = (email: string) => `auth_user:${email.toLowerCase()}`;
 
 // --- OS credential store (Windows Credential Manager via keyring) ---
 export const secrets = {
@@ -43,13 +46,13 @@ async function deriveHash(password: string, salt: Uint8Array) {
   return toHex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: 210_000 }, key, 256));
 }
 
-async function storeOfflineCredential(password: string) {
+async function storeOfflineCredential(email: string, password: string) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  await secrets.set(SECRET_OFFLINE, JSON.stringify({ salt: toHex(salt.buffer), hash: await deriveHash(password, salt) }));
+  await secrets.set(offlineSecretKey(email), JSON.stringify({ salt: toHex(salt.buffer), hash: await deriveHash(password, salt) }));
 }
 
-async function verifyOfflineCredential(password: string) {
-  const raw = await secrets.get(SECRET_OFFLINE);
+async function verifyOfflineCredential(email: string, password: string) {
+  const raw = await secrets.get(offlineSecretKey(email));
   if (!raw) return false;
   const { salt, hash } = JSON.parse(raw) as { salt: string; hash: string };
   return (await deriveHash(password, fromHex(salt))) === hash;
@@ -76,8 +79,9 @@ export async function loginOnline(db: LocalDbExecutor, input: { apiBaseUrl: stri
     tokenExpiresAt: new Date(now.getTime() + body.expiresInSeconds * 1000).toISOString(),
   };
   await secrets.set(SECRET_TOKEN, body.token);
-  await storeOfflineCredential(input.password);
+  await storeOfflineCredential(input.email, input.password);
   await settingSet(db, "auth", JSON.stringify(stored));
+  await settingSet(db, userProfileKey(input.email), JSON.stringify(stored));
   await settingSet(db, "organization_id", body.session.organizationId);
   await bindDeviceToOrganization(db, { deviceId: input.deviceId, organizationId: body.session.organizationId, name: `Desktop ${navigator.platform || "Windows"}`, platform: "windows", appVersion: APP_VERSION });
   return stored;
@@ -85,14 +89,15 @@ export async function loginOnline(db: LocalDbExecutor, input: { apiBaseUrl: stri
 
 // --- Offline login: allowed only within the configurable window after the last online login ---
 export async function loginOffline(db: LocalDbExecutor, input: { email: string; password: string }): Promise<StoredAuth> {
-  const stored = await loadStoredAuth(db);
-  if (!stored) throw new Error("Primeiro acesso neste computador exige internet.");
-  if (stored.email.toLowerCase() !== input.email.toLowerCase()) throw new Error("Usuário diferente do último login online; conecte à internet.");
+  const raw = await settingGet(db, userProfileKey(input.email));
+  const profile = raw ? (JSON.parse(raw) as StoredAuth) : null;
+  if (!profile) throw new Error("Primeiro acesso deste usuário neste computador exige internet.");
   const days = await getOfflineLoginDays(db);
-  const limit = new Date(stored.lastOnlineLoginAt).getTime() + days * 86_400_000;
+  const limit = new Date(profile.lastOnlineLoginAt).getTime() + days * 86_400_000;
   if (Date.now() > limit) throw new Error(`Período offline de ${days} dias expirou; conecte à internet para renovar.`);
-  if (!(await verifyOfflineCredential(input.password))) throw new Error("Credenciais inválidas.");
-  return stored;
+  if (!(await verifyOfflineCredential(input.email, input.password))) throw new Error("Credenciais inválidas.");
+  await settingSet(db, "auth", JSON.stringify(profile));
+  return profile;
 }
 
 export async function getDeviceToken() {

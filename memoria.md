@@ -765,6 +765,25 @@ cl
 - Stack 23 concluida. Commit: `feat: add basic local reports page`.
 - P0 do prompt integralmente coberto (incluindo "relatorios locais basicos").
 
+### 2026-08-23 - Stack 24: multiusuario offline + rate limiting
+
+**O que foi feito**
+
+- `apps/desktop/src/auth.ts`: credencial offline POR USUARIO — hash PBKDF2 em `offline_credential:<email>` no Credential Manager e perfil em `app_settings.auth_user:<email>`; `loginOffline` valida janela e hash do proprio usuario (nao mais so o ultimo). Token de dispositivo do sync continua sendo o do ultimo login online (documentado).
+- `middleware.ts`: rate limiting em memoria por IP em `/api/v1/*` (300/min; login 10/min) com resposta 429; ponytail: mover para store compartilhado ao escalar.
+- Seed auxiliar: usuario `mecanico@caiomotos.local` (MECHANIC) no Postgres local.
+
+**Validacao**
+
+- curl: 11a requisicao de login no minuto => 429.
+- App instalado (CDP `multiuser.mjs`): admin online -> sair -> mecanico online (TWO_ONLINE_LOGINS_OK); API derrubada + app reiniciado: admin offline OK, senha errada do mecanico rejeitada, mecanico offline OK (MULTIUSER_OFFLINE_OK).
+- `npm test -- --run`: 50; typechecks OK.
+- Aprendizado: scripts tsx fora da arvore do projeto nao resolvem node_modules — rodar de dentro do worktree.
+
+**Status**
+
+- Stack 24 concluida. Commit: `feat: per-user offline login and api rate limiting`.
+
 ## Estamos aqui
 
 Branch principal do trabalho: `phase-2-desktop-offline-foundation` (= `claude/caio-motos-mvp-resume-318084`), commit `fcead5f`, enviada ao GitHub.
@@ -796,8 +815,8 @@ Infra local de desenvolvimento nesta maquina:
 - [x] Relatorios locais basicos e edicao inline de cliente/moto/produto no desktop.
 - [ ] Versoes de orcamento alem da v1 e reabertura de OS com log (alem do P0).
 - [x] `CustomerUpdated`/`VehicleUpdated`/`ProductUpdated` com versionamento otimista (local + servidor + pull + UI inline).
-- [ ] Multiusuario no desktop (login offline por usuario alem do ultimo online).
-- [ ] Assinatura do binario + auto-update; object storage na nuvem; rate limiting nas rotas de sync.
+- [x] Multiusuario no desktop (credencial offline por usuario).
+- [ ] Assinatura do binario + auto-update; object storage na nuvem (rate limiting feito).
 - [ ] Emissao fiscal/WhatsApp/consulta de placa (dependentes de internet, fora do P0).
 
 ## Riscos conhecidos
