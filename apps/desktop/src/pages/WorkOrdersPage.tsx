@@ -9,7 +9,7 @@ import {
 } from "../../../../packages/database-local/src";
 import { saveLocalFile } from "../files";
 import { IconCamera, IconCheck, IconGrid, IconList, IconNote, IconPlus, IconPrinter, IconRotate, IconWrench } from "../icons";
-import { EmptyState, ErrorLine, PageHead, StatusBadge, SyncBadge, errorMessage, money, parseThousandths, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, PageHead, StatusBadge, SyncBadge, decimalInput, errorMessage, money, parseThousandths, type PageContext } from "../ui";
 import { Receipt, type ReceiptData } from "./Receipt";
 
 const checklistKeys = ["combustivel", "quilometragem", "chave", "retrovisores", "manetes", "carenagem", "banco", "farol", "setas", "lanterna", "pneus", "rodas", "escapamento", "placa", "riscos", "trincas"] as const;
@@ -334,7 +334,7 @@ function WorkOrderDetail({
                   <option value="">Produto…</option>
                   {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
                 </select>
-                <input className="input input-w-sm" value={consume.quantity} onChange={(e) => setConsume({ ...consume, quantity: e.target.value })} />
+                <input className="input input-w-sm" inputMode="decimal" value={consume.quantity} onChange={(e) => setConsume({ ...consume, quantity: decimalInput(e.target.value) })} />
                 <button className="btn btn-ghost" disabled={!consume.productId} onClick={() => void act(() => consumeLocalStockForWorkOrder(db, { organizationId: ctx.organizationId, productId: consume.productId, workOrderId: order.id, quantityThousandths: parseThousandths(consume.quantity), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
                   Consumir
                 </button>
@@ -391,7 +391,7 @@ function WorkOrderDetail({
                 {[...history].reverse().map((h) => (
                   <li key={h.id}>
                     <div className="timeline-time">{new Date(h.created_at).toLocaleString("pt-BR")}</div>
-                    <div className="timeline-text">{h.from_status ?? "abertura"} <span className="mute-2">→</span> <strong>{h.to_status}</strong>{h.note ? ` · ${h.note}` : ""}</div>
+                    <div className="timeline-text">{h.from_status ? statusLabel(h.from_status) : "abertura"} <span className="mute-2">→</span> <strong>{statusLabel(h.to_status)}</strong>{h.note ? ` · ${h.note}` : ""}</div>
                   </li>
                 ))}
               </ul>

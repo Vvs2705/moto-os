@@ -59,6 +59,9 @@
 }
 
 * { box-sizing: border-box; }
+/* <button> não herda cor por padrão — sem isto o texto de qualquer botão não estilizado usa o preto
+   do navegador, invisível no tema escuro (foi o bug do .os-card e do alerta do painel). */
+button { color: inherit; }
 
 html, body, #root { height: 100%; }
 

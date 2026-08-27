@@ -34,6 +34,16 @@ describe("local finance", () => {
     await expect(createLocalFinancialAccount(executor, { organizationId: "org-1", type: "PAYABLE", description: "x", amountCents: 0, dueDate: "2026-08-30", userId: "u" }, ctx)).rejects.toThrow(/Conta inválida/);
   });
 
+  it("paga uma despesa (PAYABLE) com categoria — caminho novo do controle de saída", async () => {
+    const { executor, ctx } = await setup();
+    const { accountId } = await createLocalFinancialAccount(executor, { organizationId: "org-1", type: "PAYABLE", description: "Comissão / mão de obra — João", amountCents: 20_000, dueDate: "2026-08-30", userId: "user-1", category: "COMISSAO" }, ctx);
+    expect(await getLocalFinancialAccount(executor, "org-1", accountId)).toMatchObject({ type: "PAYABLE", category: "COMISSAO", status: "OPEN" });
+
+    const { paymentId } = await receiveLocalPayment(executor, { organizationId: "org-1", accountId, amountCents: 20_000, method: "DINHEIRO", userId: "user-1" }, ctx);
+    expect(await getLocalFinancialAccount(executor, "org-1", accountId)).toMatchObject({ status: "PAID" });
+    expect(await listLocalPayments(executor, "org-1", accountId)).toMatchObject([{ id: paymentId, amount_cents: 20_000, method: "DINHEIRO" }]);
+  });
+
   it("never deletes a payment: reversal is a compensating event that reopens the account", async () => {
     const { db, executor, ctx } = await setup();
     const { accountId } = await createLocalFinancialAccount(executor, { organizationId: "org-1", type: "RECEIVABLE", description: "OS 1", amountCents: 5_000, dueDate: "2026-08-30", userId: "user-1" }, ctx);

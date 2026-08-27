@@ -131,7 +131,7 @@ export function InventoryPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx
                         ) : (
                           <span className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
                             {money(p.price_cents)}
-                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing({ id: p.id, baseVersion: p.version, price: centsToInput(p.price_cents) })}>Editar</button>
+                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing({ id: p.id, baseVersion: p.version, price: moneyMask(String(p.price_cents / 100)) })}>Editar</button>
                           </span>
                         )}
                       </td>

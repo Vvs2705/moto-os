@@ -5,10 +5,10 @@ import {
 } from "../../../../packages/database-local/src";
 import { assertPartNatureAuthorization, isPartNature, partsRequiringAuthorization, type PartNature } from "../../../../packages/domain/src";
 import { IconCheck, IconEdit, IconPlus, IconX } from "../icons";
-import { EmptyState, ErrorLine, NatureSelect, PageHead, StatusBadge, SyncBadge, centsToInput, errorMessage, money, moneyMask, parseCents, parseThousandths, type PageContext } from "../ui";
+import { EmptyState, ErrorLine, NatureSelect, PageHead, StatusBadge, SyncBadge, centsToInput, decimalInput, errorMessage, money, moneyMask, parseCents, parseThousandths, type PageContext } from "../ui";
 
-type DraftItem = { type: LocalQuoteItemInput["type"]; description: string; productId: string; quantity: string; unitPrice: string; nature: PartNature };
-const emptyItem: DraftItem = { type: "SERVICE", description: "", productId: "", quantity: "1", unitPrice: "", nature: "NOVA_ORIGINAL" };
+type DraftItem = { id: string; type: LocalQuoteItemInput["type"]; description: string; productId: string; quantity: string; unitPrice: string; nature: PartNature };
+const newItem = (): DraftItem => ({ id: globalThis.crypto.randomUUID(), type: "SERVICE", description: "", productId: "", quantity: "1", unitPrice: "", nature: "NOVA_ORIGINAL" });
 
 export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
@@ -19,7 +19,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
   const [customerId, setCustomerId] = useState("");
   const [revisingQuoteId, setRevisingQuoteId] = useState<string | null>(null);
   const [vehicleId, setVehicleId] = useState("");
-  const [items, setItems] = useState<DraftItem[]>([{ ...emptyItem }]);
+  const [items, setItems] = useState<DraftItem[]>([newItem()]);
   // Aprovação de orçamento com peça não-original: exige autorização expressa antes de fechar (CDC art. 21/70).
   const [approving, setApproving] = useState<{ quoteId: string; authorization: string; items: LocalQuoteItemRow[] } | null>(null);
 
@@ -40,7 +40,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
         if (product) {
           next.description = product.name;
           next.type = "PART";
-          next.unitPrice = centsToInput(product.price_cents);
+          next.unitPrice = moneyMask(String(product.price_cents / 100));
           if (isPartNature(product.default_nature)) next.nature = product.default_nature;
         }
       }
@@ -66,7 +66,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
       } else {
         await createLocalQuote(db, { organizationId: ctx.organizationId, customerId, vehicleId, userId: ctx.userId, items: parsed }, { deviceId: ctx.deviceId });
       }
-      setItems([{ ...emptyItem }]);
+      setItems([newItem()]);
       setError(null);
       await refresh();
       onChanged();
@@ -111,7 +111,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
   async function startRevision(q: LocalQuoteRow) {
     setRevisingQuoteId(q.id);
     const rows = await listLocalQuoteItems(db, ctx.organizationId, q.id, q.current_version);
-    setItems(rows.map((r) => ({ type: r.type as DraftItem["type"], description: r.description, productId: r.product_id ?? "", quantity: String(r.quantity_thousandths / 1000), unitPrice: centsToInput(r.unit_price_cents), nature: isPartNature(r.nature) ? r.nature : "NOVA_ORIGINAL" })));
+    setItems(rows.map((r) => ({ id: globalThis.crypto.randomUUID(), type: r.type as DraftItem["type"], description: r.description, productId: r.product_id ?? "", quantity: String(r.quantity_thousandths / 1000), unitPrice: moneyMask(String(r.unit_price_cents / 100)), nature: isPartNature(r.nature) ? r.nature : "NOVA_ORIGINAL" })));
   }
 
   const customerName = (id: string) => customers.find((c) => c.id === id)?.name ?? id.slice(0, 8);
@@ -125,7 +125,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
         {revising ? (
           <div className="row panel panel-warn" style={{ justifyContent: "space-between" }}>
             <span><IconEdit size={14} /> Revisando <strong>{revising.number}</strong> — os itens abaixo criarão a <strong>versão {revising.current_version + 1}</strong>.</span>
-            <button type="button" className="btn btn-quiet btn-sm" onClick={() => { setRevisingQuoteId(null); setItems([{ ...emptyItem }]); }}><IconX size={13} /> Cancelar revisão</button>
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => { setRevisingQuoteId(null); setItems([newItem()]); }}><IconX size={13} /> Cancelar revisão</button>
           </div>
         ) : (
           <div className="form-bar">
@@ -142,7 +142,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
 
         <div className="col" style={{ gap: 7 }}>
           {items.map((item, i) => (
-            <div key={i} className="form-bar">
+            <div key={item.id} className="form-bar">
               <select className="select input-w-md" value={item.type} onChange={(e) => updateItem(i, { type: e.target.value as DraftItem["type"] })}>
                 <option value="SERVICE">Serviço</option><option value="PART">Peça</option><option value="SUPPLY">Insumo</option>
               </select>
@@ -151,7 +151,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
                 {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
               </select>
               <input className="input input-grow" placeholder="Descrição do item" value={item.description} onChange={(e) => updateItem(i, { description: e.target.value })} />
-              <input className="input input-w-sm" placeholder="Qtd" value={item.quantity} onChange={(e) => updateItem(i, { quantity: e.target.value })} />
+              <input className="input input-w-sm" placeholder="Qtd" value={item.quantity} onChange={(e) => updateItem(i, { quantity: decimalInput(e.target.value) })} />
               <input className="input input-w-md" placeholder="Preço (R$)" value={item.unitPrice} onChange={(e) => updateItem(i, { unitPrice: moneyMask(e.target.value) })} />
               {item.type === "PART" && <NatureSelect className="input-w-md" value={item.nature} onChange={(nature) => updateItem(i, { nature })} />}
               {items.length > 1 && <button type="button" className="btn btn-quiet btn-sm" onClick={() => setItems(items.filter((_, j) => j !== i))}><IconX size={13} /></button>}
@@ -160,7 +160,7 @@ export function QuotesPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: P
         </div>
 
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <button className="btn btn-ghost" type="button" onClick={() => setItems([...items, { ...emptyItem }])}><IconPlus size={15} /> Item</button>
+          <button className="btn btn-ghost" type="button" onClick={() => setItems([...items, newItem()])}><IconPlus size={15} /> Item</button>
           <div className="row">
             <span className="mute-2" style={{ fontSize: 12 }}>Total do orçamento</span>
             <strong className="num" style={{ fontSize: 19, color: "var(--accent)" }}>{money(draftTotal)}</strong>

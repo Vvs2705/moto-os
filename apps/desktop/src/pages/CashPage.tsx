@@ -77,7 +77,7 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
               </div>
               <div className="form-bar">
                 <input className="input input-w-md" placeholder="Valor (R$)" inputMode="decimal" value={movement.amount} onChange={(e) => setMovement({ ...movement, amount: moneyMask(e.target.value) })} />
-                <button className="btn btn-ghost" onClick={() => void act(async () => { const cents = parseCents(movement.amount); await createLocalCashMovement(db, { organizationId: ctx.organizationId, type: movement.type, description: movement.description.trim(), amountCents: movement.direction === "out" ? -Math.abs(cents) : Math.abs(cents), userId: ctx.userId }, { deviceId: ctx.deviceId }); setMovement({ ...movement, description: "", amount: "" }); })}>
+                <button className="btn btn-ghost" onClick={() => { if (!movement.amount) return; void act(async () => { const cents = parseCents(movement.amount); await createLocalCashMovement(db, { organizationId: ctx.organizationId, type: movement.type, description: movement.description.trim(), amountCents: movement.direction === "out" ? -Math.abs(cents) : Math.abs(cents), userId: ctx.userId }, { deviceId: ctx.deviceId }); setMovement({ ...movement, description: "", amount: "" }); }); }}>
                   Lançar
                 </button>
               </div>

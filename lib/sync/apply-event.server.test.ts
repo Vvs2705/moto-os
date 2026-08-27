@@ -14,13 +14,17 @@ type Call = { model: string; op: string; args: Record<string, unknown> };
 function fakeTx(responses: Record<string, unknown> = {}) {
   const calls: Call[] = [];
   const tx = new Proxy({} as Record<string, unknown>, {
-    get: (_t, model: string) =>
+    get: (_t, model: string) => {
+      // $executeRaw/$queryRaw (ex.: SELECT ... FOR UPDATE) são no-op no fake — não são operações de modelo
+      if (model === "$executeRaw" || model === "$queryRaw") return async () => 0;
+      return (
       new Proxy({} as Record<string, unknown>, {
         get: (_m, op: string) => async (args: Record<string, unknown>) => {
           calls.push({ model, op, args });
           return responses[`${model}.${op}`] ?? null;
         },
-      }),
+      }));
+    },
   }) as unknown as Tx;
   return { tx, calls, find: (model: string, op: string) => calls.find((c) => c.model === model && c.op === op) };
 }

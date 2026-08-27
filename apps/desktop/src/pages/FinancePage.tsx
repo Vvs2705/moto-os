@@ -35,8 +35,10 @@ export function FinancePage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: 
     setPayments(map);
     const [cogs] = await db.select<CogsRow>(
       `SELECT COALESCE(SUM(CAST(ABS(quantity_thousandths) AS REAL) / 1000 * unit_cost_cents), 0) AS cost_cents
-       FROM stock_movements WHERE organization_id = ? AND type IN ('WORK_ORDER_CONSUMPTION', 'POS_SALE')`,
-      [ctx.organizationId],
+       FROM stock_movements WHERE organization_id = ? AND type IN ('WORK_ORDER_CONSUMPTION', 'POS_SALE')
+         AND compensates_movement_id IS NULL
+         AND id NOT IN (SELECT compensates_movement_id FROM stock_movements WHERE organization_id = ? AND compensates_movement_id IS NOT NULL)`,
+      [ctx.organizationId, ctx.organizationId],
     );
     setPartsCost(Math.round(cogs?.cost_cents ?? 0));
   }, [db, ctx.organizationId]);

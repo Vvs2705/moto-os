@@ -427,4 +427,10 @@ ALTER TABLE part_sales ADD COLUMN parts_authorization TEXT;`,
     // saída, com mão de obra e comissão do mecânico separadas.
     sql: `ALTER TABLE financial_accounts ADD COLUMN category TEXT;`,
   },
+  {
+    version: 11,
+    name: "cash-single-open",
+    // Um caixa aberto por organização, imposto pelo banco (espelha o índice parcial do Postgres).
+    sql: `CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_one_open ON cash_sessions (organization_id) WHERE closed_at IS NULL AND deleted_at IS NULL;`,
+  },
 ];

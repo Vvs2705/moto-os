@@ -209,6 +209,9 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     // a venda avulsa também vira ledger: um movimento negativo por item, mais o financeiro
     for (const i of p.items) {
       await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
+      // serializa por produto: sem o lock, dois balcões vendendo a última peça somam só o commitado
+      // (READ COMMITTED) e ambos passam na guarda de saldo → estoque negativo.
+      await tx.$executeRaw`SELECT 1 FROM "Product" WHERE id = ${i.productId} AND "organizationId" = ${ctx.organizationId} FOR UPDATE`;
       await tx.stockMovement.create({ data: { id: i.movementId, organizationId: ctx.organizationId, productId: i.productId, type: "POS_SALE", quantity: thousandths(-i.quantityThousandths), unitCost: cents(i.unitCostCents), reference: p.number, userId: ctx.userId, createdAt: when } });
       await assertNonNegativeStock(tx, ctx.organizationId, i.productId);
     }
@@ -226,6 +229,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const p = z.object({ id: uuid, productId: z.string(), workOrderId: optionalText, type: z.enum(["PURCHASE", "WORK_ORDER_CONSUMPTION", "POS_SALE", "RETURN", "WARRANTY", "ADJUSTMENT", "LOSS", "TRANSFER", "INVENTORY"]), quantityThousandths: int.refine((v) => v !== 0), unitCostCents: int.nonnegative(), reference: optionalText, note: optionalText }).parse(event.payload);
     await assertOwned(tx.product.findFirst({ where: { id: p.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
     if (p.workOrderId) await assertOwned(tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } }), "OS inválida.");
+    // serializa por produto antes de somar o saldo (READ COMMITTED não vê o insert concorrente não-commitado)
+    if (p.quantityThousandths < 0) await tx.$executeRaw`SELECT 1 FROM "Product" WHERE id = ${p.productId} AND "organizationId" = ${ctx.organizationId} FOR UPDATE`;
     await tx.stockMovement.create({ data: { id: p.id, organizationId: ctx.organizationId, productId: p.productId, workOrderId: p.workOrderId ?? undefined, type: p.type, quantity: thousandths(p.quantityThousandths), unitCost: cents(p.unitCostCents), reference: p.reference, note: p.note, userId: ctx.userId, createdAt: new Date(event.createdAt) } });
     // "não se consome o que não existe" só existia no cliente local e no web. Dois dispositivos offline
     // baixavam a MESMA última peça e ambos passavam na checagem local. A soma vale aqui, DEPOIS do insert,
@@ -352,7 +357,10 @@ const eventPermissions: Record<string, PermissionValue> = {
   WorkOrderCreated: "orders", WorkOrderStatusChanged: "orders", WorkOrderReopened: "orders", WorkOrderNotesUpdated: "orders",
   ChecklistCompleted: "orders", FileQueued: "orders",
   QuoteCreated: "quotes", QuoteVersionCreated: "quotes", QuoteApproved: "quotes",
-  StockMovementCreated: "inventory", StockReserved: "inventory", PartSaleCreated: "inventory",
+  StockMovementCreated: "inventory", StockReserved: "inventory",
+  // Venda de balcão movimenta dinheiro e caixa (paga + registra no caixa), não é só baixa de estoque —
+  // gate por "cash" para o STOCK (só inventory) não conseguir fechar venda com pagamento. OWNER/MANAGER/FINANCE alcançam.
+  PartSaleCreated: "cash",
   FinancialAccountCreated: "finance", PaymentReceived: "finance", PaymentReversed: "finance",
   CashOpened: "cash", CashMovementCreated: "cash", CashClosed: "cash",
 };
