@@ -89,6 +89,42 @@ peças para configurar, porém escala sozinho.
   recentes: natureza da peça, categoria financeira e caixa único.
 - Definir `SESSION_SECRET` forte e criar o usuário real (não usar o seed de demo).
 
+### Passo a passo Fly.io (arquivos já criados neste repo)
+
+Já estão prontos na raiz: **`Dockerfile`**, **`fly.toml`** (com volume persistente `/data` para as
+fotos) e **`.dockerignore`** (não empacota `apps/desktop` nem o `.env` local). O servidor compila em
+produção — confirmado com `npm run build`.
+
+```bash
+# 1. instalar o CLI e logar
+#    (Windows) iwr https://fly.io/install.ps1 -useb | iex
+fly auth login
+
+# 2. criar o app (ajuste o nome em fly.toml antes, se quiser outro)
+fly apps create caio-motos
+
+# 3. banco Postgres gerenciado (Fly) — ou usar Neon/Supabase e pular este passo
+fly postgres create --name caio-motos-db --region gru
+fly postgres attach caio-motos-db --app caio-motos   # injeta DATABASE_URL como secret
+
+# 4. secret da sessão (chave forte; o app se recusa a subir sem ela em produção)
+fly secrets set --app caio-motos SESSION_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('base64'))")
+
+# 5. volume das fotos (mesma região do app)
+fly volumes create caio_data --app caio-motos --region gru --size 1
+
+# 6. subir (o release_command roda `prisma migrate deploy` automaticamente antes de trocar a versão)
+fly deploy --app caio-motos
+
+# 7. criar o usuário real de produção (o seed de demo NÃO roda em produção). Rodar uma vez o cadastro
+#    do dono pela tela, ou um script de seed próprio apontando o DATABASE_URL de produção.
+```
+
+Depois disso o servidor fica em `https://caio-motos.fly.dev` (ou no domínio próprio que você apontar).
+Essa URL é a que entra no build do instalador desktop (`VITE_API_BASE_URL`) — seção 1.
+> Se usar o domínio `caiomotos.com.br`, a CSP do desktop já o libera; com o `*.fly.dev` de teste,
+> ajustar o `connect-src` no `tauri.conf.json` antes de gerar o instalador de teste.
+
 ---
 
 ## 3. Versão mobile do mecânico (celular sincronizando com o computador)

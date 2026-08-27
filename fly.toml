@@ -1,0 +1,29 @@
+# Servidor Caio Motos no Fly.io. Ajuste `app` para o nome real antes do primeiro deploy.
+app = "caio-motos"
+primary_region = "gru"  # São Paulo
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  MEDIA_DIR = "/data/uploads"   # fotos no volume persistente (não se perdem no redeploy)
+
+# Aplica as migrações do banco a cada deploy, antes de trocar a versão no ar.
+[deploy]
+  release_command = "npx prisma migrate deploy"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 1       # sempre 1 ligada: o desktop sincroniza a qualquer hora, sem cold start
+
+# Volume persistente para as fotos (lib/media-storage.ts grava em MEDIA_DIR).
+[[mounts]]
+  source = "caio_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

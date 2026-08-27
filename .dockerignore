@@ -1,0 +1,15 @@
+node_modules
+.next
+.git
+apps
+.data
+.preview
+.worktrees
+.claude
+.superpowers
+*.log
+tsconfig.tsbuildinfo
+npm-debug.log*
+
+.env
+.env.*
