@@ -90,6 +90,14 @@ model Organization {
   address         String?
   timezone        String   @default("America/Sao_Paulo")
   quoteValidityDays Int    @default(7)
+  // Perfil público / portal (landing page da oficina). slug = link personalizado (moto-os.com/<slug>).
+  slug            String?  @unique
+  publicEnabled   Boolean  @default(false)
+  logoPath        String?
+  about           String?
+  instagram       String?
+  facebook        String?
+  mapsUrl         String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   memberships     OrganizationUser[]
