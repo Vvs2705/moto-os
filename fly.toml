@@ -6,7 +6,8 @@ primary_region = "gru"  # São Paulo
 
 [env]
   NODE_ENV = "production"
-  MEDIA_DIR = "/data/uploads"   # fotos no volume persistente (não se perdem no redeploy)
+  MEDIA_DIR = "/data/uploads"        # fotos privadas (media-storage) no volume persistente
+  PUBLIC_ASSETS_DIR = "/data/public" # logos públicas das oficinas (portal) no volume persistente
 
 # Aplica as migrações do banco a cada deploy, antes de trocar a versão no ar.
 [deploy]

@@ -17,6 +17,9 @@ import { buildPortalTimeline, isPartNature, isValidCpf, maskCpf, maskName, maskP
 const bodySchema = z.object({
   cpf: z.string().min(11).max(20),
   workOrderNumber: z.string().min(3).max(40),
+  // opcional: quando a consulta vem da landing de uma oficina (moto-os.com/<slug>), escopa a
+  // busca àquela organização e mata a ambiguidade cross-tenant do número de OS. Sem slug, retrocompat.
+  slug: z.string().min(1).max(40).optional(),
 });
 
 const NOT_FOUND = { error: "Não encontramos uma ordem de serviço com esse CPF e número. Confira os dados com a oficina." };
@@ -33,12 +36,21 @@ export async function POST(request: Request) {
   const number = parsed.workOrderNumber.trim().toUpperCase();
   if (!isValidCpf(cpf)) return Response.json(NOT_FOUND, { status: 404 });
 
+  // Landing por oficina: resolve a org pelo slug e escopa a busca. Só oficina publicada conta;
+  // slug inexistente/despublicado devolve o MESMO 404 não-enumerável (não vaza se a oficina existe).
+  let organizationId: string | undefined;
+  if (parsed.slug) {
+    const org = await db.organization.findFirst({ where: { slug: parsed.slug, publicEnabled: true }, select: { id: true } });
+    if (!org) return Response.json(NOT_FOUND, { status: 404 });
+    organizationId = org.id;
+  }
+
   // `number` só é único POR organização (@@unique([organizationId, number])): duas oficinas no mesmo
   // SaaS geram "OS-2026-000001". Sem escopo de tenant, findFirst devolvia a OS de qualquer uma delas —
   // um cliente das duas (mesmo CPF) via a moto, as peças e o valor da oficina errada. O CPF é o vínculo:
   // busca as candidatas e fica com a do cliente que casa.
   const candidates = await db.workOrder.findMany({
-    where: { number },
+    where: { number, ...(organizationId ? { organizationId } : {}) },
     orderBy: { entryAt: "desc" },
     include: {
       customer: true,
