@@ -99,7 +99,7 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
         <div className="login-brand">
           <BrandMark big />
           <div>
-            <div className="brand-name" style={{ fontSize: 20 }}>Caio Motos</div>
+            <div className="brand-name" style={{ fontSize: 20 }}>Moto-OS</div>
             <div className="brand-sub">Gestão de oficina · offline-first</div>
           </div>
         </div>
@@ -238,7 +238,7 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
         <div className="brand">
           <BrandMark />
           <div>
-            <div className="brand-name">Caio Motos</div>
+            <div className="brand-name">Moto-OS</div>
             <div className="brand-sub">Oficina</div>
           </div>
         </div>
