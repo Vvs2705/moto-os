@@ -296,21 +296,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "caio-motos-desktop"
-version = "0.1.0"
-dependencies = [
- "keyring",
- "serde",
- "serde_json",
- "sqlx",
- "tauri",
- "tauri-build",
- "tauri-plugin-fs",
- "tauri-plugin-sql",
- "tokio",
-]
-
-[[package]]
 name = "cairo-rs"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2136,6 +2121,21 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moto-os"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-fs",
+ "tauri-plugin-sql",
+ "tokio",
 ]
 
 [[package]]

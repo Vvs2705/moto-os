@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")   // Neon: URL com pooler (runtime serverless)
+  directUrl = env("DIRECT_URL")     // Neon: URL direta (migrações). Local: igual à DATABASE_URL
 }
 
 enum Role {
