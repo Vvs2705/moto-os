@@ -21,7 +21,7 @@ Se buildar sem essa variável, o app do cliente aponta para `localhost:3000` —
 Ao gerar o instalador de entrega, buildar assim (com o domínio real do servidor hospedado):
 ```bash
 cd apps/desktop
-VITE_API_BASE_URL=https://moto-os.vercel.app npx tauri build
+VITE_API_BASE_URL=https://moto-os-v-stack-solution.vercel.app npx tauri build
 ```
 O `.exe` sai em `apps/desktop/src-tauri/target/release/bundle/nsis/`.
 > A CSP do app já libera `https://*.vercel.app` (`tauri.conf.json`). Se um dia o servidor sair da
@@ -40,8 +40,8 @@ pen drive), dá para embutir o runtime — fica ~130 MB maior. Configuração em
 - **Auto-update** — para o Caio receber correções sem reinstalar. Mesmo documento.
 
 ### Roteiro de entrega (resumo)
-1. Hospedar o servidor + banco (seção 2) e obter a URL, ex. `https://moto-os.vercel.app`.
-2. `VITE_API_BASE_URL=https://moto-os.vercel.app npx tauri build`.
+1. Hospedar o servidor + banco (seção 2) e obter a URL, ex. `https://moto-os-v-stack-solution.vercel.app`.
+2. `VITE_API_BASE_URL=https://moto-os-v-stack-solution.vercel.app npx tauri build`.
 3. Enviar o `.exe`. Cliente instala (duplo clique), abre, faz o **1º login online** (com internet).
 4. A partir daí funciona offline; sincroniza sempre que houver internet.
 5. Credenciais iniciais são de demonstração — **criar as reais e trocar as senhas** antes de entregar
@@ -71,8 +71,8 @@ está acontecendo" e distribui para os dispositivos.
 Decisão do dono: sem comprar domínio por enquanto — usa o domínio grátis da Vercel. Tudo se
 identifica como **moto-os** (GitHub `Vvs2705/moto-os`, projeto Vercel `moto-os`, projeto Neon `moto-os`).
 
-- **App (Next.js)** → **Vercel**, projeto `moto-os`, importando o repo `Vvs2705/moto-os`. URL:
-  `https://moto-os.vercel.app` (se o nome estiver tomado a Vercel ajusta — usar a que ela der).
+- **App (Next.js)** → **Vercel**, projeto `moto-os`, importando o repo `Vvs2705/moto-os`. URL de produção (já criado via conector, id `prj_JadrqdUGzPuEjlFamAWZjVuGvAJx`):
+  `https://moto-os-v-stack-solution.vercel.app` (no plano hobby o alias inclui o time; a CSP `*.vercel.app` cobre).
   O deploy usa o script `vercel-build` (`prisma generate && prisma migrate deploy && next build`), então
   **as migrações rodam sozinhas a cada deploy**. O `SESSION_SECRET` real precisa estar nas env vars da
   Vercel já no build (o `next build` valida ele em modo produção).
@@ -99,7 +99,7 @@ DATABASE_URL="<url-direta-neon>" DIRECT_URL="<url-direta-neon>" OFICINA_NOME="Ca
 ### Instalador apontando para a nuvem
 Com a URL da Vercel em mãos, gerar o instalador de entrega (a CSP do app já libera `*.vercel.app`):
 ```bash
-cd apps/desktop && VITE_API_BASE_URL=https://moto-os.vercel.app npx tauri build
+cd apps/desktop && VITE_API_BASE_URL=https://moto-os-v-stack-solution.vercel.app npx tauri build
 ```
 O `.exe` sai como `Moto-OS_<versão>_x64-setup.exe` em `apps/desktop/src-tauri/target/release/bundle/nsis/`.
 
