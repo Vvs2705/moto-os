@@ -1,5 +1,5 @@
 [package]
-name = "caio-motos-desktop"
+name = "moto-os"
 version = "0.1.0"
 description = "Caio Motos - sistema desktop offline-first para oficinas"
 edition = "2021"

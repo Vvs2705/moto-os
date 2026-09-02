@@ -3,7 +3,7 @@
   "productName": "Moto-OS",
   "mainBinaryName": "MotoOS",
   "version": "0.1.0",
-  "identifier": "br.com.caiomotos.desktop",
+  "identifier": "br.com.motoos.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
     "windows": [
       { "title": "Moto-OS", "width": 1200, "height": 800, "label": "main" }
     ],
-    "security": { "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://localhost:* http://127.0.0.1:* https://caiomotos.com.br https://*.caiomotos.com.br; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
+    "security": { "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://localhost:* http://127.0.0.1:* https://*.vercel.app; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
   },
   "bundle": {
     "active": true,

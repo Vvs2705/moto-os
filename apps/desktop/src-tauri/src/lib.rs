@@ -1,4 +1,4 @@
-const SERVICE: &str = "br.com.caiomotos.desktop";
+const SERVICE: &str = "br.com.motoos.desktop";
 
 // Secrets (device token, offline credential hash) live in the OS credential store, never in SQLite or localStorage.
 #[tauri::command]

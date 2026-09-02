@@ -7,7 +7,7 @@ const { assertSecureApiBaseUrl } = await import("./auth");
 
 describe("assertSecureApiBaseUrl", () => {
   it("aceita https e o loopback do desenvolvimento", () => {
-    for (const url of ["https://app.caiomotos.com.br", "http://localhost:3000", "http://127.0.0.1:3077"]) {
+    for (const url of ["https://moto-os.vercel.app", "http://localhost:3000", "http://127.0.0.1:3077"]) {
       expect(() => assertSecureApiBaseUrl(url)).not.toThrow();
     }
   });

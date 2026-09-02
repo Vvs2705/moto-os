@@ -1,5 +1,5 @@
 # Servidor Caio Motos no Fly.io. Ajuste `app` para o nome real antes do primeiro deploy.
-app = "caio-motos"
+app = "moto-os"
 primary_region = "gru"  # São Paulo
 
 [build]
