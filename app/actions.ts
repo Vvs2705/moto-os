@@ -1,6 +1,6 @@
 "use server";
 import { compare, hash } from "bcryptjs";
-import { mediaFilePath, mediaUrl, storedFileName } from "@/lib/media-storage";
+import { mediaUrl, saveMedia, storedFileName } from "@/lib/media-storage";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -9,8 +9,6 @@ import { audit } from "@/lib/audit";
 import { canTransition } from "@/lib/workflow";
 import { AccountType, CashMovementType, ItemType, QuoteStatus, StockMovementType, WorkOrderStatus, Role, Prisma } from "@prisma/client";
 import { z } from "zod";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 
 const text = (v: FormDataEntryValue | null) => String(v ?? "").trim();
 const num = (v: FormDataEntryValue | null) => Number(String(v ?? "0").replace(",", "."));
@@ -210,9 +208,7 @@ export async function uploadWorkOrderPhoto(formData: FormData) {
   if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new Error("Formato não permitido.");
   const ext=file.type==="image/png"?"png":file.type==="image/webp"?"webp":"jpg";
   const mediaId=crypto.randomUUID();
-  const absolute=mediaFilePath(s.organizationId,storedFileName(mediaId,ext));
-  await mkdir(path.dirname(absolute),{recursive:true});
-  await writeFile(absolute,Buffer.from(await file.arrayBuffer()));
+  await saveMedia(s.organizationId,storedFileName(mediaId,ext),Buffer.from(await file.arrayBuffer()),file.type);
   const media=await db.media.create({data:{id:mediaId,organizationId:s.organizationId,entityType:"WORK_ORDER",entityId:workOrderId,category,url:mediaUrl(mediaId),mimeType:file.type,originalName:file.name,sizeBytes:file.size,visibleToCustomer:formData.get("visibleToCustomer")==="on",uploadedById:s.userId}});
   await audit({organizationId:s.organizationId,userId:s.userId,action:"media.upload",entity:"WorkOrder",entityId:workOrderId,after:{mediaId:media.id,category}});
   revalidatePath(`/orders/${workOrderId}`);

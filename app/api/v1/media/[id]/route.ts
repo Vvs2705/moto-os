@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { authenticateDevice, jsonError } from "@/lib/api-auth";
 import { db } from "@/lib/db";
-import { MEDIA_ROOT, mediaFilePath } from "@/lib/media-storage";
+import { readMedia } from "@/lib/media-storage";
 import { getSession } from "@/lib/session";
 
 /**
@@ -22,10 +21,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if (!media) return Response.json({ error: "Arquivo não encontrado." }, { status: 404 });
 
     const fileName = path.basename(media.url.startsWith("/api/") ? `${media.id}.${extOf(media.mimeType)}` : media.url);
-    const absolute = mediaFilePath(organizationId, fileName);
-    if (!absolute.startsWith(MEDIA_ROOT)) return Response.json({ error: "Caminho inválido." }, { status: 400 });
-
-    const bytes = await readFile(absolute).catch(() => null);
+    const bytes = await readMedia(organizationId, fileName);
     if (!bytes) return Response.json({ error: "Arquivo indisponível no servidor." }, { status: 404 });
 
     return new Response(new Uint8Array(bytes), {

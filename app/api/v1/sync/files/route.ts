@@ -1,8 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { authenticateDevice, jsonError } from "@/lib/api-auth";
 import { db } from "@/lib/db";
-import { MEDIA_ROOT, mediaFilePath, mediaUrl, storedFileName } from "@/lib/media-storage";
+import { mediaUrl, saveMedia, storedFileName } from "@/lib/media-storage";
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const allowedMime = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "application/pdf"]);
@@ -27,9 +25,7 @@ export async function POST(request: Request) {
     if (!allowedMime.has(mime)) return Response.json({ error: `Tipo não permitido: ${mime}` }, { status: 415 });
     if (file.size !== media.sizeBytes) return Response.json({ error: "Tamanho difere do registrado na fila." }, { status: 409 });
 
-    const absolute = mediaFilePath(session.organizationId, storedFileName(mediaId, extByMime[mime]));
-    await mkdir(path.dirname(absolute), { recursive: true });
-    await writeFile(absolute, Buffer.from(await file.arrayBuffer()));
+    await saveMedia(session.organizationId, storedFileName(mediaId, extByMime[mime]), Buffer.from(await file.arrayBuffer()), mime);
 
     const url = mediaUrl(mediaId);
     await db.media.update({ where: { id: media.id }, data: { url, mimeType: mime } });
