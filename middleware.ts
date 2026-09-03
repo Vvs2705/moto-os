@@ -62,7 +62,8 @@ export function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
   // O login web é um Server Action servido como POST /login: ficava fora do matcher, sem limite e sem
   // lockout, com OWNER de senha pública no seed. Só o POST conta — o GET é a própria página de login.
-  const isWebLogin = path === "/login" || path.startsWith("/login/");
+  // /cadastro (self-service) entra na mesma regra: cria conta + sessão, alvo de bot e de enumeração.
+  const isWebLogin = path === "/login" || path.startsWith("/login/") || path === "/cadastro" || path.startsWith("/cadastro/");
   if (isWebLogin && request.method !== "POST") return NextResponse.next();
 
   const ip = clientIp(request);
@@ -76,4 +77,4 @@ export function middleware(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: ["/api/v1/:path*", "/api/portal/:path*", "/login"] };
+export const config = { matcher: ["/api/v1/:path*", "/api/portal/:path*", "/login", "/cadastro"] };
