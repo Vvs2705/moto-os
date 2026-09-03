@@ -4,7 +4,8 @@ import { get, put } from "@vercel/blob";
 
 /**
  * A LOGO da oficina é PÚBLICA (aparece na landing do portal), então não usa o media-storage privado.
- *  - Produção (Vercel): Vercel Blob com `access: "public"`.
+ *  - Produção (Vercel): Vercel Blob com `access: "private"` (o store é privado; a logo é servida pela nossa
+ *    rota pública GET /api/public/<slug>/logo, então o blob em si não precisa de URL pública).
  *  - Dev/testes (sem BLOB_READ_WRITE_TOKEN): disco em PUBLIC_ASSETS_DIR (fallback .data/public).
  * Escolha automática pela presença do token. A rota pública serve os bytes com cache curto.
  */
@@ -42,7 +43,7 @@ export async function saveLogo(organizationId: string, mimeType: string, bytes: 
   const safeOrg = organizationId.replace(/[^a-zA-Z0-9_-]/g, "_");
   const relative = `logos/${safeOrg}.${ext}`;
   if (useBlob()) {
-    await put(relative, bytes, { access: "public", contentType: mimeType, addRandomSuffix: false, allowOverwrite: true });
+    await put(relative, bytes, { access: "private", contentType: mimeType, addRandomSuffix: false, allowOverwrite: true });
     return relative;
   }
   const absolute = path.join(PUBLIC_ASSETS_ROOT, relative);
@@ -55,7 +56,7 @@ export async function saveLogo(organizationId: string, mimeType: string, bytes: 
 export async function readLogo(logoPath: string): Promise<Buffer | null> {
   if (useBlob()) {
     try {
-      const result = await get(logoPath, { access: "public" });
+      const result = await get(logoPath, { access: "private" });
       if (!result || !result.stream) return null;
       return Buffer.from(await new Response(result.stream).arrayBuffer());
     } catch {
