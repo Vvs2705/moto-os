@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { reopenableWorkOrderStatuses, statusLabel, whatsappLink, whatsappMessageFor, workOrderTransitions } from "../../../../packages/domain/src";
+import { reopenableWorkOrderStatuses, statusLabel, whatsappLink, whatsappMessageFor, whatsappShareLink, workOrderTransitions } from "../../../../packages/domain/src";
 import { invoke } from "@tauri-apps/api/core";
 import {
   changeLocalWorkOrderStatus, consumeLocalStockForWorkOrder, createLocalChecklistEntry, createLocalWorkOrder, listLocalChecklistEntries,
@@ -233,8 +233,10 @@ function WorkOrderDetail({
         vehicle: vehicle ? `${vehicle.brand} ${vehicle.model}${vehicle.plate ? ` · ${vehicle.plate}` : ""}` : null,
       })
     : null;
-  const waLink = waMessage ? whatsappLink(customer?.whatsapp || customer?.phone, waMessage) : null;
-  const openWhatsapp = () => { if (waLink) void invoke("plugin:opener|open_url", { url: waLink }).catch((e: unknown) => setError(errorMessage(e))); };
+  const waDirect = waMessage ? whatsappLink(customer?.whatsapp || customer?.phone, waMessage) : null;
+  // Sem número cadastrado, abre o WhatsApp só com o texto e o mecânico escolhe o contato.
+  const waHref = waDirect ?? (waMessage ? whatsappShareLink(waMessage) : null);
+  const openWhatsapp = () => { if (waHref) void invoke("plugin:opener|open_url", { url: waHref }).catch((e: unknown) => setError(errorMessage(e))); };
 
   async function saveNotes() {
     await act(async () => {
@@ -260,13 +262,14 @@ function WorkOrderDetail({
             <StatusBadge status={order.status} />
           </div>
           <div className="row">
-            {waLink && (
-              <button className="btn btn-ghost btn-sm" title="Abre o WhatsApp com o recado pronto. Você revisa e envia." onClick={openWhatsapp}>
-                Avisar no WhatsApp
+            {waHref && (
+              <button
+                className="btn btn-ghost btn-sm"
+                title={waDirect ? "Abre o WhatsApp na conversa do cliente com o recado pronto. Você revisa e envia." : "Cliente sem WhatsApp cadastrado: abre o WhatsApp com o recado e você escolhe o contato."}
+                onClick={openWhatsapp}
+              >
+                Avisar no WhatsApp{!waDirect && <span className="mute-2" style={{ fontSize: 10.5, marginLeft: 6 }}>escolher contato</span>}
               </button>
-            )}
-            {waMessage && !waLink && (
-              <span className="mute-2" style={{ fontSize: 11.5 }} title="Cadastre o WhatsApp (com DDD) do cliente para avisar por aqui">sem WhatsApp do cliente</span>
             )}
             {canPrint && customer && vehicle && (
               <button

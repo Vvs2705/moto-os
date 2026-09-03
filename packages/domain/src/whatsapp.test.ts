@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { whatsappLink, whatsappMessageFor, whatsappNumber } from "./whatsapp";
+import { whatsappLink, whatsappMessageFor, whatsappNumber, whatsappShareLink } from "./whatsapp";
 
 describe("whatsappNumber", () => {
   it("aceita celular e fixo com DDD e coloca o 55", () => {
@@ -22,6 +22,9 @@ describe("whatsappLink", () => {
   });
   it("null sem telefone válido", () => {
     expect(whatsappLink(null, "x")).toBeNull();
+  });
+  it("sem telefone, o link de compartilhar abre o WhatsApp só com o texto", () => {
+    expect(whatsappShareLink("Olá!")).toBe("https://wa.me/?text=Ol%C3%A1!");
   });
 });
 

@@ -19,6 +19,11 @@ export function whatsappLink(phone: string | null | undefined, message: string):
   return `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
 }
 
+/** Link wa.me só com o texto: o WhatsApp abre e a pessoa ESCOLHE o contato (cliente sem número cadastrado). */
+export function whatsappShareLink(message: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(message)}`;
+}
+
 export type WhatsappMessageVars = {
   customerName: string;
   shopName: string;
