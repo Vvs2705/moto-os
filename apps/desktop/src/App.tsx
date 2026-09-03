@@ -290,7 +290,7 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
             {page === "vehicles" && <VehiclesPage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "inventory" && <InventoryPage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "quotes" && <QuotesPage db={db} ctx={ctx} onChanged={onChanged} />}
-            {page === "orders" && <WorkOrdersPage db={db} ctx={ctx} version={dataVersion} shopName={auth.session.name} onChanged={onChanged} />}
+            {page === "orders" && <WorkOrdersPage db={db} ctx={ctx} version={dataVersion} shopName={auth.session.name} portalUrl={`${auth.apiBaseUrl}/portal`} onChanged={onChanged} />}
             {page === "finance" && <FinancePage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "cash" && <CashPage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "reports" && <ReportsPage db={db} ctx={ctx} />}

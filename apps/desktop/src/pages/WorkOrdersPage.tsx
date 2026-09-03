@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { reopenableWorkOrderStatuses, statusLabel, workOrderTransitions } from "../../../../packages/domain/src";
+import { reopenableWorkOrderStatuses, statusLabel, whatsappLink, whatsappMessageFor, workOrderTransitions } from "../../../../packages/domain/src";
+import { invoke } from "@tauri-apps/api/core";
 import {
   changeLocalWorkOrderStatus, consumeLocalStockForWorkOrder, createLocalChecklistEntry, createLocalWorkOrder, listLocalChecklistEntries,
   listLocalCustomers, listLocalMedia, listLocalProducts, listLocalVehicles, listLocalWorkOrderHistory, listLocalWorkOrders,
@@ -38,8 +39,8 @@ function statusAccent(status: string): string {
 }
 
 export function WorkOrdersPage({
-  db, ctx, version, shopName, onChanged,
-}: { db: LocalDbExecutor; ctx: PageContext; version: number; shopName: string; onChanged: () => void }) {
+  db, ctx, version, shopName, portalUrl, onChanged,
+}: { db: LocalDbExecutor; ctx: PageContext; version: number; shopName: string; portalUrl: string; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
   const [vehicles, setVehicles] = useState<LocalVehicleRow[]>([]);
   const [orders, setOrders] = useState<LocalWorkOrderRow[]>([]);
@@ -184,6 +185,7 @@ export function WorkOrdersPage({
           customer={customers.find((c) => c.id === selected.customer_id)}
           vehicle={vehicleOf(selected.vehicle_id)}
           shopName={shopName}
+          portalUrl={portalUrl}
           onChanged={() => { void refresh(); onChanged(); }}
         />
       )}
@@ -192,10 +194,10 @@ export function WorkOrdersPage({
 }
 
 function WorkOrderDetail({
-  db, ctx, order, customer, vehicle, shopName, onChanged,
+  db, ctx, order, customer, vehicle, shopName, portalUrl, onChanged,
 }: {
   db: LocalDbExecutor; ctx: PageContext; order: LocalWorkOrderRow;
-  customer?: LocalCustomerRow; vehicle?: LocalVehicleRow; shopName: string; onChanged: () => void;
+  customer?: LocalCustomerRow; vehicle?: LocalVehicleRow; shopName: string; portalUrl: string; onChanged: () => void;
 }) {
   const [history, setHistory] = useState<LocalWorkOrderHistoryRow[]>([]);
   const [checklists, setChecklists] = useState<Awaited<ReturnType<typeof listLocalChecklistEntries>>>([]);
@@ -224,6 +226,15 @@ function WorkOrderDetail({
   const act = (fn: () => Promise<unknown>) => fn().then(() => { setError(null); return refresh(); }).then(onChanged).catch((e: unknown) => setError(errorMessage(e)));
   const currentIndex = rail.indexOf(order.status as (typeof rail)[number]);
   const canPrint = ["COMPLETED", "READY", "DELIVERED"].includes(order.status);
+  // Recado pronto para o WhatsApp do cliente (wa.me): o mecânico revisa e envia do próprio aparelho.
+  const waMessage = customer
+    ? whatsappMessageFor(order.status, {
+        customerName: customer.name, shopName, orderNumber: String(order.number), portalUrl,
+        vehicle: vehicle ? `${vehicle.brand} ${vehicle.model}${vehicle.plate ? ` · ${vehicle.plate}` : ""}` : null,
+      })
+    : null;
+  const waLink = waMessage ? whatsappLink(customer?.whatsapp || customer?.phone, waMessage) : null;
+  const openWhatsapp = () => { if (waLink) void invoke("plugin:opener|open_url", { url: waLink }).catch((e: unknown) => setError(errorMessage(e))); };
 
   async function saveNotes() {
     await act(async () => {
@@ -249,6 +260,14 @@ function WorkOrderDetail({
             <StatusBadge status={order.status} />
           </div>
           <div className="row">
+            {waLink && (
+              <button className="btn btn-ghost btn-sm" title="Abre o WhatsApp com o recado pronto. Você revisa e envia." onClick={openWhatsapp}>
+                Avisar no WhatsApp
+              </button>
+            )}
+            {waMessage && !waLink && (
+              <span className="mute-2" style={{ fontSize: 11.5 }} title="Cadastre o WhatsApp (com DDD) do cliente para avisar por aqui">sem WhatsApp do cliente</span>
+            )}
             {canPrint && customer && vehicle && (
               <button
                 className="btn btn-ghost btn-sm"
