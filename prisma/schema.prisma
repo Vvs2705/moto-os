@@ -126,6 +126,12 @@ model User {
   email        String   @unique
   passwordHash String
   active       Boolean  @default(true)
+  // 2FA (TOTP, RFC 6238). totpSecret fica em base32 EM CLARO nesta fase: quem le o banco le o segredo.
+  // Upgrade previsto: cifrar em repouso (AES-256-GCM com chave fora do banco). recoveryCodes guarda so hashes.
+  twoFactorEnabled Boolean  @default(false)
+  totpSecret       String?
+  totpLastStep     Int?
+  recoveryCodes    String[] @default([])
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   memberships  OrganizationUser[]

@@ -4,7 +4,8 @@ import { mediaUrl, saveMedia, storedFileName } from "@/lib/media-storage";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { createSession, destroySession, requireSession, assertPermission } from "@/lib/session";
+import { createSession, destroySession, requireSession, assertPermission, createPendingTwoFactor, getPendingTwoFactor, destroyPendingTwoFactor } from "@/lib/session";
+import { matchRecoveryCode, verifyTotp } from "@/lib/totp";
 import { audit } from "@/lib/audit";
 import { canTransition } from "@/lib/workflow";
 import { AccountType, CashMovementType, ItemType, QuoteStatus, StockMovementType, WorkOrderStatus, Role, Prisma } from "@prisma/client";
@@ -20,7 +21,44 @@ export async function loginAction(formData: FormData) {
   const password = text(formData.get("password"));
   const user = await db.user.findUnique({ where:{email}, include:{memberships:{include:{organization:true}}} });
   if (!user || !user.active || !(await compare(password, user.passwordHash)) || !user.memberships[0]) redirect("/login?error=1");
+  if (user.twoFactorEnabled && user.totpSecret) {
+    // senha certa não basta: só o cookie pendente (5 min, sem acesso a nada) até o código do app
+    await createPendingTwoFactor({ userId: user.id, attempts: 0 });
+    redirect("/login/2fa");
+  }
   const m = user.memberships[0];
+  await createSession({ userId:user.id, organizationId:m.organizationId, role:m.role, name:user.name });
+  redirect("/");
+}
+
+const MAX_2FA_ATTEMPTS = 5;
+/** 2º passo do login: código TOTP (6 dígitos) ou um código de recuperação. Só então nasce a sessão. */
+export async function verifyTwoFactorAction(formData: FormData) {
+  const pending = await getPendingTwoFactor();
+  if (!pending) redirect("/login?error=2fa");
+  const user = await db.user.findUnique({ where:{id:pending.userId}, include:{memberships:{include:{organization:true}}} });
+  if (!user || !user.active || !user.twoFactorEnabled || !user.totpSecret || !user.memberships[0]) { await destroyPendingTwoFactor(); redirect("/login?error=1"); }
+  const code = text(formData.get("code"));
+  const m = user.memberships[0];
+  let ok = false;
+  const step = verifyTotp(user.totpSecret, code);
+  if (step !== null) {
+    // anti-replay: cada passo de 30 s só entra uma vez, mesmo dentro da janela ±1
+    if (user.totpLastStep === null || step > user.totpLastStep) { await db.user.update({ where:{id:user.id}, data:{totpLastStep:step} }); ok = true; }
+  } else {
+    const idx = matchRecoveryCode(code, user.recoveryCodes);
+    if (idx >= 0) {
+      await db.user.update({ where:{id:user.id}, data:{recoveryCodes:user.recoveryCodes.filter((_, i) => i !== idx)} });
+      await audit({ organizationId:m.organizationId, userId:user.id, action:"auth.recovery_code.used", entity:"User", entityId:user.id, after:{remaining:user.recoveryCodes.length-1} });
+      ok = true;
+    }
+  }
+  if (!ok) {
+    if (pending.attempts + 1 >= MAX_2FA_ATTEMPTS) { await destroyPendingTwoFactor(); redirect("/login?error=2fa_limite"); }
+    await createPendingTwoFactor({ userId:user.id, attempts:pending.attempts + 1 });
+    redirect("/login/2fa?error=1");
+  }
+  await destroyPendingTwoFactor();
   await createSession({ userId:user.id, organizationId:m.organizationId, role:m.role, name:user.name });
   redirect("/");
 }
