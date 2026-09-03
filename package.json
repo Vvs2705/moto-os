@@ -14,7 +14,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "test:e2e": "vitest --run --config vitest.e2e.config.mts",
-    "desktop:publish": "node -e \"const fs=require('fs'),d='apps/desktop/src-tauri/target/release/bundle/nsis/',f=fs.readdirSync(d).find(n=>/^Moto-OS_.*-setup\.exe$/.test(n));if(!f)throw new Error('instalador nao encontrado: rode npx tauri build');fs.copyFileSync(d+f,'public/Moto-OS-setup.exe');console.log('public/Moto-OS-setup.exe <- '+f)\""
+    "desktop:publish": "node -e \"const fs=require('fs'),d='apps/desktop/src-tauri/target/release/bundle/nsis/',f=fs.existsSync(d)&&fs.readdirSync(d).find(n=>n.startsWith('Moto-OS_')&&n.endsWith('-setup.exe'));if(!f)throw new Error('instalador nao encontrado: rode npx tauri build');fs.copyFileSync(d+f,'public/Moto-OS-setup.exe');console.log('public/Moto-OS-setup.exe <- '+f)\""
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
