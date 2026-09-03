@@ -1,2 +1,2 @@
 import type { MetadataRoute } from "next";
-export default function manifest():MetadataRoute.Manifest{return{name:"Caio Motos Oficina",short_name:"Caio Motos",start_url:"/",display:"standalone",background_color:"#0b0f14",theme_color:"#0b0f14"};}
+export default function manifest():MetadataRoute.Manifest{return{name:"Moto-OS — Gestão de oficina",short_name:"Moto-OS",start_url:"/",display:"standalone",background_color:"#0b0f14",theme_color:"#0b0f14"};}

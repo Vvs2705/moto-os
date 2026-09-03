@@ -10,7 +10,7 @@ export default function PortalPage() {
       <header className="ph">
         <div className="pmark">CM</div>
         <div>
-          <div className="pname">Caio Motos</div>
+          <div className="pname">Moto-OS</div>
           <div className="psub">Acompanhamento de serviço</div>
         </div>
       </header>

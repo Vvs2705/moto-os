@@ -112,7 +112,7 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
 
           <div className="field">
             <label htmlFor="srv">Servidor</label>
-            <input id="srv" className="input" value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="https://moto-os-v-stack-solution.vercel.app" required />
+            <input id="srv" className="input" value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)} placeholder="https://moto-os.vercel.app" required />
           </div>
           <div className="field">
             <label htmlFor="mail">E-mail</label>
