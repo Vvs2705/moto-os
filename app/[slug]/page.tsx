@@ -5,6 +5,7 @@ import { isValidSlug, socialUrl, onlyDigits } from "@/packages/domain/src";
 import { landingStyles } from "./landing-styles";
 import { BrandLogo } from "./brand-logo";
 import { TrackDialog } from "./track-dialog";
+import { IcoInstagram, IcoFacebook, IcoWhatsApp, IcoPhone, IcoPin } from "./icons";
 
 /**
  * Landing pública da oficina: moto-os.com/<slug>. Server Component.
@@ -67,11 +68,13 @@ export default async function LandingPage({ params }: Props) {
         {(org.address || mapsHref) && (
           <section className="lp-card">
             <h2>Como chegar</h2>
-            {org.address && <p className="lp-addr">{org.address}</p>}
+            {org.address && (mapsHref
+              ? <a className="lp-addr lp-addr-link" href={mapsHref} target="_blank" rel="noopener noreferrer" title="Abrir no Google Maps">{org.address}</a>
+              : <p className="lp-addr">{org.address}</p>)}
             {mapsHref && (
               <div className="lp-actions">
                 <a className="lp-link is-map" href={mapsHref} target="_blank" rel="noopener noreferrer">
-                  <span className="lp-ico" aria-hidden="true">📍</span> Ver no mapa
+                  <span className="lp-ico"><IcoPin /></span> Abrir no Google Maps
                 </a>
               </div>
             )}
@@ -81,28 +84,34 @@ export default async function LandingPage({ params }: Props) {
         {hasContact && (
           <section className="lp-card">
             <h2>Fale com a gente</h2>
-            <div className="lp-actions">
-              {whatsapp && (
-                <a className="lp-link is-wa" href={`https://wa.me/${whatsapp}`} target="_blank" rel="noopener noreferrer">
-                  <span className="lp-ico" aria-hidden="true">💬</span> WhatsApp
-                </a>
-              )}
-              {org.phone && (
-                <a className="lp-link" href={`tel:${onlyDigits(org.phone)}`}>
-                  <span className="lp-ico" aria-hidden="true">📞</span> {org.phone}
-                </a>
-              )}
-              {instagram && (
-                <a className="lp-link" href={instagram} target="_blank" rel="noopener noreferrer">
-                  <span className="lp-ico" aria-hidden="true">📷</span> Instagram
-                </a>
-              )}
-              {facebook && (
-                <a className="lp-link" href={facebook} target="_blank" rel="noopener noreferrer">
-                  <span className="lp-ico" aria-hidden="true">👍</span> Facebook
-                </a>
-              )}
-            </div>
+            {(whatsapp || org.phone) && (
+              <div className="lp-actions">
+                {whatsapp && (
+                  <a className="lp-link is-wa" href={`https://wa.me/${whatsapp}`} target="_blank" rel="noopener noreferrer">
+                    <span className="lp-ico"><IcoWhatsApp /></span> WhatsApp
+                  </a>
+                )}
+                {org.phone && (
+                  <a className="lp-link" href={`tel:${onlyDigits(org.phone)}`}>
+                    <span className="lp-ico"><IcoPhone /></span> {org.phone}
+                  </a>
+                )}
+              </div>
+            )}
+            {(instagram || facebook) && (
+              <div className="lp-social" aria-label="Redes sociais da oficina">
+                {instagram && (
+                  <a className="lp-soc is-ig" href={instagram} target="_blank" rel="noopener noreferrer" aria-label="Instagram da oficina">
+                    <IcoInstagram /><span>Instagram</span>
+                  </a>
+                )}
+                {facebook && (
+                  <a className="lp-soc is-fb" href={facebook} target="_blank" rel="noopener noreferrer" aria-label="Facebook da oficina">
+                    <IcoFacebook /><span>Facebook</span>
+                  </a>
+                )}
+              </div>
+            )}
           </section>
         )}
       </main>

@@ -11,6 +11,9 @@ const text = (v: FormDataEntryValue | null) => String(v ?? "").trim();
 const optional = (v: FormDataEntryValue | null) => text(v) || null;
 const back = (msg: string) => redirect(`/settings/portal?error=${encodeURIComponent(msg)}`);
 
+/** Campos do perfil público — o que entra no antes/depois da auditoria. */
+const PROFILE_FIELDS = { slug: true, publicEnabled: true, about: true, phone: true, whatsapp: true, address: true, mapsUrl: true, instagram: true, facebook: true, logoPath: true } as const;
+
 export async function updatePortalProfile(formData: FormData) {
   const s = await requireSession();
   if (s.role !== "OWNER" && s.role !== "MANAGER") throw new Error("Sem permissão para editar o perfil público.");
@@ -32,8 +35,11 @@ export async function updatePortalProfile(formData: FormData) {
     logoPath = await saveLogo(s.organizationId, file.type, Buffer.from(await file.arrayBuffer()));
   }
 
-  await db.organization.update({
+  // Histórico: guarda o perfil ANTES da alteração no log de auditoria (nada se perde por cima).
+  const before = await db.organization.findUniqueOrThrow({ where: { id: s.organizationId }, select: PROFILE_FIELDS });
+  const after = await db.organization.update({
     where: { id: s.organizationId }, // escopo por sessão: nunca edita outro org
+    select: PROFILE_FIELDS,
     data: {
       slug,
       publicEnabled: formData.get("publicEnabled") === "on",
@@ -47,7 +53,7 @@ export async function updatePortalProfile(formData: FormData) {
       ...(logoPath ? { logoPath } : {}),
     },
   });
-  await audit({ organizationId: s.organizationId, userId: s.userId, action: "organization.portal.update", entity: "Organization", entityId: s.organizationId, after: { slug, publicEnabled: formData.get("publicEnabled") === "on" } });
+  await audit({ organizationId: s.organizationId, userId: s.userId, action: "organization.portal.update", entity: "Organization", entityId: s.organizationId, before, after });
   revalidatePath("/settings/portal");
   redirect("/settings/portal?saved=1");
 }

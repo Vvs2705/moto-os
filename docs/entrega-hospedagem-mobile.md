@@ -72,7 +72,7 @@ Decisão do dono: sem comprar domínio por enquanto — usa o domínio grátis d
 identifica como **moto-os** (GitHub `Vvs2705/moto-os`, projeto Vercel `moto-os`, projeto Neon `moto-os`).
 
 - **App (Next.js)** → **Vercel**, projeto `moto-os`, importando o repo `Vvs2705/moto-os`. URL de produção (já criado via conector, id `prj_JadrqdUGzPuEjlFamAWZjVuGvAJx`):
-  `https://moto-os.vercel.app` (alias curto = domínio de produção público; o alias `moto-os-v-stack-solution.vercel.app` fica atrás da autenticação da Vercel — não usar no instalador. A CSP `*.vercel.app` cobre).
+  `https://moto-os.vercel.app` (alias curto = domínio de produção público; o alias `moto-os-v-stack-solution.vercel.app` fica atrás da autenticação da Vercel — não usar no instalador. A CSP `*.vercel.app` cobre). Funções da Vercel fixadas em `gru1` (São Paulo) via `vercel.json`, mesma região do Neon (`aws-sa-east-1`): consulta ao banco não cruza continente.
   O deploy usa o script `vercel-build` (`prisma generate && prisma migrate deploy && next build`), então
   **as migrações rodam sozinhas a cada deploy**. O `SESSION_SECRET` real precisa estar nas env vars da
   Vercel já no build (o `next build` valida ele em modo produção).

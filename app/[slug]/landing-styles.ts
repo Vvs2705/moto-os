@@ -52,6 +52,18 @@ export const landingStyles = `
 .lp-link.is-wa { border-color:#25d366; color:#0b6b34; background:#eafaf0; }
 .lp-link.is-map { border-color:#1d6fe0; color:#134a97; background:#eef4fe; }
 
+.lp-addr-link { display:block; text-decoration:underline; text-decoration-color:#9fb3c8; text-underline-offset:3px; color:var(--ink); }
+.lp-addr-link:active { color:var(--accent); }
+.lp-link .lp-ico svg { width:22px; height:22px; display:block; }
+.lp-social { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; margin-top:12px; }
+.lp-soc { display:flex; flex-direction:column; align-items:center; gap:6px; padding:14px 8px; border-radius:12px;
+  text-decoration:none; font-size:13px; font-weight:650; color:#fff; border:1px solid transparent; }
+.lp-soc svg { width:28px; height:28px; }
+.lp-soc.is-ig { background:linear-gradient(45deg,#f58529,#dd2a7b 55%,#8134af); }
+.lp-soc.is-fb { background:#1877f2; }
+.lp-soc:active { filter:brightness(.92); }
+.lp-soc:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
 .lp-foot { text-align:center; padding:20px; font-size:12.5px; color:var(--dim); border-top:1px solid var(--line); }
 .lp-foot strong { color:var(--ink); font-weight:650; }
 

@@ -21,6 +21,7 @@ export default async function PortalSettings({ searchParams }: { searchParams: P
       <section className="card span8">
         <h2>Página pública da oficina</h2>
         <p className="muted">O link do portal é <code>{origin}/{slug || "seu-link"}</code></p>
+        {o.publicEnabled && o.slug && <p><a href={`/${o.slug}`} target="_blank" rel="noopener noreferrer">Abrir minha página pública</a></p>}
         {error && <p role="alert" className="badge" style={{ background: "#fee", color: "#a00" }}>{error}</p>}
         {saved && <p role="status" className="badge">Perfil salvo.</p>}
         <form action={updatePortalProfile} className="stack">
@@ -34,10 +35,10 @@ export default async function PortalSettings({ searchParams }: { searchParams: P
             <Field label="WhatsApp"><input name="whatsapp" defaultValue={o.whatsapp || ""} /></Field>
           </div>
           <Field label="Endereço (como chegar)"><textarea name="address" defaultValue={o.address || ""} rows={2} /></Field>
-          <Field label="Link do Google Maps"><input name="mapsUrl" type="url" defaultValue={o.mapsUrl || ""} placeholder="https://maps.google.com/..." /></Field>
+          <Field label="Link do Google Maps"><input name="mapsUrl" type="url" defaultValue={o.mapsUrl || ""} placeholder="https://maps.app.goo.gl/... (botão Compartilhar do Google Maps ou do Perfil da Empresa)" /></Field>
           <div className="formgrid">
-            <Field label="Instagram (@ ou link)"><input name="instagram" defaultValue={o.instagram || ""} /></Field>
-            <Field label="Facebook (@ ou link)"><input name="facebook" defaultValue={o.facebook || ""} /></Field>
+            <Field label="Instagram (@ ou link)"><input name="instagram" defaultValue={o.instagram || ""} placeholder="@suaoficina" /></Field>
+            <Field label="Facebook (@ ou link)"><input name="facebook" defaultValue={o.facebook || ""} placeholder="@suaoficina ou link da página" /></Field>
           </div>
           <Field label="Logo (PNG, JPG, WEBP ou SVG · até 2 MB)">
             <input name="logo" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" />
