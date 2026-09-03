@@ -77,4 +77,4 @@ export function middleware(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: ["/api/v1/:path*", "/api/portal/:path*", "/login", "/cadastro"] };
+export const config = { matcher: ["/api/v1/:path*", "/api/portal/:path*", "/login/:path*", "/cadastro"] };
