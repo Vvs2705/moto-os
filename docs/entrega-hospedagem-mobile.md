@@ -153,3 +153,17 @@ mobile como fase própria, reusando `packages/domain` e a API de sync que já es
 
 O núcleo difícil (sync offline-first multi-dispositivo) está feito e testado. O que falta é
 empacotamento e hospedagem — configuração, não reescrita.
+
+## Download do instalador pela página de login
+
+O instalador fica em `public/Moto-OS-setup.exe` e é servido como arquivo estático pela Vercel:
+`https://moto-os.vercel.app/Moto-OS-setup.exe` (link fixo, sem versão no nome). A página de login mostra
+o botão "Baixar instalador · versão X" lendo a versão de `apps/desktop/src-tauri/tauri.conf.json`.
+
+Para publicar uma versão nova do app da oficina:
+```bash
+cd apps/desktop && VITE_API_BASE_URL=https://moto-os.vercel.app npx tauri build && cd ../.. && npm run desktop:publish
+git add public/Moto-OS-setup.exe && git commit -m "desktop: instalador X.Y.Z" && git push
+```
+Ponytail: o `.exe` (3,6 MB) vai no Git; cada versão nova soma isso ao histórico. Quando incomodar,
+mover para o Vercel Blob (store público) ou GitHub Release e apontar o link.
