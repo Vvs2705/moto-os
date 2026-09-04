@@ -226,6 +226,8 @@ function WorkOrderDetail({
   const act = (fn: () => Promise<unknown>) => fn().then(() => { setError(null); return refresh(); }).then(onChanged).catch((e: unknown) => setError(errorMessage(e)));
   const currentIndex = rail.indexOf(order.status as (typeof rail)[number]);
   const canPrint = ["COMPLETED", "READY", "DELIVERED"].includes(order.status);
+  // O servidor só aceita consumo de peça com a OS em execução; aqui evitamos o evento rejeitado.
+  const canConsume = ["APPROVED", "IN_PROGRESS", "PAUSED", "QUALITY_CHECK", "COMPLETED"].includes(order.status);
   // Recado pronto para o WhatsApp do cliente (wa.me): o mecânico revisa e envia do próprio aparelho.
   const waMessage = customer
     ? whatsappMessageFor(order.status, {
@@ -350,14 +352,14 @@ function WorkOrderDetail({
 
           <div className="grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
             <div className="panel col">
-              <h4>Consumir peça do estoque</h4>
+              <h4>Consumir peça do estoque</h4>{!canConsume && <p className="mute-2" style={{ fontSize: 11.5 }}>Disponível quando a OS estiver aprovada ou em execução.</p>}
               <div className="form-bar">
                 <select className="select input-grow" value={consume.productId} onChange={(e) => setConsume({ ...consume, productId: e.target.value })}>
                   <option value="">Produto…</option>
                   {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
                 </select>
                 <input className="input input-w-sm" inputMode="decimal" value={consume.quantity} onChange={(e) => setConsume({ ...consume, quantity: decimalInput(e.target.value) })} />
-                <button className="btn btn-ghost" disabled={!consume.productId} onClick={() => void act(() => consumeLocalStockForWorkOrder(db, { organizationId: ctx.organizationId, productId: consume.productId, workOrderId: order.id, quantityThousandths: parseThousandths(consume.quantity), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
+                <button className="btn btn-ghost" disabled={!consume.productId || !canConsume} onClick={() => void act(() => consumeLocalStockForWorkOrder(db, { organizationId: ctx.organizationId, productId: consume.productId, workOrderId: order.id, quantityThousandths: parseThousandths(consume.quantity), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
                   Consumir
                 </button>
               </div>

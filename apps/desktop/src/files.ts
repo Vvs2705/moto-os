@@ -2,7 +2,8 @@ import { BaseDirectory, exists, mkdir, readFile, writeFile } from "@tauri-apps/p
 import { listLocalMediaPendingUpload, markLocalMediaUploaded, registerLocalMedia, type LocalDbExecutor } from "../../../packages/database-local/src";
 import { getDeviceToken } from "./auth";
 
-const extByMime: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "application/pdf": "pdf" };
+// Mesma allowlist do servidor (packages/sync mediaMimeTypes): HEIC não sobe, então nem entra na fila.
+const extByMime: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf" };
 
 // Flow: capture/select -> save under <AppData>/files/<entity>/<id>/ -> metadata row + FileQueued -> upload when online.
 export async function saveLocalFile(db: LocalDbExecutor, input: { organizationId: string; entityType: string; entityId: string; category: string; userId: string; file: File; visibleToCustomer?: boolean }, ctx: { deviceId: string }) {

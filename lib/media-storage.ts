@@ -1,6 +1,7 @@
 import path from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { get, put } from "@vercel/blob";
+import type { MediaMimeType } from "@/packages/sync/src";
 
 /**
  * Fotos das OS são PRIVADAS (LGPD): nunca ficam em `public/` e só saem por `GET /api/v1/media/:id`,
@@ -31,9 +32,26 @@ const blobPathname = (organizationId: string, fileName: string) => `media/${safe
 /** URL pela qual o arquivo é servido — sempre pela rota autenticada. */
 export const mediaUrl = (mediaId: string) => `/api/v1/media/${mediaId}`;
 
-/** Guardamos a rota em `Media.url`; o nome físico do arquivo vem daqui. */
+/** Guardamos a rota em `Media.url`; o nome físico do arquivo vem daqui (só id + extensão do MIME, nunca do path do dispositivo). */
 export function storedFileName(mediaId: string, ext: string) {
   return `${mediaId}.${ext}`;
+}
+
+/** Extensão por MIME aceito. `undefined` = MIME fora da allowlist (linha antiga ou forjada): não servir. */
+export const extByMime: Record<string, string | undefined> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf" };
+
+/**
+ * Tipo real do arquivo pelos magic bytes (XSS armazenado de 2026-09-03: HTML rotulado image/png era
+ * servido inline na origem de produção). Só o que dá para conferir entra: JPEG, PNG, WEBP, PDF.
+ */
+export function sniffMediaMime(bytes: Uint8Array): MediaMimeType | null {
+  const ascii = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
+  if (bytes.length < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes[0] === 0x89 && ascii(1, 4) === "PNG") return "image/png";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  if (ascii(0, 4) === "%PDF") return "application/pdf";
+  return null;
 }
 
 /** Grava a foto (Blob privado em produção, disco no dev). Sobrescreve se já existir o mesmo nome. */

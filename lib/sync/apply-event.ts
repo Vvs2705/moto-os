@@ -1,6 +1,7 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { canTransitionWorkOrder, partNatures, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue } from "@/packages/domain/src";
+import { canTransitionWorkOrder, hasPermission, partNatures, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue, type RoleValue } from "@/packages/domain/src";
+import { mediaMimeTypes } from "@/packages/sync/src";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -24,6 +25,13 @@ const optionalText = z.string().nullish();
 const status = z.enum(workOrderStatuses);
 // Natureza da peça (CDC art. 21/70) — opcional: dispositivo antigo não envia, linha antiga fica NULL.
 const partNature = z.enum(partNatures).nullish();
+// mesma conta do desktop (packages/database-local lineTotalCents): milésimos × centavos, arredondado em centavos
+const lineCents = (i: { quantityThousandths: number; unitPriceCents: number }) => Math.round((i.quantityThousandths * i.unitPriceCents) / 1000);
+// Valores vêm do cliente (achado MÉDIO de 2026-09-03): nada negativo, e desconto nunca maior que a linha.
+const quoteItem = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.nonnegative().default(0), nature: partNature })
+  .refine((i) => i.discountCents <= lineCents(i), { message: "Desconto maior que o valor do item.", path: ["discountCents"] });
+// Versão otimista: o dispositivo manda a base; a versão resultante é do servidor (base + 1), não do payload.
+const versioned = { baseVersion: int.positive() };
 
 // Each handler applies ONE local event to Postgres inside the push transaction. Throwing => event REJECTED (recorded, never retried
 // blindly by the server; the client keeps it in ERROR with the message). organization_id always comes from the authenticated token.
@@ -40,27 +48,27 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
 
   async CustomerUpdated(tx, event, ctx) {
     const p = z.object({
-      baseVersion: int.positive(), resultVersion: int.positive(),
+      ...versioned,
       patch: z.object({ name: z.string().min(1).optional(), document: optionalText, phone: optionalText, whatsapp: optionalText, email: optionalText, address: optionalText, city: optionalText, notes: optionalText, marketingConsent: z.boolean().optional() }).strict(),
     }).parse(event.payload);
     const row = await assertOwned(tx.customer.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Cliente não encontrado.");
     if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: cliente está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
-    await tx.customer.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: p.resultVersion } });
+    await tx.customer.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: row.syncVersion + 1 } });
   },
 
   async VehicleUpdated(tx, event, ctx) {
     const p = z.object({
-      baseVersion: int.positive(), resultVersion: int.positive(),
+      ...versioned,
       patch: z.object({ brand: z.string().min(1).optional(), model: z.string().min(1).optional(), plate: optionalText, chassis: optionalText, modelYear: int.nullish(), color: optionalText, currentKm: int.nonnegative().optional(), notes: optionalText }).strict(),
     }).parse(event.payload);
     const row = await assertOwned(tx.vehicle.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Moto não encontrada.");
     if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: moto está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
-    await tx.vehicle.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: p.resultVersion } });
+    await tx.vehicle.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: row.syncVersion + 1 } });
   },
 
   async ProductUpdated(tx, event, ctx) {
     const p = z.object({
-      baseVersion: int.positive(), resultVersion: int.positive(),
+      ...versioned,
       patch: z.object({ name: z.string().min(1).optional(), barcode: optionalText, oemCode: optionalText, category: optionalText, brand: optionalText, unit: z.string().min(1).optional(), location: optionalText, costCents: int.nonnegative().optional(), priceCents: int.nonnegative().optional(), minStockThousandths: int.nonnegative().optional(), active: z.boolean().optional(), defaultNature: z.enum(partNatures).optional() }).strict(),
     }).parse(event.payload);
     const row = await assertOwned(tx.product.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Produto não encontrado.");
@@ -73,7 +81,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
         ...(costCents !== undefined ? { cost: cents(costCents) } : {}),
         ...(priceCents !== undefined ? { price: cents(priceCents) } : {}),
         ...(minStockThousandths !== undefined ? { minStock: thousandths(minStockThousandths) } : {}),
-        syncVersion: p.resultVersion,
+        syncVersion: row.syncVersion + 1,
       },
     });
   },
@@ -92,6 +100,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   async WorkOrderCreated(tx, event, ctx) {
     const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), entryKm: int.nonnegative(), complaint: optionalText, quoteId: optionalText, expectedAt: optionalText, number: z.string().min(1), status, historyId: uuid, partsAuthorization: optionalText }).parse(event.payload);
     await assertOwned(tx.vehicle.findFirst({ where: { id: p.vehicleId, customerId: p.customerId, organizationId: ctx.organizationId } }), "Cliente/moto inválido.");
+    // quoteId é único na OS: apontar para orçamento de outra oficina travaria a aprovação legítima dela
+    if (p.quoteId) await assertOwned(tx.quote.findFirst({ where: { id: p.quoteId, organizationId: ctx.organizationId } }), "Orçamento inválido.");
     await tx.workOrder.create({
       data: {
         id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, vehicleId: p.vehicleId, quoteId: p.quoteId ?? undefined, number: p.number, status: p.status, entryKm: p.entryKm, complaint: p.complaint, partsAuthorization: p.partsAuthorization ?? undefined,
@@ -128,8 +138,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async QuoteCreated(tx, event, ctx) {
-    const item = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.default(0), nature: partNature });
-    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), number: z.string().min(1), totalCents: int, validUntil: z.string(), notes: optionalText, items: z.array(item).min(1) }).parse(event.payload);
+    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), number: z.string().min(1), totalCents: int.nonnegative(), validUntil: z.string(), notes: optionalText, items: z.array(quoteItem).min(1) }).parse(event.payload);
     await assertOwned(tx.vehicle.findFirst({ where: { id: p.vehicleId, customerId: p.customerId, organizationId: ctx.organizationId } }), "Cliente/moto inválido.");
     const items: Prisma.QuoteItemCreateWithoutQuoteInput[] = [];
     for (const i of p.items) {
@@ -144,8 +153,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async QuoteVersionCreated(tx, event, ctx) {
-    const item = z.object({ type: z.enum(["SERVICE", "PART", "SUPPLY"]), description: z.string().min(1), productId: optionalText, quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), discountCents: int.default(0), nature: partNature });
-    const p = z.object({ quoteVersion: int.min(2), items: z.array(item).min(1), totalCents: int, baseVersion: int.positive(), resultVersion: int.positive() }).parse(event.payload);
+    const p = z.object({ quoteVersion: int.min(2), items: z.array(quoteItem).min(1), totalCents: int.nonnegative(), ...versioned }).parse(event.payload);
     const quote = await assertOwned(tx.quote.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Orçamento não encontrado.");
     if (quote.status !== "DRAFT" && quote.status !== "SENT") throw new Error(`Conflito: orçamento já está ${quote.status}.`);
     if (p.quoteVersion !== quote.currentVersion + 1) throw new Error(`Conflito: versão de orçamento ${p.quoteVersion} não sucede a atual ${quote.currentVersion}.`);
@@ -165,7 +173,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       approvedVersion: int.positive(), channel: z.string().min(1), approvedAt: z.string(), partsAuthorization: optionalText,
       workOrder: z.object({ id: uuid, number: z.string().min(1), historyId: uuid, entryKm: int.nonnegative() }),
       reservations: z.array(z.object({ id: uuid, productId: z.string(), quantityThousandths: int.positive() })),
-      receivable: z.object({ id: uuid, amountCents: int.nonnegative() }),
+      // amountCents do payload é ignorado: o recebível vale o total do orçamento que está no banco
+      receivable: z.object({ id: uuid }),
     }).parse(event.payload);
     const quote = await assertOwned(tx.quote.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId }, include: { items: true } }), "Orçamento não encontrado.");
     if (quote.status !== "DRAFT" && quote.status !== "SENT") throw new Error(`Conflito: orçamento já está ${quote.status}.`);
@@ -182,7 +191,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       await assertOwned(tx.product.findFirst({ where: { id: r.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
       await tx.stockReservation.create({ data: { id: r.id, organizationId: ctx.organizationId, productId: r.productId, quoteId: quote.id, quantity: thousandths(r.quantityThousandths), createdAt: when } });
     }
-    await tx.financialAccount.create({ data: { id: p.receivable.id, organizationId: ctx.organizationId, customerId: quote.customerId, type: "RECEIVABLE", description: `OS ${p.workOrder.number}`, amount: cents(p.receivable.amountCents), dueDate: when, originType: "WORK_ORDER", originId: p.workOrder.id, createdAt: when } });
+    await tx.financialAccount.create({ data: { id: p.receivable.id, organizationId: ctx.organizationId, customerId: quote.customerId, type: "RECEIVABLE", description: `OS ${p.workOrder.number}`, amount: quote.total, dueDate: when, originType: "WORK_ORDER", originId: p.workOrder.id, createdAt: when } });
   },
 
   async PartSaleCreated(tx, event, ctx) {
@@ -193,6 +202,9 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       receivable: z.object({ id: uuid, amountCents: int.nonnegative(), paid: z.boolean() }),
       paymentId: z.string().uuid().nullable(), cashMovementId: z.string().uuid().nullable(), cashSessionId: z.string().uuid().nullable(),
     }).parse(event.payload);
+    // total e recebível têm de ser a soma dos itens — o dispositivo não dita o valor da receita
+    const sum = p.items.reduce((acc, i) => acc + lineCents(i), 0);
+    if (p.totalCents !== sum || p.receivable.amountCents !== sum) throw new Error(`Total da venda (${cents(p.totalCents)}) não bate com a soma dos itens (${cents(sum)}).`);
     if (p.customerId) await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
     const when = new Date(event.createdAt);
 
@@ -226,9 +238,14 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async StockMovementCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, productId: z.string(), workOrderId: optionalText, type: z.enum(["PURCHASE", "WORK_ORDER_CONSUMPTION", "POS_SALE", "RETURN", "WARRANTY", "ADJUSTMENT", "LOSS", "TRANSFER", "INVENTORY"]), quantityThousandths: int.refine((v) => v !== 0), unitCostCents: int.nonnegative(), reference: optionalText, note: optionalText }).parse(event.payload);
+    const p = z.object({ id: uuid, productId: z.string(), workOrderId: optionalText, type: z.enum(["PURCHASE", "WORK_ORDER_CONSUMPTION", "POS_SALE", "RETURN", "WARRANTY", "ADJUSTMENT", "LOSS", "TRANSFER", "INVENTORY"]), quantityThousandths: int.refine((v) => v !== 0), unitCostCents: int.nonnegative(), reference: optionalText, note: optionalText })
+      // Consumo na OS é o único movimento que o mecânico pode emitir (permissão "orders"): sem OS e saída
+      // negativa, virava ajuste livre de estoque por quem não tem "inventory" (achado MÉDIO de 2026-09-03).
+      .refine((v) => v.type !== "WORK_ORDER_CONSUMPTION" || (Boolean(v.workOrderId) && v.quantityThousandths < 0), { message: "Consumo na OS exige workOrderId e quantidade negativa.", path: ["workOrderId"] })
+      .parse(event.payload);
     await assertOwned(tx.product.findFirst({ where: { id: p.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
-    if (p.workOrderId) await assertOwned(tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } }), "OS inválida.");
+    const wo = p.workOrderId ? await assertOwned(tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } }), "OS inválida.") : null;
+    if (p.type === "WORK_ORDER_CONSUMPTION" && wo && !consumingWorkOrderStatuses.includes(wo.status)) throw new Error(`OS em ${wo.status} não está em execução; não aceita consumo de peça.`);
     // serializa por produto antes de somar o saldo (READ COMMITTED não vê o insert concorrente não-commitado)
     if (p.quantityThousandths < 0) await tx.$executeRaw`SELECT 1 FROM "Product" WHERE id = ${p.productId} AND "organizationId" = ${ctx.organizationId} FOR UPDATE`;
     await tx.stockMovement.create({ data: { id: p.id, organizationId: ctx.organizationId, productId: p.productId, workOrderId: p.workOrderId ?? undefined, type: p.type, quantity: thousandths(p.quantityThousandths), unitCost: cents(p.unitCostCents), reference: p.reference, note: p.note, userId: ctx.userId, createdAt: new Date(event.createdAt) } });
@@ -238,9 +255,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     // Só movimento de SAÍDA é barrado: uma entrada nunca pode ser recusada por um saldo já negativo,
     // senão um estoque estourado antes desta guarda ficaria impossível de corrigir.
     if (p.quantityThousandths < 0) await assertNonNegativeStock(tx, ctx.organizationId, p.productId);
-    if (p.type === "WORK_ORDER_CONSUMPTION" && p.workOrderId) {
-      const wo = await tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } });
-      if (wo?.quoteId) await tx.stockReservation.updateMany({ where: { organizationId: ctx.organizationId, quoteId: wo.quoteId, productId: p.productId, active: true }, data: { active: false, releasedAt: new Date(event.createdAt) } });
+    if (p.type === "WORK_ORDER_CONSUMPTION" && wo?.quoteId) {
+      await tx.stockReservation.updateMany({ where: { organizationId: ctx.organizationId, quoteId: wo.quoteId, productId: p.productId, active: true }, data: { active: false, releasedAt: new Date(event.createdAt) } });
     }
   },
 
@@ -260,6 +276,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
 
   async PaymentReceived(tx, event, ctx) {
     const p = z.object({ id: uuid, accountId: z.string(), amountCents: int.positive(), method: z.string().min(1), note: optionalText, receivedAt: z.string() }).parse(event.payload);
+    // serializa por conta ANTES de ler o status: dois recebimentos do mesmo título em bancadas diferentes não podem ambos ver OPEN
+    await lockFinancialAccount(tx, ctx.organizationId, p.accountId);
     const account = await assertOwned(tx.financialAccount.findFirst({ where: { id: p.accountId, organizationId: ctx.organizationId } }), "Conta inválida.");
     if (account.status !== "OPEN") throw new Error(`Conflito: conta está ${account.status}.`);
     await tx.payment.create({ data: { id: p.id, organizationId: ctx.organizationId, financialAccountId: account.id, amount: cents(p.amountCents), method: p.method, userId: ctx.userId, note: p.note, createdAt: new Date(p.receivedAt) } });
@@ -269,6 +287,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   async PaymentReversed(tx, event, ctx) {
     const p = z.object({ id: uuid, paymentId: z.string(), accountId: z.string(), amountCents: int.negative(), note: optionalText, reversedAt: z.string() }).parse(event.payload);
     const original = await assertOwned(tx.payment.findFirst({ where: { id: p.paymentId, organizationId: ctx.organizationId } }), "Pagamento não encontrado.");
+    await lockFinancialAccount(tx, ctx.organizationId, original.financialAccountId);
     if (await tx.payment.findFirst({ where: { reversesPaymentId: original.id } })) throw new Error("Pagamento já estornado.");
     await tx.payment.create({ data: { id: p.id, organizationId: ctx.organizationId, financialAccountId: original.financialAccountId, amount: cents(p.amountCents), method: original.method, reversesPaymentId: original.id, userId: ctx.userId, note: p.note, createdAt: new Date(p.reversedAt) } });
     await tx.financialAccount.update({ where: { id: original.financialAccountId }, data: { status: "OPEN", paidAt: null } });
@@ -277,17 +296,15 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   async WorkOrderNotesUpdated(tx, event, ctx) {
     // Observação do mecânico: dado interno da oficina. Sobe para a nuvem para não se perder
     // na troca de máquina, mas NUNCA é exposto pelo portal do cliente (ver app/api/portal).
-    const p = z.object({
-      baseVersion: int.positive(), resultVersion: int.positive(),
-      mechanicNotes: optionalText, mechanicUserId: optionalText, mechanicName: optionalText,
-    }).parse(event.payload);
+    const p = z.object({ ...versioned, mechanicNotes: optionalText, mechanicName: optionalText }).parse(event.payload);
     const row = await assertOwned(tx.workOrder.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "OS não encontrada.");
     // ponytail: WorkOrder não tem coluna de versão no servidor — os outros handlers de OS
     // guardam pelo status. O guard otimista de versão roda no dispositivo (work_orders.version).
     // Se um dia duas bancadas editarem a MESMA observação em paralelo, aí sim vale a coluna syncVersion.
+    // O responsável pela observação é quem está autenticado (mechanicUserId do payload é descartado).
     await tx.workOrder.update({
       where: { id: row.id },
-      data: { mechanicNotes: p.mechanicNotes ?? null, mechanicUserId: p.mechanicUserId ?? null, mechanicName: p.mechanicName ?? null },
+      data: { mechanicNotes: p.mechanicNotes ?? null, mechanicUserId: p.mechanicNotes ? ctx.userId : null, mechanicName: p.mechanicNotes ? (p.mechanicName ?? null) : null },
     });
   },
 
@@ -297,9 +314,15 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     // caixa na mesma manhã e ambos recebiam ACK — o valor esperado no fechamento saía errado nos dois.
     // Rejeitar é o comportamento certo: o operador vê o conflito em vez de descobrir na conferência.
     if (await tx.cashSession.findFirst({ where: { organizationId: ctx.organizationId, closedAt: null } })) {
-      throw new Error("Já existe caixa aberto nesta oficina.");
+      throw new Error("Já existe um caixa aberto.");
     }
-    await tx.cashSession.create({ data: { id: p.id, organizationId: ctx.organizationId, openedById: ctx.userId, openingAmount: cents(p.openingAmountCents), openedAt: new Date(p.openedAt) } });
+    try {
+      await tx.cashSession.create({ data: { id: p.id, organizationId: ctx.organizationId, openedById: ctx.userId, openingAmount: cents(p.openingAmountCents), openedAt: new Date(p.openedAt) } });
+    } catch (error) {
+      // corrida entre dois pushes: o índice único parcial CashSession_one_open_per_org (migração 20260824130000) decide
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new Error("Já existe um caixa aberto.");
+      throw error;
+    }
   },
 
   async CashMovementCreated(tx, event, ctx) {
@@ -317,7 +340,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async FileQueued(tx, event, ctx) {
-    const p = z.object({ id: uuid, entityType: z.enum(["WorkOrder", "Customer", "Vehicle"]), entityId: z.string(), category: z.string(), localPath: z.string(), mimeType: z.string(), originalName: z.string(), sizeBytes: int.nonnegative(), visibleToCustomer: z.boolean().default(false) }).parse(event.payload);
+    // mimeType fechado na allowlist (XSS armazenado de 2026-09-03: text/html rotulado como foto); o upload confere os magic bytes
+    const p = z.object({ id: uuid, entityType: z.enum(["WorkOrder", "Customer", "Vehicle"]), entityId: z.string(), category: z.string(), localPath: z.string(), mimeType: z.enum(mediaMimeTypes), originalName: z.string(), sizeBytes: int.nonnegative(), visibleToCustomer: z.boolean().default(false) }).parse(event.payload);
     // a entidade anexada tem de pertencer à organização do token
     // z.enum acima elimina o "senão": não existe entityType que escape da checagem de posse.
     if (p.entityType === "WorkOrder") await assertOwned(tx.workOrder.findFirst({ where: { id: p.entityId, organizationId: ctx.organizationId } }), "OS inválida.");
@@ -332,6 +356,15 @@ async function assertOwned<T>(query: Promise<T | null>, message: string): Promis
   const row = await query;
   if (!row) throw new Error(message);
   return row;
+}
+
+// OS "em execução": só nesses status a peça sai da prateleira para a bancada. PAUSED entra porque a
+// execução só está suspensa; a baixa automática ao concluir chega em QUALITY_CHECK ou já em COMPLETED.
+const consumingWorkOrderStatuses: string[] = ["APPROVED", "IN_PROGRESS", "PAUSED", "QUALITY_CHECK", "COMPLETED"];
+
+/** Mesmo padrão do lock por produto: SELECT ... FOR UPDATE antes de ler/gravar o título (READ COMMITTED). */
+function lockFinancialAccount(tx: Tx, organizationId: string, accountId: string) {
+  return tx.$executeRaw`SELECT 1 FROM "FinancialAccount" WHERE id = ${accountId} AND "organizationId" = ${organizationId} FOR UPDATE`;
 }
 
 /**
@@ -374,6 +407,36 @@ export function syncEventPermission(event: { eventType: string; payload: unknown
 }
 
 /**
+ * RBAC do PULL (achado ALTO de 2026-09-03): o pull entregava CPF, e-mail, endereço e o caixa a qualquer token.
+ * Leitura é mais larga que escrita de propósito: o SQLite do desktop tem FK (OS → cliente/moto/orçamento,
+ * item → produto), então quem trabalha na OS precisa receber os cadastros operacionais. O corte é onde dói:
+ *  - dinheiro (permissão "finance"/"cash" no mapa do push) só para quem tem a permissão;
+ *  - dado pessoal do cliente (documento, e-mail, endereço) sai redigido para quem não tem "customers" —
+ *    nome e telefone/WhatsApp ficam, o mecânico precisa avisar o cliente.
+ * O cursor avança pelo que foi LIDO, não pelo que foi entregue: evento filtrado hoje não volta se o papel mudar.
+ */
+const customerPii = ["document", "email", "address"] as const;
+export function filterPullChanges<T extends { eventType: string; payload: unknown }>(role: RoleValue, changes: T[]): T[] {
+  const out: T[] = [];
+  for (const change of changes) {
+    const permission = syncEventPermission(change);
+    if (permission === "finance" || permission === "cash") {
+      if (hasPermission(role, permission)) out.push(change);
+      continue;
+    }
+    if ((change.eventType === "CustomerCreated" || change.eventType === "CustomerUpdated") && !hasPermission(role, "customers") && change.payload && typeof change.payload === "object") {
+      const payload = { ...(change.payload as Record<string, unknown>) };
+      const target = change.eventType === "CustomerUpdated" && payload.patch && typeof payload.patch === "object" ? (payload.patch = { ...(payload.patch as Record<string, unknown>) }) : payload;
+      for (const key of customerPii) delete target[key];
+      out.push({ ...change, payload });
+      continue;
+    }
+    out.push(change);
+  }
+  return out;
+}
+
+/**
  * Evento que ESTE servidor ainda não conhece — quase sempre um desktop mais novo que a nuvem.
  * Diferente de um conflito ou payload inválido: não é culpa do dado, é versão. Por isso a rota
  * de push não grava rejeição definitiva; o dispositivo continua tentando até o deploy chegar.
@@ -391,7 +454,8 @@ export async function applySyncEvent(tx: Tx, event: IncomingSyncEvent, ctx: Appl
   const handler = handlers[event.eventType];
   if (!handler) throw new UnknownEventTypeError(event.eventType);
   await handler(tx, event, ctx);
+  // createdAt da auditoria é a hora do SERVIDOR (default now()); a hora que o dispositivo alegou vai em `after`
   await tx.auditLog.create({
-    data: { organizationId: ctx.organizationId, userId: ctx.userId, action: `sync.${event.eventType}`, entity: event.entityType, entityId: event.entityId, after: { deviceId: ctx.deviceId, eventId: event.id } as Prisma.InputJsonValue, createdAt: new Date(event.createdAt) },
+    data: { organizationId: ctx.organizationId, userId: ctx.userId, action: `sync.${event.eventType}`, entity: event.entityType, entityId: event.entityId, after: { deviceId: ctx.deviceId, eventId: event.id, deviceCreatedAt: event.createdAt } as Prisma.InputJsonValue },
   });
 }
