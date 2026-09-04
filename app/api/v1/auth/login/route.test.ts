@@ -27,7 +27,7 @@ const user = (over: Record<string, unknown> = {}) => ({
   id: "u1", name: "Ana", email: "ana@oficina.com.br", passwordHash: hashSync("Senha@123", 4), active: true,
   failedLoginCount: 0, lockedUntil: null, twoFactorEnabled: true, totpSecret: SECRET, totpLastStep: null, recoveryCodes: [],
   twoFactorFailedCount: 0, twoFactorLockedUntil: null, sessionVersion: 3,
-  memberships: [{ organizationId: "org1", role: "OWNER" }],
+  memberships: [{ organizationId: "org1", role: "OWNER", organization: { name: "Oficina do Caio" } }],
   ...over,
 });
 const login = (extra: Record<string, unknown> = {}) =>

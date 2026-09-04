@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     const body = bodySchema.parse(await request.json());
     const email = body.email.toLowerCase();
     const ip = clientIp(request.headers);
-    const user = await db.user.findUnique({ where: { email }, include: { memberships: { orderBy: { id: "asc" } } } });
+    const user = await db.user.findUnique({ where: { email }, include: { memberships: { orderBy: { id: "asc" }, include: { organization: { select: { name: true } } } } } });
     const membership = user?.memberships[0];
     const passwordOk = await checkPassword(user, body.password); // sempre roda o bcrypt, mesmo sem usuário
     if (!user || !membership || !passwordOk) {
@@ -57,7 +57,7 @@ export async function POST(request: Request) {
       update: { name: body.device.name, appVersion: body.device.appVersion, lastSeenAt: new Date() },
     });
 
-    const session = { userId: user.id, organizationId: membership.organizationId, role: membership.role, name: user.name, deviceId: body.device.id };
+    const session = { userId: user.id, organizationId: membership.organizationId, role: membership.role, name: user.name, organizationName: membership.organization.name, deviceId: body.device.id };
     const token = await signDeviceToken(session, user.sessionVersion);
     await audit({ organizationId: membership.organizationId, userId: user.id, action: "auth.device.login", entity: "Device", entityId: body.device.id, ip, after: { name: body.device.name } });
     return Response.json({ token, expiresInSeconds: API_TOKEN_TTL_SECONDS, session });

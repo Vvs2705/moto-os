@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { bindDeviceToOrganization, type LocalDbExecutor } from "../../../packages/database-local/src";
 import { APP_VERSION } from "./local-db";
 
-export type AuthSession = { userId: string; organizationId: string; role: string; name: string; deviceId: string };
+export type AuthSession = { userId: string; organizationId: string; role: string; name: string; organizationName?: string; deviceId: string };
 export type StoredAuth = { session: AuthSession; apiBaseUrl: string; lastOnlineLoginAt: string; tokenExpiresAt: string; email: string };
 
 const OFFLINE_LOGIN_DAYS_DEFAULT = 30;

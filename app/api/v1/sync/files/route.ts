@@ -1,4 +1,5 @@
-import { authenticateDevice } from "@/lib/api-auth";
+import { ApiAuthError, authenticateDevice } from "@/lib/api-auth";
+import { assertWritable } from "@/lib/billing";
 import { db } from "@/lib/db";
 import { extByMime, mediaUrl, saveMedia, sniffMediaMime, storedFileName } from "@/lib/media-storage";
 import { safeJsonError } from "@/lib/sync/errors";
@@ -13,6 +14,7 @@ const MAX_BYTES = 4 * 1024 * 1024;
 export async function POST(request: Request) {
   try {
     const session = await authenticateDevice(request);
+    await assertWritable(session.organizationId).catch((e: unknown) => { throw new ApiAuthError(e instanceof Error ? e.message : "Assinatura inativa.", 402); });
     const form = await request.formData();
     const mediaId = String(form.get("mediaId") ?? "");
     const file = form.get("file");

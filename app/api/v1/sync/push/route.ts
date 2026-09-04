@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { authenticateDevice } from "@/lib/api-auth";
+import { ApiAuthError, authenticateDevice } from "@/lib/api-auth";
 import { db } from "@/lib/db";
+import { assertWritable } from "@/lib/billing";
 import { applySyncEvent, syncEventPermission, UnknownEventTypeError } from "@/lib/sync/apply-event";
 import { isTransientDbError, rejectionMessage, safeJsonError, TRANSIENT_MESSAGE } from "@/lib/sync/errors";
 import { hasPermission, type RoleValue } from "@/packages/domain/src";
@@ -26,6 +27,8 @@ type Ack = { id: string; status: "ACK" } | { id: string; status: "REJECTED"; err
 export async function POST(request: Request) {
   try {
     const session = await authenticateDevice(request);
+    // Assinatura vencida deixa o app somente leitura, igual à web (402 = o desktop mostra o aviso).
+    await assertWritable(session.organizationId).catch((e: unknown) => { throw new ApiAuthError(e instanceof Error ? e.message : "Assinatura inativa.", 402); });
     const { events } = bodySchema.parse(await request.json());
     const acks: Ack[] = [];
 
