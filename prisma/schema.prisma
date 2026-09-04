@@ -99,9 +99,26 @@ model Organization {
   instagram       String?
   facebook        String?
   mapsUrl         String?
+  // Assinatura SaaS (Mercado Pago). Regras em docs/saas-multitenant-roadmap.md: teste 14 dias sem cartão;
+  // vencida -> 7 dias de tolerância -> SOMENTE LEITURA (nunca apaga); cancelada -> dados guardados 90 dias.
+  plan                 Plan               @default(ESSENCIAL)
+  subscriptionStatus   SubscriptionStatus @default(TRIALING)
+  trialEndsAt          DateTime?
+  currentPeriodEnd     DateTime?
+  canceledAt           DateTime?
+  purgeAfter           DateTime?
+  mpPreapprovalId      String?   @unique
+  mpPayerEmail         String?
+  billingCycle         String?   // MENSAL | ANUAL
+  // Aceite dos termos/políticas (registro de que o contratante foi comunicado) + e-mail enviado.
+  termsVersion         String?
+  termsAcceptedAt      DateTime?
+  termsAcceptedByUserId String?
+  policiesEmailSentAt  DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   memberships     OrganizationUser[]
+  billingEvents   BillingEvent[]
   customers       Customer[]
   vehicles        Vehicle[]
   products        Product[]
@@ -132,6 +149,17 @@ model User {
   totpSecret       String?
   totpLastStep     Int?
   recoveryCodes    String[] @default([])
+  // Bloqueio por conta (independe de IP/instância): login e 2FA.
+  failedLoginCount     Int       @default(0)
+  lockedUntil          DateTime?
+  twoFactorFailedCount Int       @default(0)
+  twoFactorLockedUntil DateTime?
+  // Incrementa ao trocar senha / desligar 2FA: invalida todo JWT (web e dispositivo) emitido antes.
+  sessionVersion       Int       @default(0)
+  // Confirmação de e-mail no cadastro (anti-robô). Token guardado como hash sha256.
+  emailVerifiedAt      DateTime?
+  emailVerifyTokenHash String?   @unique
+  emailVerifyExpiresAt DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   memberships  OrganizationUser[]
@@ -521,6 +549,43 @@ model Media {
   createdAt      DateTime @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   @@index([organizationId, entityType, entityId, createdAt])
+}
+
+enum Plan {
+  ESSENCIAL
+  OFICINA
+  REDE
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  READ_ONLY
+  CANCELED
+}
+
+/// Todo evento recebido do gateway (webhook) ou gerado por nós. externalId único = idempotência do webhook.
+model BillingEvent {
+  id             String   @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  provider       String   @default("mercadopago")
+  externalId     String   @unique
+  type           String
+  status         String?
+  amountCents    Int?
+  raw            Json?
+  receivedAt     DateTime @default(now())
+
+  @@index([organizationId, receivedAt])
+}
+
+/// Limite compartilhado entre instâncias (Vercel não compartilha memória): chave livre (ip, cpf-hash, e-mail).
+model RateLimit {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
 }
 
 enum SyncEventStatus {
