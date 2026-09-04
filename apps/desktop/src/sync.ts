@@ -3,6 +3,14 @@ import { formatSyncIndicator, type SyncSummary } from "../../../packages/sync/sr
 import { getDeviceToken } from "./auth";
 import { uploadPendingMedia } from "./files";
 
+// 401 = token do dispositivo invalidado (senha trocada, 2FA desligado, dispositivo revogado ou versão nova da
+// sessão): só um novo login online resolve. 402 = assinatura somente leitura: a mensagem do servidor já explica.
+async function apiError(res: Response, op: string): Promise<Error> {
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (res.status === 401) return new Error("Sua sessão neste computador expirou. Entre de novo online para voltar a sincronizar.");
+  return new Error(body.error ?? `${op} falhou (${res.status})`);
+}
+
 export const SYNC_INTERVAL_MS = 30_000;
 
 export function httpPushTransport(apiBaseUrl: string) {
@@ -16,8 +24,7 @@ export function httpPushTransport(apiBaseUrl: string) {
         body: JSON.stringify({ events }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `push falhou (${res.status})`);
+        throw await apiError(res, "push");
       }
       return ((await res.json()) as { acks: SyncPushAck[] }).acks;
     },
@@ -31,8 +38,7 @@ export function httpPullTransport(apiBaseUrl: string) {
       if (!token) throw new Error("Sem token de dispositivo; faça login online.");
       const res = await fetch(`${apiBaseUrl}/api/v1/sync/pull?cursor=${cursor}`, { headers: { authorization: `Bearer ${token}` } });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `pull falhou (${res.status})`);
+        throw await apiError(res, "pull");
       }
       return res.json();
     },

@@ -1,4 +1,5 @@
 import { SignJWT, jwtVerify } from "jose";
+import { TRANSIENT_MESSAGE, isTransientDbError, rejectionMessage } from "@/lib/sync/errors";
 import { db } from "./db";
 import type { Session } from "./session";
 import { loadSessionSecret } from "./session-secret";
@@ -8,9 +9,11 @@ export const API_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days: device token
 
 export type DeviceSession = Session & { deviceId: string };
 
-export async function signDeviceToken(session: DeviceSession) {
-  return new SignJWT(session as unknown as Record<string, unknown>)
+// audience "device": este token nunca vale como cookie do site (getSession exige "web"). `sv` = User.sessionVersion.
+export async function signDeviceToken(session: DeviceSession, sessionVersion: number) {
+  return new SignJWT({ ...session, sv: sessionVersion })
     .setProtectedHeader({ alg: "HS256" })
+    .setAudience("device")
     .setIssuedAt()
     .setExpirationTime(`${API_TOKEN_TTL_SECONDS}s`)
     .sign(secret);
@@ -28,10 +31,10 @@ export async function authenticateDevice(request: Request): Promise<DeviceSessio
   const token = header.startsWith("Bearer ") ? header.slice(7) : null;
   if (!token) throw new ApiAuthError("Token ausente.", 401);
 
-  let session: DeviceSession;
+  let session: DeviceSession & { sv?: number };
   try {
-    const { payload } = await jwtVerify(token, secret);
-    session = payload as unknown as DeviceSession;
+    const { payload } = await jwtVerify(token, secret, { audience: "device" });
+    session = payload as unknown as DeviceSession & { sv?: number };
   } catch {
     throw new ApiAuthError("Token inválido ou expirado.", 401);
   }
@@ -42,14 +45,17 @@ export async function authenticateDevice(request: Request): Promise<DeviceSessio
     db.device.findUnique({ where: { id: session.deviceId } }),
   ]);
   if (!membership?.user.active) throw new ApiAuthError("Usuário inativo.", 403);
+  // senha trocada / 2FA desligado depois da emissão: o dispositivo precisa entrar de novo
+  if (membership.user.sessionVersion !== session.sv) throw new ApiAuthError("Token inválido ou expirado.", 401);
   if (!device || device.organizationId !== session.organizationId || device.revokedAt) throw new ApiAuthError("Dispositivo revogado ou desconhecido.", 403);
 
   await db.device.update({ where: { id: device.id }, data: { lastSeenAt: new Date() } });
-  return { ...session, role: membership.role };
+  return { userId: session.userId, organizationId: session.organizationId, name: session.name, deviceId: session.deviceId, role: membership.role };
 }
 
 export function jsonError(error: unknown) {
   if (error instanceof ApiAuthError) return Response.json({ error: error.message }, { status: error.status });
-  const message = error instanceof Error ? error.message : "Erro interno.";
-  return Response.json({ error: message }, { status: 400 });
+  // Erro transitório do banco: 503 para o dispositivo reenviar; nunca texto cru do Prisma (caminho/host).
+  if (isTransientDbError(error)) return Response.json({ error: TRANSIENT_MESSAGE }, { status: 503 });
+  return Response.json({ error: rejectionMessage(error) }, { status: 400 });
 }

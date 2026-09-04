@@ -81,16 +81,25 @@ export function assertSecureApiBaseUrl(apiBaseUrl: string) {
   }
 }
 
+/** Senha certa, mas a conta tem verificação em duas etapas: a UI pede o código e chama loginOnline de novo. */
+export class TwoFactorRequiredError extends Error {
+  constructor() { super("Informe o código da verificação em duas etapas."); this.name = "TwoFactorRequiredError"; }
+}
+
+export type LoginOnlineInput = { apiBaseUrl: string; email: string; password: string; deviceId: string; totp?: string; recoveryCode?: string };
+
 // --- Online login (first login on a device requires the server) ---
-export async function loginOnline(db: LocalDbExecutor, input: { apiBaseUrl: string; email: string; password: string; deviceId: string }): Promise<StoredAuth> {
+export async function loginOnline(db: LocalDbExecutor, input: LoginOnlineInput): Promise<StoredAuth> {
   assertSecureApiBaseUrl(input.apiBaseUrl);
   const res = await fetch(`${input.apiBaseUrl.replace(/\/$/, "")}/api/v1/auth/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: input.email, password: input.password, device: { id: input.deviceId, name: `Desktop ${navigator.platform || "Windows"}`, platform: "windows", appVersion: APP_VERSION } }),
+    // JSON.stringify omite undefined: totp/recoveryCode só vão quando informados
+    body: JSON.stringify({ email: input.email, password: input.password, totp: input.totp || undefined, recoveryCode: input.recoveryCode || undefined, device: { id: input.deviceId, name: `Desktop ${navigator.platform || "Windows"}`, platform: "windows", appVersion: APP_VERSION } }),
   });
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (body.code === "2fa_required") throw new TwoFactorRequiredError();
     throw new Error(body.error ?? `Falha no login (${res.status})`);
   }
   const body = (await res.json()) as { token: string; expiresInSeconds: number; session: AuthSession };

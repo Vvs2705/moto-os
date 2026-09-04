@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createLocalCustomer, listLocalCustomers, recoverStuckOutbox, updateLocalCustomer, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
-import { loadStoredAuth, loginOffline, loginOnline, type StoredAuth } from "./auth";
+import { loadStoredAuth, loginOffline, loginOnline, TwoFactorRequiredError, type StoredAuth } from "./auth";
 import { runDailyBackup } from "./backup";
 import {
   IconAlert, IconBike, IconBolt, IconCash, IconChart, IconCheck, IconEdit, IconFile, IconLogout,
@@ -76,6 +76,10 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
   const [apiBaseUrl, setApiBaseUrl] = useState(stored?.apiBaseUrl ?? DEFAULT_API_BASE_URL);
   const [email, setEmail] = useState(stored?.email ?? "");
   const [password, setPassword] = useState("");
+  // 2º fator: o servidor responde "2fa_required" e a tela passa a pedir o código (do app ou de recuperação)
+  const [twoFactor, setTwoFactor] = useState(false);
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const online = navigator.onLine;
@@ -85,9 +89,11 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
     setBusy(true);
     setError(null);
     try {
-      onLogin(mode === "online" ? await loginOnline(boot.db, { apiBaseUrl, email, password, deviceId: boot.deviceId }) : await loginOffline(boot.db, { email, password }));
+      const second = twoFactor ? (useRecovery ? { recoveryCode: code } : { totp: code }) : {};
+      onLogin(mode === "online" ? await loginOnline(boot.db, { apiBaseUrl, email, password, deviceId: boot.deviceId, ...second }) : await loginOffline(boot.db, { email, password }));
     } catch (e) {
-      setError(errorMessage(e));
+      if (e instanceof TwoFactorRequiredError) setTwoFactor(true);
+      else setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -122,6 +128,15 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
             <label htmlFor="pwd">Senha</label>
             <input id="pwd" className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required autoComplete="current-password" />
           </div>
+          {twoFactor && (
+            <div className="field">
+              <label htmlFor="otp">{useRecovery ? "Código de recuperação" : "Código da verificação em duas etapas"}</label>
+              <input id="otp" className="input" value={code} onChange={(e) => setCode(e.target.value)} inputMode={useRecovery ? "text" : "numeric"} maxLength={useRecovery ? 11 : 6} pattern={useRecovery ? undefined : "[0-9]{6}"} placeholder={useRecovery ? "XXXXX-XXXXX" : "123456"} autoComplete="one-time-code" autoFocus required />
+              <button type="button" className="btn btn-ghost" style={{ alignSelf: "flex-start", padding: 0, fontSize: 12 }} onClick={() => { setUseRecovery(!useRecovery); setCode(""); }}>
+                {useRecovery ? "usar código do aplicativo autenticador" : "usar código de recuperação"}
+              </button>
+            </div>
+          )}
 
           <div className="btn-row" style={{ marginTop: 2 }}>
             <button className="btn btn-primary" type="button" disabled={busy} onClick={(e) => submit(e, "online")}>

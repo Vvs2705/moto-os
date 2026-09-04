@@ -1,25 +1,40 @@
 import { AppShell } from "@/components/AppShell";
 import { Field } from "@/components/FormField";
 import { db } from "@/lib/db";
-import { requireSession } from "@/lib/session";
+import { LOCK_MINUTES, requireSession } from "@/lib/session";
 import { otpauthUri } from "@/lib/totp";
 import { PASSWORD_MIN_LENGTH } from "@/packages/domain/src";
-import { cancelTwoFactorSetupAction, changePasswordAction, disableTwoFactorAction, startTwoFactorSetupAction } from "./actions";
+import { cancelTwoFactorSetupAction, changePasswordAction, disableTwoFactorAction, revokeDeviceAction, startTwoFactorSetupAction } from "./actions";
 import { ConfirmForm } from "./confirm-form";
 
-const SAVED: Record<string, string> = { senha: "Senha alterada.", "2fa_off": "Verificação em duas etapas desativada." };
+const SAVED: Record<string, string> = { senha: "Senha alterada. As outras sessões e dispositivos precisarão entrar de novo.", "2fa_off": "Verificação em duas etapas desativada.", dispositivo: "Dispositivo revogado. Ele não entra nem sincroniza mais com esta oficina." };
+// código → mensagem (texto livre em ?error= era refletido na tela)
+const ERRORS: Record<string, string> = {
+  "2fa_ativa": "A verificação em duas etapas já está ativa.",
+  "2fa_inativa": "A verificação em duas etapas não está ativa.",
+  senha_atual: "Senha atual incorreta.",
+  codigo: "Código inválido ou já utilizado.",
+  codigo_limite: `Muitas tentativas de código. Aguarde ${LOCK_MINUTES} minutos.`,
+  senha_politica: `A nova senha precisa de pelo menos ${PASSWORD_MIN_LENGTH} caracteres, com letra maiúscula, minúscula, número e caractere especial.`,
+  confirmacao: "A confirmação não confere com a nova senha.",
+  senha_igual: "A nova senha deve ser diferente da atual.",
+  permissao: "Sem permissão para esta operação.",
+};
+const fmt = (d: Date) => d.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
 
 export default async function Seguranca({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
   const s = await requireSession();
   const { error, saved } = await searchParams;
   const u = await db.user.findUniqueOrThrow({ where: { id: s.userId }, select: { email: true, twoFactorEnabled: true, totpSecret: true, recoveryCodes: true } });
   const setupPending = !u.twoFactorEnabled && !!u.totpSecret;
+  const manages = s.role === "OWNER" || s.role === "MANAGER";
+  const devices = manages ? await db.device.findMany({ where: { organizationId: s.organizationId }, orderBy: { lastSeenAt: "desc" } }) : [];
 
   return <AppShell title="Segurança da conta">
     <div className="grid">
       <section className="card span6">
         <h2>Verificação em duas etapas</h2>
-        {error && <p role="alert" className="badge danger">{error}</p>}
+        {error && ERRORS[error] && <p role="alert" className="badge danger">{ERRORS[error]}</p>}
         {saved && SAVED[saved] && <p role="status" className="badge">{SAVED[saved]}</p>}
 
         {u.twoFactorEnabled && <div className="stack">
@@ -58,6 +73,19 @@ export default async function Seguranca({ searchParams }: { searchParams: Promis
           <button>Alterar senha</button>
         </form>
       </section>
+
+      {manages && <section className="card span12">
+        <h2>Dispositivos da oficina</h2>
+        <p className="muted">Computadores com o aplicativo Moto-OS que já entraram nesta oficina. Revogar impede o dispositivo de entrar e sincronizar.</p>
+        {devices.length === 0 ? <p className="muted">Nenhum dispositivo ainda.</p> : <table>
+          <thead><tr><th>Nome</th><th>Plataforma</th><th>Versão</th><th>Último acesso</th><th>Situação</th><th></th></tr></thead>
+          <tbody>{devices.map((d) => <tr key={d.id}>
+            <td>{d.name}</td><td>{d.platform}</td><td>{d.appVersion}</td><td>{fmt(d.lastSeenAt)}</td>
+            <td>{d.revokedAt ? <span className="badge danger">Revogado em {fmt(d.revokedAt)}</span> : <span className="badge">Ativo</span>}</td>
+            <td>{!d.revokedAt && <form action={revokeDeviceAction}><input type="hidden" name="deviceId" value={d.id} /><button className="secondary">Revogar</button></form>}</td>
+          </tr>)}</tbody>
+        </table>}
+      </section>}
     </div>
   </AppShell>;
 }
