@@ -5,7 +5,11 @@ import { PLANS, SUBSCRIPTION_RULES, formatBRL, type PlanCode } from "@/packages/
 // Dono: confirmar o e-mail de suporte, a razão social/CNPJ e a comarca antes de publicar.
 const CONTATO = "suporte@vstack-solutions.com.br";
 const EMPRESA = "VSTACK Solutions";
-const FORO = "comarca de domicílio da VSTACK Solutions"; // ex.: "comarca de São Paulo/SP"
+const CNPJ = "40.204.602/0001-85";
+const SEDE = "Caieiras/SP";
+/** Identificação completa do fornecedor, usada no rodapé e no primeiro parágrafo. */
+const EMPRESA_COMPLETA = `${EMPRESA}, CNPJ ${CNPJ}, com sede em ${SEDE}`;
+const FORO = "comarca de Caieiras/SP";
 
 export const metadata: Metadata = { title: "Termos de uso — Moto-OS", description: "Termos de uso do Moto-OS: planos, teste grátis, cobrança, cancelamento e responsabilidades." };
 
@@ -22,7 +26,7 @@ export default function Termos() {
         <p className="muted tiny">Versão {R.termsVersion}. Vale para quem cria conta a partir desta data. Leia também a <Link href="/privacidade" style={{ color: "var(--accent)" }}>Política de privacidade</Link>.</p>
 
         <h2 style={h2}>1. O que é o Moto-OS</h2>
-        <p>O Moto-OS é um software de gestão para oficinas de motos: ordens de serviço, orçamentos, clientes, motos, estoque, caixa, financeiro e portal do cliente. Ele é oferecido pela {EMPRESA} ("nós") como <strong>licença de uso por assinatura</strong>: você paga enquanto usa e não compra o programa. Inclui a versão web e o aplicativo para Windows, que funciona sem internet e sincroniza quando ela volta.</p>
+        <p>O Moto-OS é um software de gestão para oficinas de motos: ordens de serviço, orçamentos, clientes, motos, estoque, caixa, financeiro e portal do cliente. Ele é oferecido por {EMPRESA_COMPLETA} ("nós") como <strong>licença de uso por assinatura</strong>: você paga enquanto usa e não compra o programa. Inclui a versão web e o aplicativo para Windows, que funciona sem internet e sincroniza quando ela volta.</p>
 
         <h2 style={h2}>2. Sua conta</h2>
         <p>Ao criar a conta você informa dados verdadeiros da oficina e do responsável e confirma o e-mail pelo link que enviamos. A senha é sua e intransferível; recomendamos ativar a verificação em duas etapas. O que for feito na sua conta é de sua responsabilidade. Você pode convidar sua equipe conforme o limite de usuários do plano.</p>
@@ -73,7 +77,7 @@ export default function Termos() {
         <h2 style={h2}>14. Lei e foro</h2>
         <p>Valem as leis do Brasil, em especial o Código de Defesa do Consumidor, o Marco Civil da Internet e a LGPD. Fica eleito o foro da {FORO} para resolver o que não for resolvido diretamente conosco pelo e-mail {CONTATO}.</p>
 
-        <p className="muted tiny" style={{ marginTop: 28 }}>Moto-OS · {EMPRESA} · Termos versão {R.termsVersion}</p>
+        <p className="muted tiny" style={{ marginTop: 28 }}>Moto-OS · {EMPRESA_COMPLETA} · Termos versão {R.termsVersion}</p>
       </div>
     </main>
   );

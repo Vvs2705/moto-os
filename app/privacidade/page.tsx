@@ -5,6 +5,10 @@ import { SUBSCRIPTION_RULES } from "@/packages/domain/src/plans";
 // Dono: confirmar o e-mail de contato do encarregado (DPO) e a razão social/CNPJ antes de publicar.
 const CONTATO = "suporte@vstack-solutions.com.br";
 const EMPRESA = "VSTACK Solutions";
+const CNPJ = "40.204.602/0001-85";
+const SEDE = "Caieiras/SP";
+/** Identificação completa do fornecedor, usada no rodapé e no primeiro parágrafo. */
+const EMPRESA_COMPLETA = `${EMPRESA}, CNPJ ${CNPJ}, com sede em ${SEDE}`;
 
 export const metadata: Metadata = { title: "Política de privacidade — Moto-OS", description: "Como o Moto-OS coleta, usa, guarda e protege dados pessoais (LGPD)." };
 
@@ -20,7 +24,7 @@ export default function Privacidade() {
         <p className="muted tiny">Versão {R.termsVersion}. Escrita para ser entendida, não para assustar. Complementa os <Link href="/termos" style={{ color: "var(--accent)" }}>Termos de uso</Link>.</p>
 
         <h2 style={h2}>1. Quem trata os dados</h2>
-        <p>O Moto-OS é operado pela {EMPRESA}. Há dois papéis, e é importante separá-los:</p>
+        <p>O Moto-OS é operado por {EMPRESA_COMPLETA}. Há dois papéis, e é importante separá-los:</p>
         <ul>
           <li><strong>Dados da sua conta e da oficina</strong> (nome, e-mail, dados de cobrança): nós somos o <strong>controlador</strong>.</li>
           <li><strong>Dados dos clientes da oficina</strong> (o que você cadastra no sistema): a <strong>oficina é a controladora</strong> e nós somos o <strong>operador</strong>: tratamos só para prestar o serviço, seguindo suas instruções.</li>
@@ -86,9 +90,9 @@ export default function Privacidade() {
         <p>Se mudarmos algo relevante, avisamos por e-mail com 30 dias de antecedência e atualizamos a versão no topo desta página.</p>
 
         <h2 style={h2}>11. Contato</h2>
-        <p>Encarregado de dados (DPO) e suporte: <strong>{CONTATO}</strong>. {EMPRESA}, Brasil.</p>
+        <p>Encarregado de dados (DPO) e suporte: <strong>{CONTATO}</strong>. {EMPRESA_COMPLETA}.</p>
 
-        <p className="muted tiny" style={{ marginTop: 28 }}>Moto-OS · {EMPRESA} · Política versão {R.termsVersion}</p>
+        <p className="muted tiny" style={{ marginTop: 28 }}>Moto-OS · {EMPRESA_COMPLETA} · Política versão {R.termsVersion}</p>
       </div>
     </main>
   );
