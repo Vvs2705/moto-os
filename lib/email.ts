@@ -1,0 +1,156 @@
+// E-mails transacionais via Resend (API HTTP direta, sem SDK). Sem RESEND_API_KEY nunca lança:
+// devolve { enviado:false, motivo } e, FORA de produção, imprime o conteúdo no console para o dev
+// copiar o link. Templates em PT-BR, HTML simples com estilo inline, sem imagem externa.
+import { PLANS, SUBSCRIPTION_RULES, formatBRL, type PlanCode } from "@/packages/domain/src/plans";
+
+const PREFIXO = "[Moto-OS] ";
+const RESEND_URL = "https://api.resend.com/emails";
+const FROM_PADRAO = "Moto-OS <nao-responda@vstack-solutions.com.br>";
+
+export type Email = { assunto: string; html: string; texto: string };
+export type ResultadoEnvio = { enviado: true; id?: string } | { enviado: false; motivo: string };
+
+export async function enviarEmail({ para, assunto, html, texto }: Email & { para: string }): Promise<ResultadoEnvio> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const subject = assunto.startsWith(PREFIXO) ? assunto : PREFIXO + assunto;
+  if (!apiKey) {
+    if (process.env.NODE_ENV !== "production") console.info(`[email] RESEND_API_KEY ausente; não enviado.\nPara: ${para}\nAssunto: ${subject}\n\n${texto}\n`);
+    return { enviado: false, motivo: "RESEND_API_KEY não configurada" };
+  }
+  try {
+    const res = await fetch(RESEND_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: process.env.RESEND_FROM || FROM_PADRAO, to: [para], subject, html, text: texto }),
+    });
+    if (!res.ok) return { enviado: false, motivo: `Resend respondeu HTTP ${res.status}` };
+    const data = (await res.json().catch(() => ({}))) as { id?: string };
+    return { enviado: true, id: data.id };
+  } catch (e) {
+    return { enviado: false, motivo: e instanceof Error ? e.message : "falha de rede" };
+  }
+}
+
+// --- Templates ---
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const dataBR = (d: Date) => new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" }).format(d);
+const dataHoraBR = (d: Date) => new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }).format(d) + " (horário de Brasília)";
+const R = SUBSCRIPTION_RULES;
+
+/** Moldura comum: 560px, fonte do sistema, cores da marca, sem imagem. */
+function moldura(titulo: string, corpo: string) {
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width"></head>
+<body style="margin:0;padding:0;background:#0b0f14;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<div style="max-width:560px;margin:24px auto;background:#121923;border:1px solid #283444;border-radius:16px;overflow:hidden;">
+<div style="padding:20px 28px;border-bottom:1px solid #283444;"><span style="font-size:22px;font-weight:900;color:#eef3f8;">Moto<span style="color:#f59e0b;">-OS</span></span></div>
+<div style="padding:24px 28px;color:#eef3f8;font-size:15px;line-height:1.6;"><h1 style="margin:0 0 16px;font-size:20px;">${titulo}</h1>${corpo}</div>
+<div style="padding:14px 28px;border-top:1px solid #283444;font-size:12px;color:#94a3b8;">Moto-OS · Gestão para oficinas de motos · VSTACK Solutions<br>Mensagem automática; não responda a este e-mail.</div>
+</div></body></html>`;
+}
+const botao = (href: string, rotulo: string) => `<p style="margin:20px 0;"><a href="${esc(href)}" style="display:inline-block;background:#f59e0b;color:#111827;font-weight:800;padding:12px 20px;border-radius:10px;text-decoration:none;">${rotulo}</a></p>`;
+const p = (html: string) => `<p style="margin:0 0 12px;">${html}</p>`;
+const muted = (html: string) => `<p style="margin:12px 0 0;font-size:13px;color:#94a3b8;">${html}</p>`;
+
+export function emailConfirmacaoConta({ nome, link }: { nome: string; link: string }): Email {
+  const assunto = "Confirme seu e-mail para ativar o Moto-OS";
+  const html = moldura("Confirme seu e-mail", [
+    p(`Olá, <strong>${esc(nome)}</strong>! Falta um passo para ativar sua conta no Moto-OS: confirme que este e-mail é seu.`),
+    botao(link, "Confirmar e-mail"),
+    p(`Se o botão não abrir, copie e cole este endereço no navegador:<br><span style="word-break:break-all;color:#94a3b8;">${esc(link)}</span>`),
+    muted(`O link vale por <strong>48 horas</strong>. Se você não criou uma conta no Moto-OS, ignore esta mensagem; nada será ativado.`),
+  ].join(""));
+  const texto = `Olá, ${nome}!\n\nConfirme seu e-mail para ativar sua conta no Moto-OS. Abra o link abaixo (vale por 48 horas):\n${link}\n\nSe você não criou uma conta, ignore esta mensagem.`;
+  return { assunto, html, texto };
+}
+
+export type BoasVindasParams = {
+  nome: string; oficina: string; plano: PlanCode; fimDoTeste: Date;
+  linkTermos: string; linkPrivacidade: string; linkAssinatura: string;
+  /** Data/hora do aceite dos termos no cadastro (registro). Padrão: agora. */
+  aceitoEm?: Date;
+};
+
+/** Regras da assinatura, em texto simples, para o e-mail e para o histórico do contratante. */
+export function regrasAssinatura(): string[] {
+  return [
+    `Teste grátis de ${R.trialDays} dias, sem cartão, com tudo do plano ${PLANS.OFICINA.name}.`,
+    `Assinatura vencida: ${R.graceDays} dias de tolerância com tudo funcionando e aviso na tela. Depois disso o sistema fica somente leitura. Nada é apagado.`,
+    `O aplicativo da oficina (Windows) funciona até ${R.offlineDays} dias sem internet.`,
+    `Se cancelar, seus dados ficam guardados por ${R.retentionDays} dias e podem ser exportados. Depois são anonimizados.`,
+    `Preço travado por ${R.priceLockMonths} meses: reajuste vale só para novos assinantes nesse período.`,
+    `Cancelamento a qualquer momento, sem multa.`,
+  ];
+}
+
+const linhaPlano = (c: PlanCode) => {
+  const pl = PLANS[c];
+  const preco = `${formatBRL(pl.monthlyCents)}/mês ou ${formatBRL(pl.yearlyCents)}/ano (2 meses grátis)`;
+  return { nome: pl.name, preco: pl.contactSales ? `a partir de ${preco}` : preco, descricao: pl.description };
+};
+
+export function emailBoasVindasEPoliticas(a: BoasVindasParams): Email {
+  const aceitoEm = a.aceitoEm ?? new Date();
+  const planos = (Object.keys(PLANS) as PlanCode[]).map(linhaPlano);
+  const assunto = `Bem-vindo ao Moto-OS: seu teste grátis e as regras da assinatura`;
+  const html = moldura(`Bem-vindo, ${esc(nome1(a.nome))}!`, [
+    p(`A oficina <strong>${esc(a.oficina)}</strong> está cadastrada no Moto-OS. Seu teste grátis com tudo do plano <strong>${esc(PLANS[a.plano].name)}</strong> vai até <strong>${dataBR(a.fimDoTeste)}</strong>. Não pedimos cartão.`),
+    `<h2 style="font-size:16px;margin:20px 0 8px;">Planos e preços</h2>`,
+    `<table style="width:100%;border-collapse:collapse;font-size:14px;">${planos.map((x) => `<tr><td style="padding:8px 0;border-top:1px solid #283444;"><strong>${esc(x.nome)}</strong><br><span style="color:#94a3b8;">${esc(x.descricao)}</span></td><td style="padding:8px 0;border-top:1px solid #283444;text-align:right;white-space:nowrap;">${esc(x.preco)}</td></tr>`).join("")}</table>`,
+    `<h2 style="font-size:16px;margin:20px 0 8px;">Como funciona a assinatura</h2>`,
+    `<ul style="margin:0;padding-left:20px;">${regrasAssinatura().map((r) => `<li style="margin:0 0 6px;">${esc(r)}</li>`).join("")}</ul>`,
+    botao(a.linkAssinatura, "Ver minha assinatura"),
+    `<h2 style="font-size:16px;margin:20px 0 8px;">Registro do aceite</h2>`,
+    p(`Termos de uso e Política de privacidade, versão <strong>${R.termsVersion}</strong>, aceitos por ${esc(a.nome)} em <strong>${dataHoraBR(aceitoEm)}</strong>.`),
+    p(`<a href="${esc(a.linkTermos)}" style="color:#f59e0b;">Termos de uso</a> · <a href="${esc(a.linkPrivacidade)}" style="color:#f59e0b;">Política de privacidade</a>`),
+    muted(`Guarde este e-mail: ele é o seu registro de que as regras foram comunicadas. Dúvidas? Responda pela área de suporte dentro do sistema.`),
+  ].join(""));
+  const texto = [
+    `Bem-vindo, ${a.nome}!`,
+    ``,
+    `A oficina ${a.oficina} está cadastrada no Moto-OS. Seu teste grátis com tudo do plano ${PLANS[a.plano].name} vai até ${dataBR(a.fimDoTeste)}. Não pedimos cartão.`,
+    ``,
+    `PLANOS E PREÇOS`,
+    ...planos.map((x) => `- ${x.nome}: ${x.preco}`),
+    ``,
+    `COMO FUNCIONA A ASSINATURA`,
+    ...regrasAssinatura().map((r) => `- ${r}`),
+    ``,
+    `Minha assinatura: ${a.linkAssinatura}`,
+    ``,
+    `REGISTRO DO ACEITE`,
+    `Termos de uso e Política de privacidade, versão ${R.termsVersion}, aceitos por ${a.nome} em ${dataHoraBR(aceitoEm)}.`,
+    `Termos: ${a.linkTermos}`,
+    `Privacidade: ${a.linkPrivacidade}`,
+  ].join("\n");
+  return { assunto, html, texto };
+}
+
+export type AvisoVencimentoParams = {
+  nome: string; oficina: string;
+  /** "teste" = fim do período de teste; "assinatura" = fim do período pago. */
+  tipo: "teste" | "assinatura";
+  /** Data do marco (fim do teste / vencimento). */
+  vence: Date;
+  linkAssinatura: string;
+};
+
+/** Aviso de vencimento (uso futuro pelo cron). Só o template; quem decide quando mandar é o cron. */
+export function emailAvisoVencimento(a: AvisoVencimentoParams): Email {
+  const dias = Math.ceil((a.vence.getTime() - Date.now()) / 86_400_000);
+  const quando = dias > 1 ? `em ${dias} dias (${dataBR(a.vence)})` : dias === 1 ? `amanhã (${dataBR(a.vence)})` : `hoje`;
+  const oQue = a.tipo === "teste" ? "Seu período de teste termina" : "Sua assinatura vence";
+  const assunto = a.tipo === "teste" ? `Seu teste grátis termina ${quando}` : `Sua assinatura vence ${quando}`;
+  const depois = `Depois do vencimento você tem ${R.graceDays} dias de tolerância com tudo funcionando. Passado esse prazo, o sistema fica somente leitura até a regularização. Nada é apagado.`;
+  const html = moldura(assunto, [
+    p(`Olá, <strong>${esc(nome1(a.nome))}</strong>. ${oQue} ${quando} para a oficina <strong>${esc(a.oficina)}</strong>.`),
+    p(esc(depois)),
+    botao(a.linkAssinatura, a.tipo === "teste" ? "Escolher meu plano" : "Regularizar assinatura"),
+    muted(`Pagamento pelo Mercado Pago (Pix ou cartão). Cancelamento a qualquer momento, sem multa.`),
+  ].join(""));
+  const texto = `Olá, ${a.nome}.\n\n${oQue} ${quando} para a oficina ${a.oficina}.\n${depois}\n\nAssinatura: ${a.linkAssinatura}`;
+  return { assunto, html, texto };
+}
+
+/** Primeiro nome, para a saudação. */
+const nome1 = (nome: string) => nome.trim().split(/\s+/)[0] || nome;

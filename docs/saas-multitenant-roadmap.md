@@ -51,6 +51,65 @@ Só no online — o login offline do desktop (PBKDF2 no Credential Manager) fica
   ciclo trial→ativa→inadimplente→suspensa. Referência nos dois projetos.
 - Guard-rail de go-live (`PAGAMENTOS_GO_LIVE`) para não cobrar antes da hora.
 
+## Cobrança (Mercado Pago) — implementado 2026-09-04
+
+Código: `lib/mercadopago.ts` (cliente fetch, sem SDK), `lib/billing.ts` (estado + máquina de estados),
+`app/api/billing/webhook/route.ts`, `app/settings/assinatura/` (tela + Server Actions),
+`app/api/cron/retencao/route.ts` (anonimização/retenção). Planos e regras em `packages/domain/src/plans.ts`.
+
+### Variáveis de ambiente (Vercel → Settings → Environment Variables; nunca no repositório)
+| Nome | Para quê |
+|---|---|
+| `MERCADO_PAGO_ACCESS_TOKEN` | credencial de produção (ou de teste, no sandbox) da aplicação no painel do MP. Ausente → tela mostra "Pagamento em configuração" e o webhook responde 503. |
+| `MERCADO_PAGO_WEBHOOK_SECRET` | "Assinatura secreta" gerada em *Suas integrações → Webhooks*. Ausente → **todo webhook é recusado (401)**; não existe modo permissivo. |
+| `APP_URL` | `https://moto-os.vercel.app` — monta `notification_url` e `back_urls`. |
+| `CRON_SECRET` | qualquer string longa e aleatória. A Vercel injeta `Authorization: Bearer <CRON_SECRET>` ao chamar o cron; sem a variável a rota `/api/cron/retencao` responde 401 e **nada roda**. |
+
+### Webhook a cadastrar no painel do MP
+- URL: `https://moto-os.vercel.app/api/billing/webhook`
+- Eventos: **Pagamentos** (`payment`) e **Planos e assinaturas** (`subscription_preapproval`).
+- Verificação: HMAC-SHA256 de `id:{data.id};request-id:{x-request-id};ts:{ts};` com o segredo, comparação em
+  tempo constante, janela anti-replay de 5 min. O corpo do webhook **não é confiado**: a rota consulta
+  `GET /v1/payments/{id}` ou `GET /preapproval/{id}` e usa o que o MP devolve.
+- Idempotência: `BillingEvent.externalId` = `payment:{id}:{status}` / `preapproval:{id}:{status}` (Pix chega
+  como `pending` e depois `approved`; os dois entram, o mesmo par nunca é reaplicado).
+- Plano/ciclo vêm do **valor pago** (`planoDoValor`): R$ 95/149/299 = mensal, R$ 950/1.490/2.990 = anual.
+
+### Máquina de estados (`lib/billing.ts` → `mudanca`)
+```
+TRIALING ──payment approved──► ACTIVE (currentPeriodEnd = max(atual, pago + 1 mês | 12 meses))
+ACTIVE   ──payment approved──► ACTIVE (renova; nunca encurta período já pago)
+ACTIVE   ──payment rejected──► PAST_DUE (currentPeriodEnd mantido; tolerância = graceDays após ele)
+ACTIVE   ──charged_back/refunded──► PAST_DUE (currentPeriodEnd = agora; tolerância começa já)
+*        ──preapproval cancelled / botão Cancelar──► CANCELED (canceledAt = agora, purgeAfter = +90 dias)
+CANCELED ──payment approved──► ACTIVE (reassinou: canceledAt/purgeAfter zerados)
+TRIALING ──payment rejected──► (nada muda: as regras do teste continuam valendo)
+```
+O estado **efetivo** (ativa / pendente / somente leitura) é sempre `subscriptionState()` calculado na hora a
+partir de `trialEndsAt`/`currentPeriodEnd`; o `subscriptionStatus` do banco é o último evento conhecido.
+Escrita bloqueada por `assertWritable(organizationId)` (lança erro em português) — chamar nas Server
+Actions de escrita e no push do sync. Leitura nunca bloqueia.
+
+### Retenção (cron diário 04:00 UTC, `vercel.json`)
+- Organização `CANCELED` com `purgeAfter` vencido: `Customer` → "Cliente removido" sem documento/telefone/
+  WhatsApp/e-mail/endereço/nascimento; `User` que só pertence a essa org → "Usuário removido",
+  e-mail `removido+<id>@moto-os.invalid`, senha inválida, inativo, 2FA zerado. OS, estoque e financeiro
+  **ficam** (histórico contábil). `purgeAfter` → null e `audit("billing.purge")`.
+- `SyncEvent` com `receivedAt` > 90 dias é apagado (o pull só serve delta).
+
+### Testar em sandbox
+1. No painel do MP crie uma **aplicação** e use as credenciais de **teste** (`TEST-...`) em `MERCADO_PAGO_ACCESS_TOKEN`.
+2. Crie **usuários de teste** (vendedor e comprador). Faça login no Moto-OS com um dono cujo e-mail seja o
+   do comprador de teste — o e-mail do usuário logado é o `payer_email`.
+3. Rode localmente e exponha com um túnel (ex.: `cloudflared tunnel --url http://localhost:3000`); coloque a
+   URL do túnel em `APP_URL` e cadastre `<túnel>/api/billing/webhook` no painel; copie a assinatura secreta.
+4. Em *Configurações → Assinatura* clique "Assinar anual" e pague com Pix de teste; o webhook chega
+   `pending` → `approved` e a tela mostra "Ativa" com a data do fim do período.
+5. "Assinar mensal (cartão)" abre o preapproval; use o cartão de teste do MP. Cancele pela tela e confira
+   `BillingEvent` + `AuditLog` (`billing.preapproval`).
+6. Simular webhook à mão: `ts=$(date +%s)`, `v1=$(printf 'id:%s;request-id:%s;ts:%s;' "$ID" req-1 "$ts" | openssl dgst -sha256 -hmac "$SECRET" -hex | cut -d' ' -f2)` e
+   `curl -X POST "$APP_URL/api/billing/webhook?data.id=$ID&type=payment" -H "x-signature: ts=$ts,v1=$v1" -H "x-request-id: req-1"`.
+
 ## Tabela de reúso (de onde vem cada peça)
 
 | Peça | Melhor referência | Esforço no Caio |
@@ -115,3 +174,32 @@ cliente manda o CPF e recebe o status da última OS aberta. Sem campanhas, sem d
    sem confirmar nem negar a existência do CPF.
 4. Pré-requisito do lado do dono: conta Meta Business verificada + número dedicado. Sem isso não
    há o que programar; o webhook fica pronto em 1 sessão quando o número existir.
+
+## E-mails transacionais (decisão 2026-09-04)
+
+- **Provedor:** Resend, na mesma conta já usada pelo SessãoInk. Chamada direta à API HTTP
+  (`POST https://api.resend.com/emails`) em `lib/email.ts`; sem SDK, sem dependência nova.
+- **Domínio remetente:** `RESEND_FROM` (ex.: `Moto-OS <nao-responda@vstack-solutions.com.br>`). O domínio
+  precisa estar **verificado no Resend** (registros DKIM/SPF em `vstack-solutions.com.br`) antes do primeiro
+  envio em produção; sem isso a API devolve 403 e o cadastro segue (falha vai só para a auditoria).
+- **Variáveis:** `RESEND_API_KEY` (vazia = não envia; em dev o conteúdo/link sai no console, nunca em
+  produção), `RESEND_FROM`, `APP_URL` (origem dos links dos e-mails). Só nomes no repositório; valores na Vercel.
+- **Fluxo de confirmação de e-mail:** o cadastro gera 32 bytes aleatórios (base64url), guarda **só o sha256**
+  em `User.emailVerifyTokenHash` com `emailVerifyExpiresAt = agora + 48 h` e manda o token em claro no link
+  `${APP_URL}/verificar-email?token=...`. `GET /verificar-email` compara o hash, exige prazo válido, grava
+  `emailVerifiedAt`, apaga o token (uso único), audita `auth.email.verificado` e redireciona para
+  `/login?ok=email`. Token inválido/expirado → `/cadastro?error=token`. Reenvio pela action
+  `reenviarConfirmacao` (1 a cada 10 min, medido pelo `expiresAt` do token vigente). Enquanto o e-mail não é
+  confirmado o sistema **continua usável** (o teste não trava); a restrição de recursos públicos (portal/sync)
+  para conta não confirmada é decisão pendente.
+- **E-mail de políticas (`emailBoasVindasEPoliticas`):** enviado no cadastro junto com a confirmação. Registra,
+  para o contratante e para nós, **a versão dos termos** (`SUBSCRIPTION_RULES.termsVersion`, também gravada em
+  `Organization.termsVersion`), **a data/hora do aceite** (`termsAcceptedAt` + `termsAcceptedByUserId`) e
+  **a data do envio** (`policiesEmailSentAt`, só preenchida se o Resend aceitou). Conteúdo: teste de 14 dias
+  sem cartão com tudo do Oficina, tabela de preços (`PLANS`/`formatBRL`), tolerância de 7 dias → somente
+  leitura sem apagar nada, 30 dias offline, retenção de 90 dias exportável, preço travado 12 meses, links
+  para `/termos` e `/privacidade`.
+- **Aviso de vencimento (`emailAvisoVencimento`):** só o template por enquanto (teste acabando / assinatura
+  vencendo, explica a tolerância). Quem dispara é o cron de cobrança (`CRON_SECRET`), fase própria.
+- **Falhas nunca derrubam o fluxo:** `enviarEmail` não lança; devolve `{ enviado:false, motivo }` e o chamador
+  audita `email.falha` com `{ tipo, motivo }` (sem PII além do `userId`).
