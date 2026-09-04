@@ -91,3 +91,11 @@ export const roleLabels: Record<string, string> = {
   STOCK: "Estoquista", FINANCE: "Financeiro", ACCOUNTANT: "Contador",
 };
 export const roleLabel = (role: string): string => roleLabels[role] ?? role;
+
+/** CPF/CNPJ com pontuação para leitura na tela. Devolve o original se não tiver o tamanho esperado. */
+export function documentLabel(doc: string | null | undefined): string {
+  const d = (doc ?? "").replace(/\D/g, "");
+  if (d.length === 11) return `${d.slice(0,3)}.${d.slice(3,6)}.${d.slice(6,9)}-${d.slice(9)}`;
+  if (d.length === 14) return `${d.slice(0,2)}.${d.slice(2,5)}.${d.slice(5,8)}/${d.slice(8,12)}-${d.slice(12)}`;
+  return doc ?? "";
+}

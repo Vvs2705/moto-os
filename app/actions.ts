@@ -140,7 +140,7 @@ export async function approveQuote(formData: FormData) {
     for(const i of q.items.filter(i=>i.version===q.currentVersion&&i.type===ItemType.PART&&i.productId)){
       await tx.stockReservation.create({data:{organizationId:s.organizationId,productId:i.productId!,quoteId:q.id,quantity:i.quantity}});
     }
-    await tx.financialAccount.create({data:{organizationId:s.organizationId,customerId:q.customerId,type:AccountType.RECEIVABLE,description:`OS ${number}`,amount:q.total,dueDate:new Date(),originType:"WORK_ORDER",originId:wo.id}});
+    await tx.financialAccount.create({data:{organizationId:s.organizationId,customerId:q.customerId,type:AccountType.RECEIVABLE,description:`${number}`,amount:q.total,dueDate:new Date(),originType:"WORK_ORDER",originId:wo.id}});
   });
   await audit({organizationId:s.organizationId,userId:s.userId,action:"quote.approve",entity:"Quote",entityId:q.id,after:{approvedVersion:q.currentVersion}});
   revalidatePath("/quotes"); revalidatePath("/orders"); redirect("/orders");

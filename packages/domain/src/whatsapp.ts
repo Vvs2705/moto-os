@@ -39,17 +39,17 @@ const portalLine = (v: WhatsappMessageVars) => (v.portalUrl ? `\n\nAcompanhe pel
 /** Recados prontos por situação da OS. Só as situações em que faz sentido avisar o cliente. */
 export const whatsappTemplates: Record<string, (v: WhatsappMessageVars) => string> = {
   WAITING_APPROVAL: (v) =>
-    `Olá, ${firstName(v.customerName)}! Aqui é da ${v.shopName}. O orçamento da sua moto${vehicleLine(v)} está pronto (OS ${v.orderNumber}). ` +
+    `Olá, ${firstName(v.customerName)}! Aqui é da ${v.shopName}. O orçamento da sua moto${vehicleLine(v)} está pronto (${v.orderNumber}). ` +
     `Pode nos confirmar se aprova para seguirmos com o serviço?${portalLine(v)}`,
   WAITING_PARTS: (v) =>
-    `Olá, ${firstName(v.customerName)}! Aqui é da ${v.shopName}. A OS ${v.orderNumber} da sua moto${vehicleLine(v)} está aguardando a chegada de peças. ` +
+    `Olá, ${firstName(v.customerName)}! Aqui é da ${v.shopName}. A ${v.orderNumber} da sua moto${vehicleLine(v)} está aguardando a chegada de peças. ` +
     `Avisamos assim que retomarmos.${portalLine(v)}`,
   READY: (v) =>
     `Olá, ${firstName(v.customerName)}! Aqui é da ${v.shopName}. Sua moto${vehicleLine(v)} está pronta! ` +
-    `Pode vir retirar quando quiser (OS ${v.orderNumber}).${portalLine(v)}`,
+    `Pode vir retirar quando quiser (${v.orderNumber}).${portalLine(v)}`,
   DELIVERED: (v) =>
     `Olá, ${firstName(v.customerName)}! Aqui é da ${v.shopName}. Obrigado pela confiança! ` +
-    `Qualquer coisa com o serviço da OS ${v.orderNumber}, é só chamar por aqui.`,
+    `Qualquer coisa com o serviço da ${v.orderNumber}, é só chamar por aqui.`,
 };
 
 /** Recado para a situação atual da OS, ou null se não há recado padrão para ela. */
