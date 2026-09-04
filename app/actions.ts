@@ -26,7 +26,7 @@ export async function loginAction(formData: FormData) {
   const m = user?.memberships[0];
   const ok = await checkPassword(user, password); // sempre roda o bcrypt (sem enumeração por tempo); bloqueio por conta dentro
   if (!user || !m || !ok) {
-    if (user && m) await audit({ organizationId:m.organizationId, userId:user.id, action:"auth.login.failed", entity:"User", entityId:user.id, ip });
+    if (user && m) void audit({ organizationId:m.organizationId, userId:user.id, action:"auth.login.failed", entity:"User", entityId:user.id, ip }).catch(()=>undefined);
     redirect("/login?error=1");
   }
   if (user.twoFactorEnabled) {
@@ -34,7 +34,7 @@ export async function loginAction(formData: FormData) {
     await createPendingTwoFactor({ userId: user.id });
     redirect("/login/2fa");
   }
-  await audit({ organizationId:m.organizationId, userId:user.id, action:"auth.login", entity:"User", entityId:user.id, ip });
+  void audit({ organizationId:m.organizationId, userId:user.id, action:"auth.login", entity:"User", entityId:user.id, ip }).catch(()=>undefined);
   await createSession({ userId:user.id, organizationId:m.organizationId, role:m.role, name:user.name }, user.sessionVersion);
   redirect("/");
 }
@@ -49,13 +49,13 @@ export async function verifyTwoFactorAction(formData: FormData) {
   const ip = clientIp(await headers());
   const result = await verifySecondFactor(user, text(formData.get("code")));
   if (result === "invalid" || result === "locked") {
-    await audit({ organizationId:m.organizationId, userId:user.id, action:"auth.2fa.failed", entity:"User", entityId:user.id, ip });
+    void audit({ organizationId:m.organizationId, userId:user.id, action:"auth.2fa.failed", entity:"User", entityId:user.id, ip }).catch(()=>undefined);
     if (result === "locked") { await destroyPendingTwoFactor(); redirect("/login?error=2fa_limite"); }
     redirect("/login/2fa?error=1");
   }
-  if (result === "recovery") await audit({ organizationId:m.organizationId, userId:user.id, action:"auth.recovery_code.used", entity:"User", entityId:user.id, ip, after:{remaining:user.recoveryCodes.length-1} });
+  if (result === "recovery") void audit({ organizationId:m.organizationId, userId:user.id, action:"auth.recovery_code.used", entity:"User", entityId:user.id, ip, after:{remaining:user.recoveryCodes.length-1} }).catch(()=>undefined);
   await destroyPendingTwoFactor();
-  await audit({ organizationId:m.organizationId, userId:user.id, action:"auth.login", entity:"User", entityId:user.id, ip });
+  void audit({ organizationId:m.organizationId, userId:user.id, action:"auth.login", entity:"User", entityId:user.id, ip }).catch(()=>undefined);
   await createSession({ userId:user.id, organizationId:m.organizationId, role:m.role, name:user.name }, user.sessionVersion);
   redirect("/");
 }
@@ -65,7 +65,7 @@ export async function createCustomer(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"customers");
   const name=text(formData.get("name")); if(!name) throw new Error("Nome obrigatório.");
   const row=await db.customer.create({data:{organizationId:s.organizationId,name,document:optional(formData.get("document")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),email:optional(formData.get("email")),city:optional(formData.get("city")),notes:optional(formData.get("notes")),marketingConsent:formData.get("marketingConsent")==="on"}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"customer.create",entity:"Customer",entityId:row.id,after:{name:row.name}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"customer.create",entity:"Customer",entityId:row.id,after:{name:row.name}}).catch(()=>undefined);
   revalidatePath("/customers");
 }
 export async function createVehicle(formData: FormData) {
@@ -73,7 +73,7 @@ export async function createVehicle(formData: FormData) {
   const data={customerId:text(formData.get("customerId")),brand:text(formData.get("brand")),model:text(formData.get("model")),plate:optional(formData.get("plate"))?.toUpperCase(),modelYear:num(formData.get("modelYear"))||undefined,currentKm:num(formData.get("currentKm")),color:optional(formData.get("color")),displacementCc:num(formData.get("displacementCc"))||undefined,notes:optional(formData.get("notes"))};
   const owner=await db.customer.findFirst({where:{id:data.customerId,organizationId:s.organizationId}}); if(!owner) throw new Error("Cliente inválido.");
   const row=await db.vehicle.create({data:{organizationId:s.organizationId,...data}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"vehicle.create",entity:"Vehicle",entityId:row.id,after:{plate:row.plate,model:row.model}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"vehicle.create",entity:"Vehicle",entityId:row.id,after:{plate:row.plate,model:row.model}}).catch(()=>undefined);
   revalidatePath("/vehicles");
 }
 export async function createProduct(formData: FormData) {
@@ -81,7 +81,7 @@ export async function createProduct(formData: FormData) {
   const schema=z.object({sku:z.string().min(1),name:z.string().min(1),cost:z.number().nonnegative(),price:z.number().nonnegative()});
   const v=schema.parse({sku:text(formData.get("sku")),name:text(formData.get("name")),cost:num(formData.get("cost")),price:num(formData.get("price"))});
   const row=await db.product.create({data:{organizationId:s.organizationId,...v,barcode:optional(formData.get("barcode")),category:optional(formData.get("category")),minStock:num(formData.get("minStock"))}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"product.create",entity:"Product",entityId:row.id,after:{sku:row.sku,name:row.name}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"product.create",entity:"Product",entityId:row.id,after:{sku:row.sku,name:row.name}}).catch(()=>undefined);
   revalidatePath("/inventory");
 }
 export async function addStock(formData: FormData) {
@@ -93,7 +93,7 @@ export async function addStock(formData: FormData) {
     await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,type:quantity>0?StockMovementType.PURCHASE:StockMovementType.ADJUSTMENT,quantity,unitCost:unitCost||product.cost,reference:optional(formData.get("reference")),userId:s.userId}});
     if(unitCost>0) await tx.product.update({where:{id:productId},data:{cost:unitCost}});
   });
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"stock.movement",entity:"Product",entityId:productId,after:{quantity,unitCost}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"stock.movement",entity:"Product",entityId:productId,after:{quantity,unitCost}}).catch(()=>undefined);
   revalidatePath("/inventory");
 }
 async function nextNumber(orgId:string, kind:"quote"|"order") {
@@ -126,7 +126,7 @@ export async function createQuote(formData: FormData) {
     }
     return q;
   });
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"quote.create",entity:"Quote",entityId:row.id,after:{number,total}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"quote.create",entity:"Quote",entityId:row.id,after:{number,total}}).catch(()=>undefined);
   revalidatePath("/quotes"); redirect(`/quotes/${row.id}`);
 }
 export async function approveQuote(formData: FormData) {
@@ -142,7 +142,7 @@ export async function approveQuote(formData: FormData) {
     }
     await tx.financialAccount.create({data:{organizationId:s.organizationId,customerId:q.customerId,type:AccountType.RECEIVABLE,description:`${number}`,amount:q.total,dueDate:new Date(),originType:"WORK_ORDER",originId:wo.id}});
   });
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"quote.approve",entity:"Quote",entityId:q.id,after:{approvedVersion:q.currentVersion}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"quote.approve",entity:"Quote",entityId:q.id,after:{approvedVersion:q.currentVersion}}).catch(()=>undefined);
   revalidatePath("/quotes"); revalidatePath("/orders"); redirect("/orders");
 }
 async function currentKm(tx: Prisma.TransactionClient, vehicleId:string){ const v=await tx.vehicle.findUnique({where:{id:vehicleId}}); return v?.currentKm??0; }
@@ -155,7 +155,7 @@ export async function transitionOrder(formData: FormData) {
     db.workOrder.update({where:{id},data:{status:to,completedAt:to===WorkOrderStatus.COMPLETED?new Date():wo.completedAt,deliveredAt:to===WorkOrderStatus.DELIVERED?new Date():wo.deliveredAt}}),
     db.workOrderStatusHistory.create({data:{workOrderId:id,fromStatus:wo.status,toStatus:to,userId:s.userId}})
   ]);
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"work_order.transition",entity:"WorkOrder",entityId:id,before:{status:wo.status},after:{status:to}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"work_order.transition",entity:"WorkOrder",entityId:id,before:{status:wo.status},after:{status:to}}).catch(()=>undefined);
   revalidatePath(`/orders/${id}`); revalidatePath("/orders");
 }
 export async function saveChecklist(formData: FormData) {
@@ -164,7 +164,7 @@ export async function saveChecklist(formData: FormData) {
   const keys=["combustivel","quilometragem","chave","retrovisores","manetes","carenagem","banco","farol","setas","lanterna","pneus","rodas","escapamento","placa","riscos","trincas"];
   const payload=Object.fromEntries(keys.map(k=>[k,text(formData.get(k))||"NA"]));
   await db.checklistEntry.create({data:{organizationId:s.organizationId,workOrderId,userId:s.userId,payload,signedName:optional(formData.get("signedName"))}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"checklist.create",entity:"WorkOrder",entityId:workOrderId});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"checklist.create",entity:"WorkOrder",entityId:workOrderId}).catch(()=>undefined);
   revalidatePath(`/orders/${workOrderId}`);
 }
 export async function consumePart(formData: FormData) {
@@ -179,41 +179,41 @@ export async function consumePart(formData: FormData) {
       if(res) await tx.stockReservation.update({where:{id:res.id},data:{active:false,releasedAt:new Date()}});
     }
   });
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"stock.consume",entity:"WorkOrder",entityId:workOrderId,after:{productId,quantity}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"stock.consume",entity:"WorkOrder",entityId:workOrderId,after:{productId,quantity}}).catch(()=>undefined);
   revalidatePath(`/orders/${workOrderId}`); revalidatePath("/inventory");
 }
 export async function createFinancialAccount(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"finance");
   const type=text(formData.get("type")) as AccountType, amount=num(formData.get("amount")); if(!Object.values(AccountType).includes(type)||amount<=0) throw new Error("Conta inválida.");
   const row=await db.financialAccount.create({data:{organizationId:s.organizationId,type,description:text(formData.get("description")),amount,dueDate:new Date(text(formData.get("dueDate"))+"T12:00:00Z"),customerId:optional(formData.get("customerId"))}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.create",entity:"FinancialAccount",entityId:row.id,after:{type,amount}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.create",entity:"FinancialAccount",entityId:row.id,after:{type,amount}}).catch(()=>undefined);
   revalidatePath("/finance");
 }
 export async function markAccountPaid(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"finance"); const id=text(formData.get("id"));
   const row=await db.financialAccount.findFirst({where:{id,organizationId:s.organizationId}}); if(!row||row.status!=="OPEN") throw new Error("Conta inválida.");
   await db.financialAccount.update({where:{id},data:{status:"PAID",paidAt:new Date()}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.paid",entity:"FinancialAccount",entityId:id});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.paid",entity:"FinancialAccount",entityId:id}).catch(()=>undefined);
   revalidatePath("/finance");
 }
 export async function openCash(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash");
   const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(active) throw new Error("Já existe caixa aberto.");
   const row=await db.cashSession.create({data:{organizationId:s.organizationId,openedById:s.userId,openingAmount:num(formData.get("openingAmount"))}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"cash.open",entity:"CashSession",entityId:row.id});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.open",entity:"CashSession",entityId:row.id}).catch(()=>undefined);
   revalidatePath("/cash");
 }
 export async function cashMovement(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw new Error("Abra o caixa primeiro.");
   const type=text(formData.get("type")) as CashMovementType, amount=num(formData.get("amount")); if(!Object.values(CashMovementType).includes(type)||amount===0) throw new Error("Movimento inválido.");
   await db.cashMovement.create({data:{cashSessionId:active.id,type,description:text(formData.get("description")),amount,userId:s.userId}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"cash.movement",entity:"CashSession",entityId:active.id,after:{type,amount}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.movement",entity:"CashSession",entityId:active.id,after:{type,amount}}).catch(()=>undefined);
   revalidatePath("/cash");
 }
 export async function closeCash(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw new Error("Sem caixa aberto.");
   await db.cashSession.update({where:{id:active.id},data:{closedAt:new Date(),closedById:s.userId,closingCounted:num(formData.get("closingCounted"))}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"cash.close",entity:"CashSession",entityId:active.id});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.close",entity:"CashSession",entityId:active.id}).catch(()=>undefined);
   revalidatePath("/cash");
 }
 
@@ -227,14 +227,14 @@ export async function createOrganizationUser(formData: FormData) {
   if(existing&&existing.memberships.length===0) throw new Error("Esse e-mail já está em uso em outra conta.");
   const user=existing ?? await db.user.create({data:{name,email,passwordHash:await hash(password,12)}});
   await db.organizationUser.upsert({where:{organizationId_userId:{organizationId:s.organizationId,userId:user.id}},update:{role},create:{organizationId:s.organizationId,userId:user.id,role}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"user.membership.upsert",entity:"User",entityId:user.id,after:{email,role}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"user.membership.upsert",entity:"User",entityId:user.id,after:{email,role}}).catch(()=>undefined);
   revalidatePath("/settings/users");
 }
 export async function updateOrganization(formData: FormData) {
   const s=await requireSession(); if(s.role!=="OWNER") throw new Error("Somente o proprietário pode alterar a empresa.");
   const before=await db.organization.findUniqueOrThrow({where:{id:s.organizationId}});
   const after=await db.organization.update({where:{id:s.organizationId},data:{name:text(formData.get("name")),legalName:optional(formData.get("legalName")),taxId:optional(formData.get("taxId")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),address:optional(formData.get("address")),quoteValidityDays:num(formData.get("quoteValidityDays"))||7}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"organization.update",entity:"Organization",entityId:s.organizationId,before:{name:before.name},after:{name:after.name}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"organization.update",entity:"Organization",entityId:s.organizationId,before:{name:before.name},after:{name:after.name}}).catch(()=>undefined);
   revalidatePath("/settings");
 }
 export async function uploadWorkOrderPhoto(formData: FormData) {
@@ -248,6 +248,6 @@ export async function uploadWorkOrderPhoto(formData: FormData) {
   const mediaId=crypto.randomUUID();
   await saveMedia(s.organizationId,storedFileName(mediaId,ext),Buffer.from(await file.arrayBuffer()),file.type);
   const media=await db.media.create({data:{id:mediaId,organizationId:s.organizationId,entityType:"WORK_ORDER",entityId:workOrderId,category,url:mediaUrl(mediaId),mimeType:file.type,originalName:file.name,sizeBytes:file.size,visibleToCustomer:formData.get("visibleToCustomer")==="on",uploadedById:s.userId}});
-  await audit({organizationId:s.organizationId,userId:s.userId,action:"media.upload",entity:"WorkOrder",entityId:workOrderId,after:{mediaId:media.id,category}});
+  void audit({organizationId:s.organizationId,userId:s.userId,action:"media.upload",entity:"WorkOrder",entityId:workOrderId,after:{mediaId:media.id,category}}).catch(()=>undefined);
   revalidatePath(`/orders/${workOrderId}`);
 }
