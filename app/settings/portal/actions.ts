@@ -10,6 +10,9 @@ import { saveLogo, isAllowedLogoMime } from "@/lib/org-logo";
 const text = (v: FormDataEntryValue | null) => String(v ?? "").trim();
 const optional = (v: FormDataEntryValue | null) => text(v) || null;
 const back = (msg: string) => redirect(`/settings/portal?error=${encodeURIComponent(msg)}`);
+// Link do perfil vira href na página pública: se for URL, só https. "@handle" (Instagram/Facebook) segue aceito.
+const httpsOnly = (v: string | null) => !v || !/^http/i.test(v) || /^https:\/\//i.test(v);
+const LINKS = [["mapsUrl", "Link do Google Maps"], ["instagram", "Instagram"], ["facebook", "Facebook"]] as const;
 
 /** Campos do perfil público — o que entra no antes/depois da auditoria. */
 const PROFILE_FIELDS = { slug: true, publicEnabled: true, about: true, phone: true, whatsapp: true, address: true, mapsUrl: true, instagram: true, facebook: true, logoPath: true } as const;
@@ -25,6 +28,10 @@ export async function updatePortalProfile(formData: FormData) {
   // Unicidade: outro org já usa esse slug?
   const clash = await db.organization.findFirst({ where: { slug, NOT: { id: s.organizationId } }, select: { id: true } });
   if (clash) return back("Esse link já está em uso por outra oficina. Escolha outro.");
+
+  for (const [field, label] of LINKS) {
+    if (!httpsOnly(optional(formData.get(field)))) return back(`${label}: o link precisa começar com https:// (http:// não é aceito).`);
+  }
 
   // Logo (opcional): valida tipo e tamanho antes de gravar.
   let logoPath: string | undefined;

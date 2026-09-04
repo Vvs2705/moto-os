@@ -84,3 +84,10 @@ export const financialCategoryLabels: Record<string, string> = {
 };
 export const financialCategoryLabel = (category: string | null | undefined): string =>
   category ? financialCategoryLabels[category] ?? category : "—";
+
+// Papéis (rbac.ts) em português: nunca mostrar OWNER/MANAGER cru na tela.
+export const roleLabels: Record<string, string> = {
+  OWNER: "Proprietário", MANAGER: "Gerente", ATTENDANT: "Atendente", MECHANIC: "Mecânico",
+  STOCK: "Estoquista", FINANCE: "Financeiro", ACCOUNTANT: "Contador",
+};
+export const roleLabel = (role: string): string => roleLabels[role] ?? role;

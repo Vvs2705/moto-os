@@ -24,8 +24,9 @@ cd apps/desktop
 VITE_API_BASE_URL=https://moto-os.vercel.app npx tauri build
 ```
 O `.exe` sai em `apps/desktop/src-tauri/target/release/bundle/nsis/`.
-> A CSP do app já libera `https://*.vercel.app` (`tauri.conf.json`). Se um dia o servidor sair da
-> Vercel para um domínio próprio, ajustar o `connect-src` da CSP antes do build.
+> A CSP do app libera só `https://moto-os.vercel.app` (`app.security.csp` em `tauri.conf.json`; `localhost`
+> fica no `devCsp`, usado apenas por `tauri dev`). Se um dia o servidor sair da Vercel para um domínio
+> próprio, ajustar o `connect-src` da CSP antes do build.
 
 **b) WebView2 (decisão simples).**
 O instalador usa o modo padrão do Tauri: se a máquina não tiver o WebView2, ele **baixa na hora da
@@ -72,9 +73,10 @@ Decisão do dono: sem comprar domínio por enquanto — usa o domínio grátis d
 identifica como **moto-os** (GitHub `Vvs2705/moto-os`, projeto Vercel `moto-os`, projeto Neon `moto-os`).
 
 - **App (Next.js)** → **Vercel**, projeto `moto-os`, importando o repo `Vvs2705/moto-os`. URL de produção (já criado via conector, id `prj_JadrqdUGzPuEjlFamAWZjVuGvAJx`):
-  `https://moto-os.vercel.app` (alias curto = domínio de produção público; o alias `moto-os-v-stack-solution.vercel.app` fica atrás da autenticação da Vercel — não usar no instalador. A CSP `*.vercel.app` cobre). Funções da Vercel fixadas em `gru1` (São Paulo) via `vercel.json`, mesma região do Neon (`aws-sa-east-1`): consulta ao banco não cruza continente.
-  O deploy usa o script `vercel-build` (`prisma generate && prisma migrate deploy && next build`), então
-  **as migrações rodam sozinhas a cada deploy**. O `SESSION_SECRET` real precisa estar nas env vars da
+  `https://moto-os.vercel.app` (alias curto = domínio de produção público; o alias `moto-os-v-stack-solution.vercel.app` fica atrás da autenticação da Vercel — não usar no instalador. A CSP do desktop aponta só para esse alias). Funções da Vercel fixadas em `gru1` (São Paulo) via `vercel.json`, mesma região do Neon (`aws-sa-east-1`): consulta ao banco não cruza continente.
+  O deploy usa o script `vercel-build` (`prisma generate`, depois `prisma migrate deploy` **só quando
+  `VERCEL_ENV=production`**, depois `next build`), então **as migrações rodam sozinhas a cada deploy de
+  produção** e um Preview nunca toca o banco. O `SESSION_SECRET` real precisa estar nas env vars da
   Vercel já no build (o `next build` valida ele em modo produção).
 - **Postgres** → **Neon**, projeto `moto-os`. Duas URLs nas env vars da Vercel: `DATABASE_URL` = URL com
   **pooler** (runtime serverless) e `DIRECT_URL` = URL **direta** (migrações; `prisma/schema.prisma` já
@@ -97,7 +99,7 @@ DATABASE_URL="<url-direta-neon>" DIRECT_URL="<url-direta-neon>" OFICINA_NOME="Ca
 ```
 
 ### Instalador apontando para a nuvem
-Com a URL da Vercel em mãos, gerar o instalador de entrega (a CSP do app já libera `*.vercel.app`):
+Com a URL da Vercel em mãos, gerar o instalador de entrega (a CSP do app libera `https://moto-os.vercel.app`):
 ```bash
 cd apps/desktop && VITE_API_BASE_URL=https://moto-os.vercel.app npx tauri build
 ```
@@ -160,10 +162,14 @@ O instalador fica em `public/Moto-OS-setup.exe` e é servido como arquivo estát
 `https://moto-os.vercel.app/Moto-OS-setup.exe` (link fixo, sem versão no nome). A página de login mostra
 o botão "Baixar instalador · versão X" lendo a versão de `apps/desktop/src-tauri/tauri.conf.json`.
 
+Ao lado do `.exe` fica `public/Moto-OS-setup.exe.sha256` (SHA-256 em hexadecimal, gerado pelo mesmo
+`npm run desktop:publish`): é a impressão digital do instalador, para conferir que o arquivo baixado é o
+publicado. No Windows: `certutil -hashfile Moto-OS-setup.exe SHA256` e comparar com o conteúdo do `.sha256`.
+
 Para publicar uma versão nova do app da oficina:
 ```bash
 cd apps/desktop && VITE_API_BASE_URL=https://moto-os.vercel.app npx tauri build && cd ../.. && npm run desktop:publish
-git add public/Moto-OS-setup.exe && git commit -m "desktop: instalador X.Y.Z" && git push
+git add public/Moto-OS-setup.exe public/Moto-OS-setup.exe.sha256 && git commit -m "desktop: instalador X.Y.Z" && git push
 ```
 Ponytail: o `.exe` (3,6 MB) vai no Git; cada versão nova soma isso ao histórico. Quando incomodar,
 mover para o Vercel Blob (store público) ou GitHub Release e apontar o link.

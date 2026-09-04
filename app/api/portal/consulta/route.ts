@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { hitRateLimit } from "@/lib/rate-limit-db";
 import { buildPortalTimeline, isPartNature, isValidCpf, maskCpf, maskName, maskPlate, onlyDigits, partNatureLabels, portalHeadline } from "@/packages/domain/src";
 
 /**
@@ -11,7 +14,9 @@ import { buildPortalTimeline, isPartNature, isValidCpf, maskCpf, maskName, maskP
  *  - devolve o mínimo: etapa do serviço, moto, datas e valor aprovado;
  *  - NUNCA devolve: observação do mecânico, custo/margem de peça, telefone, endereço,
  *    e-mail, outras OS do cliente ou dados de outro cliente.
- * O limite de requisições vem do middleware (10/min por IP nas rotas de auth/portal).
+ * Limite de requisições em duas camadas: o middleware (10/min por IP, memória de cada instância) e,
+ * aqui, o contador compartilhado no Postgres (30/h por IP e 20/h por CPF) — o número da OS é
+ * sequencial, então com CPF conhecido a força bruta é só percorrer números.
  */
 
 const bodySchema = z.object({
@@ -23,6 +28,11 @@ const bodySchema = z.object({
 });
 
 const NOT_FOUND = { error: "Não encontramos uma ordem de serviço com esse CPF e número. Confira os dados com a oficina." };
+const TOO_MANY = { error: "Muitas consultas. Tente novamente mais tarde." };
+
+// Último salto do X-Forwarded-For: o IP que a borda (Vercel) realmente viu — o primeiro é forjável pelo cliente.
+const clientIp = (request: Request) =>
+  request.headers.get("x-forwarded-for")?.split(",").map((v) => v.trim()).filter(Boolean).pop() || request.headers.get("x-real-ip")?.trim() || "local";
 
 export async function POST(request: Request) {
   let parsed: z.infer<typeof bodySchema>;
@@ -35,6 +45,13 @@ export async function POST(request: Request) {
   const cpf = onlyDigits(parsed.cpf);
   const number = parsed.workOrderNumber.trim().toUpperCase();
   if (!isValidCpf(cpf)) return Response.json(NOT_FOUND, { status: 404 });
+
+  // Antes de tocar nos dados: 30/h por IP e 20/h por CPF. Só o hash do CPF vai para a tabela — CPF nunca em log/banco auxiliar.
+  const ip = clientIp(request);
+  const cpfKey = `portal:cpf:${createHash("sha256").update(cpf).digest("hex")}`;
+  if (!(await hitRateLimit(`portal:ip:${ip}`, 30, 3600)) || !(await hitRateLimit(cpfKey, 20, 3600))) {
+    return Response.json(TOO_MANY, { status: 429 });
+  }
 
   // Landing por oficina: resolve a org pelo slug e escopa a busca. Só oficina publicada conta;
   // slug inexistente/despublicado devolve o MESMO 404 não-enumerável (não vaza se a oficina existe).
@@ -69,6 +86,9 @@ export async function POST(request: Request) {
   if (!workOrder) {
     return Response.json(NOT_FOUND, { status: 404 });
   }
+
+  // Trilha de quem consultou o quê (só no sucesso, sem CPF nem nome). Auditoria fora do ar não nega a consulta ao cliente.
+  await audit({ organizationId: workOrder.organizationId, action: "portal.consulta", entity: "WorkOrder", entityId: workOrder.id, ip }).catch(() => undefined);
 
   const partsReplacedAt = workOrder.stockMovements[0]?.createdAt?.toISOString() ?? null;
   const timeline = buildPortalTimeline({

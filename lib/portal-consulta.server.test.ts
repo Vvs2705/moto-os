@@ -6,7 +6,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * concorrente. E devolvia o nome inteiro do mecânico, dado pessoal de funcionário (LGPD).
  */
 const findMany = vi.fn();
-vi.mock("@/lib/db", () => ({ db: { workOrder: { findMany: (...a: unknown[]) => findMany(...a) } } }));
+const queryRaw = vi.fn(); // contador do rate limit compartilhado (lib/rate-limit-db)
+const auditCreate = vi.fn();
+vi.mock("@/lib/db", () => ({
+  db: {
+    workOrder: { findMany: (...a: unknown[]) => findMany(...a) },
+    auditLog: { create: (...a: unknown[]) => auditCreate(...a) },
+    $queryRaw: (...a: unknown[]) => queryRaw(...a),
+  },
+}));
 
 const { POST } = await import("@/app/api/portal/consulta/route");
 
@@ -37,10 +45,15 @@ function workOrder(over: { organizationId: string; document: string; mechanicNam
 const consulta = (cpf: string) =>
   POST(new Request("http://localhost/api/portal/consulta", {
     method: "POST",
+    headers: { "x-forwarded-for": "203.0.113.9, 10.0.0.1" },
     body: JSON.stringify({ cpf, workOrderNumber: "OS-2026-000001" }),
   }));
 
-beforeEach(() => findMany.mockReset());
+beforeEach(() => {
+  findMany.mockReset();
+  queryRaw.mockReset().mockResolvedValue([{ count: 1 }]);
+  auditCreate.mockReset().mockResolvedValue({});
+});
 
 describe("portal do cliente", () => {
   it("devolve a OS da oficina do CPF consultado, não a homônima de outro tenant", async () => {
@@ -67,5 +80,47 @@ describe("portal do cliente", () => {
 
     const body = await (await consulta(CPF_CLIENTE)).json();
     expect(body.workOrder.mechanicName).toBe("Marcos S. P.");
+  });
+
+  it("responde 429 quando o limite compartilhado estoura, sem tocar nas OS", async () => {
+    queryRaw.mockResolvedValue([{ count: 31 }]);
+
+    const response = await consulta(CPF_CLIENTE);
+    expect(response.status).toBe(429);
+    expect((await response.json()).error).toMatch(/Muitas consultas/);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it("limita por IP (último salto do X-Forwarded-For) e por hash do CPF — o CPF nunca vai em claro", async () => {
+    findMany.mockResolvedValue([workOrder({ organizationId: "o-1", document: CPF_CLIENTE })]);
+    await consulta(CPF_CLIENTE);
+
+    const params = JSON.stringify(queryRaw.mock.calls.map((c) => c.slice(1)));
+    expect(params).toContain("portal:ip:10.0.0.1");
+    expect(params).toContain("portal:cpf:");
+    expect(params).not.toContain(CPF_CLIENTE);
+  });
+
+  it("registra portal.consulta na auditoria só no sucesso, com IP e sem CPF nem nome", async () => {
+    findMany.mockResolvedValue([workOrder({ organizationId: "oficina-do-cliente", document: CPF_CLIENTE })]);
+    await consulta(CPF_CLIENTE);
+
+    expect(auditCreate).toHaveBeenCalledTimes(1);
+    const data = auditCreate.mock.calls[0][0].data;
+    expect(data).toMatchObject({ organizationId: "oficina-do-cliente", action: "portal.consulta", entity: "WorkOrder", ip: "10.0.0.1" });
+    expect(JSON.stringify(data)).not.toContain(CPF_CLIENTE);
+    expect(JSON.stringify(data)).not.toContain("Cliente oficina-do-cliente");
+
+    auditCreate.mockClear();
+    findMany.mockResolvedValue([]);
+    expect((await consulta(CPF_CLIENTE)).status).toBe(404);
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("auditoria fora do ar não nega a consulta ao cliente", async () => {
+    auditCreate.mockRejectedValue(new Error("banco fora"));
+    findMany.mockResolvedValue([workOrder({ organizationId: "o-1", document: CPF_CLIENTE })]);
+
+    expect((await consulta(CPF_CLIENTE)).status).toBe(200);
   });
 });

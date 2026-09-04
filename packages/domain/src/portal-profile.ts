@@ -5,7 +5,7 @@ export const RESERVED_SLUGS = new Set([
   "api", "audit", "cash", "customers", "finance", "inventory", "login", "logout", "orders",
   "portal", "quotes", "reports", "settings", "vehicles", "yard", "admin", "app", "www",
   "assets", "static", "public", "favicon.ico", "robots.txt", "sitemap.xml", "sobre", "termos",
-  "privacidade", "contato", "signup", "cadastro", "entrar", "conta", "billing", "planos",
+  "privacidade", "contato", "verificar-email", "signup", "cadastro", "entrar", "conta", "billing", "planos",
 ]);
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/;
