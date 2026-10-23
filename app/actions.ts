@@ -15,15 +15,16 @@ import { z } from "zod";
 
 const text = (v: FormDataEntryValue | null) => String(v ?? "").trim();
 // Número digitado em pt-BR ("1.500" = mil e quinhentos, "1.234,56"). Vazio vale 0; lixo é recusado, nunca gravado.
+const eco = (v: FormDataEntryValue | null) => text(v).slice(0, 30); // não devolver entrada gigante no digest/log
 const num = (v: FormDataEntryValue | null) => {
   if (!text(v)) return 0;
   const n = parseBRNumber(text(v));
-  if (!Number.isFinite(n)) throw userError(`Valor inválido: "${text(v)}". Use o formato 1.234,56.`);
+  if (!Number.isFinite(n)) throw userError(`Valor inválido: "${eco(v)}". Use o formato 1.234,56.`);
   return n;
 };
 const int = (v: FormDataEntryValue | null) => {
   const n = num(v);
-  if (!Number.isInteger(n)) throw userError(`Use um número inteiro: "${text(v)}".`);
+  if (!Number.isInteger(n)) throw userError(`Use um número inteiro: "${eco(v)}".`);
   return n;
 };
 const optional = (v: FormDataEntryValue | null) => text(v) || undefined;
