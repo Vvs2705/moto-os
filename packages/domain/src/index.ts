@@ -8,3 +8,5 @@ export * from "./portal-profile";
 export * from "./password";
 export * from "./whatsapp";
 export * from "./plans";
+export * from "./number";
+export * from "./user-error";

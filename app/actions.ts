@@ -8,13 +8,24 @@ import { db } from "@/lib/db";
 import { assertWritable } from "@/lib/billing";
 import { createSession, destroySession, requireSession, assertPermission, createPendingTwoFactor, getPendingTwoFactor, destroyPendingTwoFactor, checkPassword, verifySecondFactor, clientIp } from "@/lib/session";
 import { audit } from "@/lib/audit";
-import { passwordRejectionReason } from "@/packages/domain/src";
+import { parseBRNumber, passwordRejectionReason, statusLabel, userError } from "@/packages/domain/src";
 import { canTransition } from "@/lib/workflow";
 import { AccountType, CashMovementType, ItemType, QuoteStatus, StockMovementType, WorkOrderStatus, Role, Prisma } from "@prisma/client";
 import { z } from "zod";
 
 const text = (v: FormDataEntryValue | null) => String(v ?? "").trim();
-const num = (v: FormDataEntryValue | null) => Number(String(v ?? "0").replace(",", "."));
+// Número digitado em pt-BR ("1.500" = mil e quinhentos, "1.234,56"). Vazio vale 0; lixo é recusado, nunca gravado.
+const num = (v: FormDataEntryValue | null) => {
+  if (!text(v)) return 0;
+  const n = parseBRNumber(text(v));
+  if (!Number.isFinite(n)) throw userError(`Valor inválido: "${text(v)}". Use o formato 1.234,56.`);
+  return n;
+};
+const int = (v: FormDataEntryValue | null) => {
+  const n = num(v);
+  if (!Number.isInteger(n)) throw userError(`Use um número inteiro: "${text(v)}".`);
+  return n;
+};
 const optional = (v: FormDataEntryValue | null) => text(v) || undefined;
 const approvableQuoteStatuses: QuoteStatus[] = [QuoteStatus.DRAFT, QuoteStatus.SENT];
 
@@ -63,15 +74,15 @@ export async function logoutAction() { await destroySession(); redirect("/login"
 
 export async function createCustomer(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"customers");
-  const name=text(formData.get("name")); if(!name) throw new Error("Nome obrigatório.");
+  const name=text(formData.get("name")); if(!name) throw userError("Nome obrigatório.");
   const row=await db.customer.create({data:{organizationId:s.organizationId,name,document:optional(formData.get("document")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),email:optional(formData.get("email")),city:optional(formData.get("city")),notes:optional(formData.get("notes")),marketingConsent:formData.get("marketingConsent")==="on"}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"customer.create",entity:"Customer",entityId:row.id,after:{name:row.name}}).catch(()=>undefined);
   revalidatePath("/customers");
 }
 export async function createVehicle(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"vehicles");
-  const data={customerId:text(formData.get("customerId")),brand:text(formData.get("brand")),model:text(formData.get("model")),plate:optional(formData.get("plate"))?.toUpperCase(),modelYear:num(formData.get("modelYear"))||undefined,currentKm:num(formData.get("currentKm")),color:optional(formData.get("color")),displacementCc:num(formData.get("displacementCc"))||undefined,notes:optional(formData.get("notes"))};
-  const owner=await db.customer.findFirst({where:{id:data.customerId,organizationId:s.organizationId}}); if(!owner) throw new Error("Cliente inválido.");
+  const data={customerId:text(formData.get("customerId")),brand:text(formData.get("brand")),model:text(formData.get("model")),plate:optional(formData.get("plate"))?.toUpperCase(),modelYear:int(formData.get("modelYear"))||undefined,currentKm:int(formData.get("currentKm")),color:optional(formData.get("color")),displacementCc:int(formData.get("displacementCc"))||undefined,notes:optional(formData.get("notes"))};
+  const owner=await db.customer.findFirst({where:{id:data.customerId,organizationId:s.organizationId}}); if(!owner) throw userError("Cliente inválido.");
   const row=await db.vehicle.create({data:{organizationId:s.organizationId,...data}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"vehicle.create",entity:"Vehicle",entityId:row.id,after:{plate:row.plate,model:row.model}}).catch(()=>undefined);
   revalidatePath("/vehicles");
@@ -87,8 +98,8 @@ export async function createProduct(formData: FormData) {
 export async function addStock(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"inventory");
   const productId=text(formData.get("productId")), quantity=num(formData.get("quantity")), unitCost=num(formData.get("unitCost"));
-  if(quantity===0) throw new Error("Quantidade inválida.");
-  const product=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}}); if(!product) throw new Error("Produto inválido.");
+  if(quantity===0) throw userError("Quantidade inválida.");
+  const product=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}}); if(!product) throw userError("Produto inválido.");
   await db.$transaction(async tx=>{
     await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,type:quantity>0?StockMovementType.PURCHASE:StockMovementType.ADJUSTMENT,quantity,unitCost:unitCost||product.cost,reference:optional(formData.get("reference")),userId:s.userId}});
     if(unitCost>0) await tx.product.update({where:{id:productId},data:{cost:unitCost}});
@@ -106,10 +117,10 @@ export async function createQuote(formData: FormData) {
   const customerId=text(formData.get("customerId")), vehicleId=text(formData.get("vehicleId"));
   const customer=await db.customer.findFirst({where:{id:customerId,organizationId:s.organizationId}});
   const vehicle=await db.vehicle.findFirst({where:{id:vehicleId,customerId,organizationId:s.organizationId}});
-  if(!customer||!vehicle) throw new Error("Cliente/moto inválido.");
+  if(!customer||!vehicle) throw userError("Cliente/moto inválido.");
   const types=formData.getAll("itemType").map(String), descriptions=formData.getAll("description").map(String), qtys=formData.getAll("quantity").map(x=>num(x)), prices=formData.getAll("unitPrice").map(x=>num(x)), productIds=formData.getAll("productId").map(String);
   const items=descriptions.map((description,i)=>({type:(types[i]||"SERVICE") as ItemType,description:description.trim(),quantity:qtys[i]||1,unitPrice:prices[i]||0,productId:productIds[i]||undefined})).filter(x=>x.description);
-  if(!items.length) throw new Error("Inclua ao menos um item.");
+  if(!items.length) throw userError("Inclua ao menos um item.");
   let total=0;
   for (const item of items) total += item.quantity*item.unitPrice;
   const org=await db.organization.findUniqueOrThrow({where:{id:s.organizationId}});
@@ -120,7 +131,7 @@ export async function createQuote(formData: FormData) {
     for(const item of items){
       let unitCost=0;
       if(item.productId){
-        const p=await tx.product.findFirst({where:{id:item.productId,organizationId:s.organizationId}}); if(!p) throw new Error("Produto inválido."); unitCost=Number(p.cost);
+        const p=await tx.product.findFirst({where:{id:item.productId,organizationId:s.organizationId}}); if(!p) throw userError("Produto inválido."); unitCost=Number(p.cost);
       }
       await tx.quoteItem.create({data:{quoteId:q.id,version:1,type:item.type,description:item.description,quantity:item.quantity,unitPrice:item.unitPrice,unitCost,productId:item.productId}});
     }
@@ -132,7 +143,7 @@ export async function createQuote(formData: FormData) {
 export async function approveQuote(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"quotes"); const quoteId=text(formData.get("quoteId"));
   const q=await db.quote.findFirst({where:{id:quoteId,organizationId:s.organizationId},include:{items:true}});
-  if(!q||!approvableQuoteStatuses.includes(q.status)) throw new Error("Orçamento não pode ser aprovado.");
+  if(!q||!approvableQuoteStatuses.includes(q.status)) throw userError("Orçamento não pode ser aprovado.");
   const number=await nextNumber(s.organizationId,"order");
   await db.$transaction(async tx=>{
     await tx.quote.update({where:{id:q.id},data:{status:QuoteStatus.APPROVED,approvedVersion:q.currentVersion,approvedAt:new Date(),approvalChannel:"INTERNO"}});
@@ -149,8 +160,8 @@ async function currentKm(tx: Prisma.TransactionClient, vehicleId:string){ const 
 
 export async function transitionOrder(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders"); const id=text(formData.get("id")), to=text(formData.get("to")) as WorkOrderStatus;
-  const wo=await db.workOrder.findFirst({where:{id,organizationId:s.organizationId}}); if(!wo) throw new Error("OS não encontrada.");
-  if(!canTransition(wo.status,to)) throw new Error(`Transição inválida: ${wo.status} → ${to}`);
+  const wo=await db.workOrder.findFirst({where:{id,organizationId:s.organizationId}}); if(!wo) throw userError("OS não encontrada.");
+  if(!canTransition(wo.status,to)) throw userError(`Não é possível passar a OS de ${statusLabel(wo.status)} para ${statusLabel(to)}.`);
   await db.$transaction([
     db.workOrder.update({where:{id},data:{status:to,completedAt:to===WorkOrderStatus.COMPLETED?new Date():wo.completedAt,deliveredAt:to===WorkOrderStatus.DELIVERED?new Date():wo.deliveredAt}}),
     db.workOrderStatusHistory.create({data:{workOrderId:id,fromStatus:wo.status,toStatus:to,userId:s.userId}})
@@ -160,7 +171,7 @@ export async function transitionOrder(formData: FormData) {
 }
 export async function saveChecklist(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders"); const workOrderId=text(formData.get("workOrderId"));
-  const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}); if(!wo) throw new Error("OS inválida.");
+  const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}); if(!wo) throw userError("OS inválida.");
   const keys=["combustivel","quilometragem","chave","retrovisores","manetes","carenagem","banco","farol","setas","lanterna","pneus","rodas","escapamento","placa","riscos","trincas"];
   const payload=Object.fromEntries(keys.map(k=>[k,text(formData.get(k))||"NA"]));
   await db.checklistEntry.create({data:{organizationId:s.organizationId,workOrderId,userId:s.userId,payload,signedName:optional(formData.get("signedName"))}});
@@ -170,8 +181,8 @@ export async function saveChecklist(formData: FormData) {
 export async function consumePart(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders"); const workOrderId=text(formData.get("workOrderId")), productId=text(formData.get("productId")), quantity=num(formData.get("quantity"));
   const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}), p=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}});
-  if(!wo||!p||quantity<=0) throw new Error("Dados inválidos.");
-  const sum=await db.stockMovement.aggregate({where:{organizationId:s.organizationId,productId},_sum:{quantity:true}}); if(Number(sum._sum.quantity??0)<quantity) throw new Error("Estoque insuficiente.");
+  if(!wo||!p||quantity<=0) throw userError("Dados inválidos.");
+  const sum=await db.stockMovement.aggregate({where:{organizationId:s.organizationId,productId},_sum:{quantity:true}}); if(Number(sum._sum.quantity??0)<quantity) throw userError("Estoque insuficiente.");
   await db.$transaction(async tx=>{
     await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,workOrderId,type:StockMovementType.WORK_ORDER_CONSUMPTION,quantity:-quantity,unitCost:p.cost,userId:s.userId,reference:wo.number}});
     if(wo.quoteId) {
@@ -184,66 +195,66 @@ export async function consumePart(formData: FormData) {
 }
 export async function createFinancialAccount(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"finance");
-  const type=text(formData.get("type")) as AccountType, amount=num(formData.get("amount")); if(!Object.values(AccountType).includes(type)||amount<=0) throw new Error("Conta inválida.");
+  const type=text(formData.get("type")) as AccountType, amount=num(formData.get("amount")); if(!Object.values(AccountType).includes(type)||amount<=0) throw userError("Conta inválida.");
   const row=await db.financialAccount.create({data:{organizationId:s.organizationId,type,description:text(formData.get("description")),amount,dueDate:new Date(text(formData.get("dueDate"))+"T12:00:00Z"),customerId:optional(formData.get("customerId"))}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.create",entity:"FinancialAccount",entityId:row.id,after:{type,amount}}).catch(()=>undefined);
   revalidatePath("/finance");
 }
 export async function markAccountPaid(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"finance"); const id=text(formData.get("id"));
-  const row=await db.financialAccount.findFirst({where:{id,organizationId:s.organizationId}}); if(!row||row.status!=="OPEN") throw new Error("Conta inválida.");
+  const row=await db.financialAccount.findFirst({where:{id,organizationId:s.organizationId}}); if(!row||row.status!=="OPEN") throw userError("Conta inválida.");
   await db.financialAccount.update({where:{id},data:{status:"PAID",paidAt:new Date()}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.paid",entity:"FinancialAccount",entityId:id}).catch(()=>undefined);
   revalidatePath("/finance");
 }
 export async function openCash(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash");
-  const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(active) throw new Error("Já existe caixa aberto.");
+  const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(active) throw userError("Já existe caixa aberto.");
   const row=await db.cashSession.create({data:{organizationId:s.organizationId,openedById:s.userId,openingAmount:num(formData.get("openingAmount"))}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.open",entity:"CashSession",entityId:row.id}).catch(()=>undefined);
   revalidatePath("/cash");
 }
 export async function cashMovement(formData: FormData) {
-  const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw new Error("Abra o caixa primeiro.");
-  const type=text(formData.get("type")) as CashMovementType, amount=num(formData.get("amount")); if(!Object.values(CashMovementType).includes(type)||amount===0) throw new Error("Movimento inválido.");
+  const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw userError("Abra o caixa primeiro.");
+  const type=text(formData.get("type")) as CashMovementType, amount=num(formData.get("amount")); if(!Object.values(CashMovementType).includes(type)||amount===0) throw userError("Movimento inválido.");
   await db.cashMovement.create({data:{cashSessionId:active.id,type,description:text(formData.get("description")),amount,userId:s.userId}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.movement",entity:"CashSession",entityId:active.id,after:{type,amount}}).catch(()=>undefined);
   revalidatePath("/cash");
 }
 export async function closeCash(formData: FormData) {
-  const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw new Error("Sem caixa aberto.");
+  const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw userError("Sem caixa aberto.");
   await db.cashSession.update({where:{id:active.id},data:{closedAt:new Date(),closedById:s.userId,closingCounted:num(formData.get("closingCounted"))}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.close",entity:"CashSession",entityId:active.id}).catch(()=>undefined);
   revalidatePath("/cash");
 }
 
 export async function createOrganizationUser(formData: FormData) {
-  const s=await requireSession(); await assertWritable(s.organizationId); if(s.role!=="OWNER") throw new Error("Somente o proprietário pode gerenciar usuários.");
+  const s=await requireSession(); await assertWritable(s.organizationId); if(s.role!=="OWNER") throw userError("Somente o proprietário pode gerenciar usuários.");
   const email=text(formData.get("email")).toLowerCase(), name=text(formData.get("name")), password=text(formData.get("password")), role=text(formData.get("role")) as Role;
-  if(!email||!name||!Object.values(Role).includes(role)) throw new Error("Dados de usuário inválidos.");
-  const reason=passwordRejectionReason(password); if(reason) throw new Error(reason);
+  if(!email||!name||!Object.values(Role).includes(role)) throw userError("Dados de usuário inválidos.");
+  const reason=passwordRejectionReason(password); if(reason) throw userError(reason);
   // e-mail de outra oficina não é anexado a esta sem consentimento (só quem já é membro pode ter o papel alterado)
   const existing=await db.user.findUnique({where:{email},include:{memberships:{where:{organizationId:s.organizationId}}}});
-  if(existing&&existing.memberships.length===0) throw new Error("Esse e-mail já está em uso em outra conta.");
+  if(existing&&existing.memberships.length===0) throw userError("Esse e-mail já está em uso em outra conta.");
   const user=existing ?? await db.user.create({data:{name,email,passwordHash:await hash(password,12)}});
   await db.organizationUser.upsert({where:{organizationId_userId:{organizationId:s.organizationId,userId:user.id}},update:{role},create:{organizationId:s.organizationId,userId:user.id,role}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"user.membership.upsert",entity:"User",entityId:user.id,after:{email,role}}).catch(()=>undefined);
   revalidatePath("/settings/users");
 }
 export async function updateOrganization(formData: FormData) {
-  const s=await requireSession(); if(s.role!=="OWNER") throw new Error("Somente o proprietário pode alterar a empresa.");
+  const s=await requireSession(); if(s.role!=="OWNER") throw userError("Somente o proprietário pode alterar a empresa.");
   const before=await db.organization.findUniqueOrThrow({where:{id:s.organizationId}});
-  const after=await db.organization.update({where:{id:s.organizationId},data:{name:text(formData.get("name")),legalName:optional(formData.get("legalName")),taxId:optional(formData.get("taxId")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),address:optional(formData.get("address")),quoteValidityDays:num(formData.get("quoteValidityDays"))||7}});
+  const after=await db.organization.update({where:{id:s.organizationId},data:{name:text(formData.get("name")),legalName:optional(formData.get("legalName")),taxId:optional(formData.get("taxId")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),address:optional(formData.get("address")),quoteValidityDays:int(formData.get("quoteValidityDays"))||7}});
   void audit({organizationId:s.organizationId,userId:s.userId,action:"organization.update",entity:"Organization",entityId:s.organizationId,before:{name:before.name},after:{name:after.name}}).catch(()=>undefined);
   revalidatePath("/settings");
 }
 export async function uploadWorkOrderPhoto(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders");
   const workOrderId=text(formData.get("workOrderId")), category=text(formData.get("category"))||"EXECUCAO";
-  const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}); if(!wo) throw new Error("OS inválida.");
-  const file=formData.get("photo"); if(!(file instanceof File)||file.size===0) throw new Error("Selecione uma foto.");
-  if(file.size>6*1024*1024) throw new Error("Foto excede 6 MB.");
-  if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw new Error("Formato não permitido.");
+  const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}); if(!wo) throw userError("OS inválida.");
+  const file=formData.get("photo"); if(!(file instanceof File)||file.size===0) throw userError("Selecione uma foto.");
+  if(file.size>6*1024*1024) throw userError("Foto excede 6 MB.");
+  if(!["image/jpeg","image/png","image/webp"].includes(file.type)) throw userError("Formato não permitido.");
   const ext=file.type==="image/png"?"png":file.type==="image/webp"?"webp":"jpg";
   const mediaId=crypto.randomUUID();
   await saveMedia(s.organizationId,storedFileName(mediaId,ext),Buffer.from(await file.arrayBuffer()),file.type);
