@@ -10,6 +10,8 @@ Projeto Moto-OS (repo Vvs2705/moto-os, pasta local caio-motos-mvp-offline-first)
 ## Autonomia autorizada pelo dono
 Autorizado sem pedir confirmação: criar branches, commit, push, abrir PR, mesclar PR na `main` e deploy. Mesclar na `main` = deploy de produção automático na Vercel (o build de produção roda `prisma migrate deploy`).
 
+Também autorizado sem pedir (dono, 2026-10-23): consultar a Vercel (deploys, logs, erros de runtime) a qualquer momento, inclusive logo após o merge; acessar o Neon e outras plataformas necessárias ao trabalho; usar o navegador quando preciso. No Neon, só leitura leve por padrão: alterar dados continua na lista de "pare e pergunte" abaixo.
+
 Antes de mesclar qualquer PR (obrigatório, sem exceção):
 1. `npx vitest --run` verde.
 2. `npx tsc --noEmit` limpo na raiz e em `apps/desktop`.
