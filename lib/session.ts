@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { compare } from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { db } from "./db";
 import { loadSessionSecret } from "./session-secret";
 import { matchRecoveryCode, verifyTotp } from "./totp";
@@ -79,48 +79,79 @@ export const LOCK_MAX_FAILURES = 5;
 export const LOCK_MINUTES = 15;
 // bcrypt de uma string aleatória: e-mail inexistente paga o mesmo compare (sem enumeração por tempo)
 const DUMMY_HASH = "$2b$12$PdfN9zdpc5ukok74eHDvz..joTLBaNQRjTfUuugKpKv66xuFNvzZi";
-export const isLocked = (until: Date | null | undefined) => !!until && until.getTime() > Date.now();
 const lockUntil = () => new Date(Date.now() + LOCK_MINUTES * 60_000);
 
-type CredentialUser = { id: string; passwordHash: string; active: boolean; failedLoginCount: number; lockedUntil: Date | null };
+const notLocked = (field: "lockedUntil" | "twoFactorLockedUntil") =>
+  field === "lockedUntil" ? { OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }] } : { OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: new Date() } }] };
+
+/**
+ * Reserva uma tentativa ANTES de honrar o resultado: um único UPDATE ... RETURNING soma 1 no contador, só se a
+ * conta não estiver bloqueada, e devolve o valor já somado. Requisições em paralelo recebem 1, 2, 3... (o banco
+ * serializa a linha), então no máximo LOCK_MAX_FAILURES tentativas valem por janela, por mais que cheguem juntas.
+ * null = bloqueada agora (ou acabou de passar do limite, e aí a trava é gravada aqui mesmo).
+ */
+async function reserveAttempt(userId: string, kind: "password" | "2fa"): Promise<number | null> {
+  const rows = kind === "password"
+    ? (await db.user.updateManyAndReturn({ where: { id: userId, ...notLocked("lockedUntil") }, data: { failedLoginCount: { increment: 1 } }, select: { failedLoginCount: true } })).map((r) => r.failedLoginCount)
+    : (await db.user.updateManyAndReturn({ where: { id: userId, ...notLocked("twoFactorLockedUntil") }, data: { twoFactorFailedCount: { increment: 1 } }, select: { twoFactorFailedCount: true } })).map((r) => r.twoFactorFailedCount);
+  const n = rows[0];
+  if (n === undefined) return null;
+  if (n > LOCK_MAX_FAILURES) { await lockAccount(userId, kind); return null; }
+  return n;
+}
+async function lockAccount(userId: string, kind: "password" | "2fa") {
+  await db.user.update({ where: { id: userId }, data: kind === "password" ? { failedLoginCount: 0, lockedUntil: lockUntil() } : { twoFactorFailedCount: 0, twoFactorLockedUntil: lockUntil() } });
+}
+
+type CredentialUser = { id: string; passwordHash: string; active: boolean };
 /**
  * Senha + bloqueio por conta (independe de IP/instância). false para e-mail inexistente, inativo, bloqueado ou
  * senha errada — o chamador responde sempre a mesma coisa. 5 erros → 15 min bloqueado e contador zerado.
+ * O bloqueio é decidido no banco (reserveAttempt), não no `user` lido no começo da requisição.
  */
 export async function checkPassword(user: CredentialUser | null | undefined, password: string): Promise<boolean> {
   const ok = await compare(password, user?.passwordHash ?? DUMMY_HASH);
-  if (!user || !user.active || isLocked(user.lockedUntil)) return false;
+  if (!user || !user.active) return false;
+  const attempt = await reserveAttempt(user.id, "password");
+  if (attempt === null) return false;
   if (ok) {
-    if (user.failedLoginCount > 0) await db.user.update({ where: { id: user.id }, data: { failedLoginCount: 0 } });
+    await db.user.update({ where: { id: user.id }, data: { failedLoginCount: 0 } });
     return true;
   }
-  const failures = user.failedLoginCount + 1;
-  await db.user.update({ where: { id: user.id }, data: failures >= LOCK_MAX_FAILURES ? { failedLoginCount: 0, lockedUntil: lockUntil() } : { failedLoginCount: failures } });
+  if (attempt >= LOCK_MAX_FAILURES) await lockAccount(user.id, "password");
   return false;
 }
 
-type TwoFactorUser = { id: string; totpSecret: string | null; totpLastStep: number | null; recoveryCodes: string[]; twoFactorFailedCount: number; twoFactorLockedUntil: Date | null };
+type TwoFactorUser = { id: string; totpSecret: string | null; recoveryCodes: string[] };
 export type SecondFactorResult = "ok" | "recovery" | "invalid" | "locked";
 /**
  * 2º fator: TOTP de 6 dígitos (anti-replay: cada passo de 30 s entra uma vez, mesmo na janela ±1) ou código de
  * recuperação (uso único — "recovery" para o chamador auditar). 5 erros → 15 min bloqueado.
+ * Bloqueio, anti-replay e consumo do código de recuperação são condicionais no banco: duas requisições
+ * simultâneas com o mesmo código não entram as duas.
  */
 export async function verifySecondFactor(user: TwoFactorUser, code: string): Promise<SecondFactorResult> {
-  if (isLocked(user.twoFactorLockedUntil)) return "locked";
+  const attempt = await reserveAttempt(user.id, "2fa");
+  if (attempt === null) return "locked";
   const step = user.totpSecret ? verifyTotp(user.totpSecret, code) : null;
-  if (step !== null && (user.totpLastStep === null || step > user.totpLastStep)) {
-    await db.user.update({ where: { id: user.id }, data: { totpLastStep: step, twoFactorFailedCount: 0 } });
-    return "ok";
+  if (step !== null) {
+    const { count } = await db.user.updateMany({
+      where: { id: user.id, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] },
+      data: { totpLastStep: step, twoFactorFailedCount: 0 },
+    });
+    if (count === 1) return "ok";
   }
   const idx = matchRecoveryCode(code, user.recoveryCodes);
   if (idx >= 0) {
-    await db.user.update({ where: { id: user.id }, data: { recoveryCodes: user.recoveryCodes.filter((_, i) => i !== idx), twoFactorFailedCount: 0 } });
-    return "recovery";
+    // só grava se a lista ainda for a que foi lida: outro uso simultâneo (do mesmo ou de outro código) perde
+    const { count } = await db.user.updateMany({
+      where: { id: user.id, recoveryCodes: { equals: user.recoveryCodes } },
+      data: { recoveryCodes: user.recoveryCodes.filter((_, i) => i !== idx), twoFactorFailedCount: 0 },
+    });
+    if (count === 1) return "recovery";
   }
-  const failures = user.twoFactorFailedCount + 1;
-  const locked = failures >= LOCK_MAX_FAILURES;
-  await db.user.update({ where: { id: user.id }, data: locked ? { twoFactorFailedCount: 0, twoFactorLockedUntil: lockUntil() } : { twoFactorFailedCount: failures } });
-  return locked ? "locked" : "invalid";
+  if (attempt >= LOCK_MAX_FAILURES) { await lockAccount(user.id, "2fa"); return "locked"; }
+  return "invalid";
 }
 
 /** IP do último salto de X-Forwarded-For (o que o proxy da frente realmente viu), só para auditoria. */
@@ -134,7 +165,22 @@ const permissions: Record<string, string[]> = {
   ATTENDANT: ["customers","vehicles","quotes","orders"], MECHANIC: ["orders"], STOCK: ["inventory"],
   FINANCE: ["finance","cash","reports"], ACCOUNTANT: ["finance","reports","audit"]
 };
-export function assertPermission(role: string, permission: string) {
+export function can(role: string, permission: string) {
   const p = permissions[role] ?? [];
-  if (!p.includes("*") && !p.includes(permission)) throw new Error("Sem permissão para esta operação.");
+  return p.includes("*") || p.includes(permission);
+}
+export function assertPermission(role: string, permission: string) {
+  if (!can(role, permission)) throw new Error("Sem permissão para esta operação.");
+}
+
+/** Rota da web → permissão. O menu (AppShell) e a página (requirePage) leem esta mesma tabela; rota fora dela é de todos. */
+export const pagePermission = {
+  "/yard": "orders", "/customers": "customers", "/vehicles": "vehicles", "/quotes": "quotes", "/orders": "orders",
+  "/inventory": "inventory", "/finance": "finance", "/cash": "cash", "/reports": "reports", "/audit": "audit",
+} as const;
+/** Sessão + permissão da rota. Sem permissão → 404 (não confirma que a tela existe), igual à URL digitada à mão. */
+export async function requirePage(route: keyof typeof pagePermission): Promise<Session> {
+  const session = await requireSession();
+  if (!can(session.role, pagePermission[route])) notFound();
+  return session;
 }
