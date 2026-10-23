@@ -1,4 +1,5 @@
 "use server";
+import { userError } from "@/packages/domain/src";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -13,7 +14,7 @@ const erro = (msg: string) => volta(`error=${encodeURIComponent(msg)}`);
 /** Só o dono assina/cancela. Devolve a sessão, o e-mail do pagador e o plano pedido (validado). */
 async function preparar(formData: FormData) {
   const s = await requireSession();
-  if (s.role !== "OWNER") throw new Error("Só o dono da oficina pode alterar a assinatura.");
+  if (s.role !== "OWNER") throw userError("Só o dono da oficina pode alterar a assinatura.");
   if (!mpConfigurado()) return erro("Pagamento em configuração; fale com o suporte.");
   const plano = String(formData.get("plano") ?? "") as PlanCode;
   if (!PLANS[plano] || PLANS[plano].contactSales) return erro("Plano inválido.");
@@ -52,7 +53,7 @@ export async function assinarAnual(formData: FormData) {
 
 export async function cancelarAssinatura(formData: FormData) {
   const s = await requireSession();
-  if (s.role !== "OWNER") throw new Error("Só o dono da oficina pode cancelar a assinatura.");
+  if (s.role !== "OWNER") throw userError("Só o dono da oficina pode cancelar a assinatura.");
   if (formData.get("confirmar") !== "on") return erro("Marque a confirmação para cancelar.");
 
   const sub = await getSubscription(s.organizationId);

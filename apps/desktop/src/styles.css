@@ -255,7 +255,7 @@ code { font-family: "Cascadia Code", "JetBrains Mono", ui-monospace, monospace; 
   background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
 }
 .input[type="date"] { color-scheme: dark; }
-.input-w-sm { width: 92px; } .input-w-md { width: 130px; } .input-grow { flex: 1; min-width: 180px; }
+.input-w-sm { width: 92px; } .input-w-md { width: 130px; } .input-w-lg { width: 180px; } .input-grow { flex: 1; min-width: 180px; }
 
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field > label { font-size: 11px; font-weight: 620; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-mute); }

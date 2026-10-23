@@ -13,9 +13,21 @@ vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 const audit = vi.fn();
 vi.mock("@/lib/audit", () => ({ audit: (...a: unknown[]) => audit(...a) }));
 
-const userFindUnique = vi.fn(), userUpdate = vi.fn(), deviceFindUnique = vi.fn(), deviceUpsert = vi.fn();
+const userFindUnique = vi.fn(), userUpdate = vi.fn(), userUpdateMany = vi.fn(), deviceFindUnique = vi.fn(), deviceUpsert = vi.fn();
+// contadores do bloqueio no "banco": reserveAttempt soma 1 de forma condicional (UPDATE ... RETURNING)
+let counters = { failedLoginCount: 0, lockedUntil: null as Date | null, twoFactorFailedCount: 0, twoFactorLockedUntil: null as Date | null };
+const userUpdateManyAndReturn = vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+  const [field] = Object.keys(data) as ("failedLoginCount" | "twoFactorFailedCount")[];
+  const until = field === "failedLoginCount" ? counters.lockedUntil : counters.twoFactorLockedUntil;
+  if (until && until.getTime() > Date.now()) return [];
+  counters[field] += 1;
+  return [{ [field]: counters[field] }];
+});
 vi.mock("@/lib/db", () => ({ db: {
-  user: { findUnique: (...a: unknown[]) => userFindUnique(...a), update: (...a: unknown[]) => userUpdate(...a) },
+  user: {
+    findUnique: (...a: unknown[]) => userFindUnique(...a), update: (...a: unknown[]) => userUpdate(...a),
+    updateMany: (...a: unknown[]) => userUpdateMany(...a), updateManyAndReturn: (a: { data: Record<string, unknown> }) => userUpdateManyAndReturn(a),
+  },
   device: { findUnique: (...a: unknown[]) => deviceFindUnique(...a), upsert: (...a: unknown[]) => deviceUpsert(...a) },
 } }));
 
@@ -38,8 +50,10 @@ const login = (extra: Record<string, unknown> = {}) =>
   }));
 
 beforeEach(() => {
-  for (const m of [userFindUnique, userUpdate, deviceFindUnique, deviceUpsert, audit]) m.mockReset();
-  userUpdate.mockResolvedValue({}); deviceFindUnique.mockResolvedValue(null); deviceUpsert.mockResolvedValue({}); audit.mockResolvedValue(undefined);
+  for (const m of [userFindUnique, userUpdate, userUpdateMany, deviceFindUnique, deviceUpsert, audit]) m.mockReset();
+  userUpdateManyAndReturn.mockClear();
+  counters = { failedLoginCount: 0, lockedUntil: null, twoFactorFailedCount: 0, twoFactorLockedUntil: null };
+  userUpdate.mockResolvedValue({}); userUpdateMany.mockResolvedValue({ count: 1 }); deviceFindUnique.mockResolvedValue(null); deviceUpsert.mockResolvedValue({}); audit.mockResolvedValue(undefined);
 });
 
 describe("POST /api/v1/auth/login", () => {
@@ -56,7 +70,7 @@ describe("POST /api/v1/auth/login", () => {
     const res = await login({ totp: "000000" });
     expect(res.status).toBe(401);
     expect((await res.json()).code).toBeUndefined();
-    expect(userUpdate.mock.calls.at(-1)?.[0].data).toEqual({ twoFactorFailedCount: 1 });
+    expect(counters.twoFactorFailedCount).toBe(1);
     expect(audit.mock.calls[0][0]).toMatchObject({ action: "auth.2fa.failed", userId: "u1", ip: "10.0.0.1" });
   });
 
@@ -79,7 +93,8 @@ describe("POST /api/v1/auth/login", () => {
   });
 
   it("5ª senha errada bloqueia a conta 15 min; bloqueada, a senha certa recebe o mesmo 401", async () => {
-    userFindUnique.mockResolvedValue(user({ failedLoginCount: 4 }));
+    userFindUnique.mockResolvedValue(user());
+    counters.failedLoginCount = 4;
     const res = await login({ password: "errada" });
     expect(res.status).toBe(401);
     expect((await res.json()).error).toBe("Credenciais inválidas.");
@@ -88,7 +103,7 @@ describe("POST /api/v1/auth/login", () => {
     expect(data.lockedUntil.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
     expect(audit.mock.calls[0][0]).toMatchObject({ action: "auth.login.failed", userId: "u1" });
 
-    userFindUnique.mockResolvedValue(user({ lockedUntil: new Date(Date.now() + 60_000) }));
+    counters.lockedUntil = new Date(Date.now() + 60_000);
     const locked = await login();
     expect(locked.status).toBe(401);
     expect((await locked.json()).error).toBe("Credenciais inválidas.");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanText, decimalInput, moneyMask, onlyDigits, parseCents, plateInput } from "./ui";
+import { cleanText, decimalInput, documentMask, isValidCnpj, moneyMask, onlyDigits, parseCents, parseDocument, parseEmail, plateInput } from "./ui";
 
 // Disciplina de preenchimento — o que segura o QA: valor só número, texto sem símbolo especial.
 describe("sanitizadores de input", () => {
@@ -35,5 +35,36 @@ describe("sanitizadores de input", () => {
     expect(moneyMask("")).toBe("");
     expect(parseCents(moneyMask("12345"))).toBe(12345);
     expect(parseCents(moneyMask("100000"))).toBe(100000);
+  });
+});
+
+// CPF/CNPJ do cliente: o portal entra com CPF + nº da OS e compara só dígitos.
+describe("documento do cliente", () => {
+  it("documentMask pontua CPF e CNPJ completos e limita a 14 dígitos", () => {
+    expect(documentMask("52998224725")).toBe("529.982.247-25");
+    expect(documentMask("11222333000181")).toBe("11.222.333/0001-81");
+    expect(documentMask("529.982")).toBe("529982");
+    expect(documentMask("112223330001819999")).toBe("11.222.333/0001-81");
+  });
+
+  it("isValidCnpj confere os dígitos verificadores", () => {
+    expect(isValidCnpj("11.222.333/0001-81")).toBe(true);
+    expect(isValidCnpj("11.222.333/0001-82")).toBe(false);
+    expect(isValidCnpj("00000000000000")).toBe(false);
+  });
+
+  it("parseDocument grava só dígitos, aceita vazio e recusa documento inválido", () => {
+    expect(parseDocument("529.982.247-25")).toBe("52998224725");
+    expect(parseDocument("11.222.333/0001-81")).toBe("11222333000181");
+    expect(parseDocument("")).toBeNull();
+    expect(() => parseDocument("111.111.111-11")).toThrow("CPF inválido");
+    expect(() => parseDocument("12345")).toThrow("CPF inválido");
+    expect(() => parseDocument("11.222.333/0001-82")).toThrow("CNPJ inválido");
+  });
+
+  it("parseEmail normaliza e recusa formato errado", () => {
+    expect(parseEmail(" Fulano@Oficina.com.br ")).toBe("fulano@oficina.com.br");
+    expect(parseEmail("")).toBeNull();
+    expect(() => parseEmail("fulano@")).toThrow("E-mail inválido");
   });
 });

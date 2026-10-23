@@ -22,7 +22,7 @@ export async function saveLocalFile(db: LocalDbExecutor, input: { organizationId
 
 export async function uploadPendingMedia(db: LocalDbExecutor, organizationId: string, deviceId: string, apiBaseUrl: string) {
   const token = await getDeviceToken();
-  if (!token) throw new Error("Sem token de dispositivo; faça login online.");
+  if (!token) throw new Error("Este computador ainda não tem acesso ao servidor. Entre uma vez com internet para sincronizar.");
   let uploaded = 0;
   let failed = 0;
   for (const media of await listLocalMediaPendingUpload(db, organizationId, deviceId)) {
@@ -35,7 +35,7 @@ export async function uploadPendingMedia(db: LocalDbExecutor, organizationId: st
       form.set("mediaId", media.id);
       form.set("file", new File([bytes as BlobPart], media.original_name, { type: media.mime_type }));
       const res = await fetch(`${apiBaseUrl}/api/v1/sync/files`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: form });
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `upload falhou (${res.status})`);
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Falha ao enviar a foto (erro ${res.status} no servidor).`);
       const body = (await res.json()) as { url: string };
       await markLocalMediaUploaded(db, organizationId, media.id, body.url);
       uploaded += 1;

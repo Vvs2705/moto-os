@@ -8,7 +8,16 @@ import { uploadPendingMedia } from "./files";
 async function apiError(res: Response, op: string): Promise<Error> {
   const body = (await res.json().catch(() => ({}))) as { error?: string };
   if (res.status === 401) return new Error("Sua sessão neste computador expirou. Entre de novo online para voltar a sincronizar.");
-  return new Error(body.error ?? `${op} falhou (${res.status})`);
+  return new Error(body.error ?? `Falha ao ${op} (erro ${res.status} no servidor). Tentaremos de novo automaticamente.`);
+}
+
+// fetch rejeita com TypeError em inglês ("Failed to fetch") quando o servidor não responde: troca por texto de balcão.
+async function request(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Error("Não foi possível falar com o servidor. Confira a internet; tentaremos de novo automaticamente.");
+  }
 }
 
 export const SYNC_INTERVAL_MS = 30_000;
@@ -17,14 +26,14 @@ export function httpPushTransport(apiBaseUrl: string) {
   return {
     async push(events: PendingOutboxEvent[]): Promise<SyncPushAck[]> {
       const token = await getDeviceToken();
-      if (!token) throw new Error("Sem token de dispositivo; faça login online.");
-      const res = await fetch(`${apiBaseUrl}/api/v1/sync/push`, {
+      if (!token) throw new Error("Este computador ainda não tem acesso ao servidor. Entre uma vez com internet para sincronizar.");
+      const res = await request(`${apiBaseUrl}/api/v1/sync/push`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
         body: JSON.stringify({ events }),
       });
       if (!res.ok) {
-        throw await apiError(res, "push");
+        throw await apiError(res, "enviar as alterações");
       }
       return ((await res.json()) as { acks: SyncPushAck[] }).acks;
     },
@@ -35,10 +44,10 @@ export function httpPullTransport(apiBaseUrl: string) {
   return {
     async pull(cursor: number): Promise<{ changes: RemoteChange[]; next_cursor: number; has_more: boolean }> {
       const token = await getDeviceToken();
-      if (!token) throw new Error("Sem token de dispositivo; faça login online.");
-      const res = await fetch(`${apiBaseUrl}/api/v1/sync/pull?cursor=${cursor}`, { headers: { authorization: `Bearer ${token}` } });
+      if (!token) throw new Error("Este computador ainda não tem acesso ao servidor. Entre uma vez com internet para sincronizar.");
+      const res = await request(`${apiBaseUrl}/api/v1/sync/pull?cursor=${cursor}`, { headers: { authorization: `Bearer ${token}` } });
       if (!res.ok) {
-        throw await apiError(res, "pull");
+        throw await apiError(res, "receber as alterações");
       }
       return res.json();
     },
