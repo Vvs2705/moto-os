@@ -41,11 +41,12 @@ export async function GET(request: Request) {
   // (achado ALTO A2 de 2026-10-23) entregava só os últimos 90 dias, e evento recente apontando para
   // cliente/moto/produto antigo quebrava a FK do SQLite e travava o pull para sempre naquele PC.
   // Enquanto não existe bootstrap por snapshot, só se poda o log de quem está CANCELED e já passou do
-  // prazo de guarda (purgeAfter vencido, ou já anonimizado acima e com purgeAfter zerado).
+  // prazo de guarda (purgeAfter vencido, ou já anonimizado acima e com purgeAfter zerado). Evento REJECTED
+  // nunca entra no pull, então não serve ao bootstrap: esse continua podado por idade em qualquer oficina.
   const sync = await db.syncEvent.deleteMany({
     where: {
       receivedAt: { lt: new Date(now.getTime() - SUBSCRIPTION_RULES.retentionDays * DAY) },
-      organization: { subscriptionStatus: "CANCELED", OR: [{ purgeAfter: null }, { purgeAfter: { lt: now } }] },
+      OR: [{ status: "REJECTED" }, { organization: { subscriptionStatus: "CANCELED", OR: [{ purgeAfter: null }, { purgeAfter: { lt: now } }] } }],
     },
   });
 

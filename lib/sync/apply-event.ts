@@ -138,7 +138,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async QuoteCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), number: z.string().min(1), totalCents: int.nonnegative(), validUntil: z.string(), notes: optionalText, items: z.array(quoteItem).min(1) }).parse(event.payload);
+    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), number: z.string().min(1), totalCents: int.nonnegative(), validUntil: z.string(), notes: optionalText, items: z.array(quoteItem).min(1).max(200) }).parse(event.payload);
     await assertOwned(tx.vehicle.findFirst({ where: { id: p.vehicleId, customerId: p.customerId, organizationId: ctx.organizationId } }), "Cliente/moto inválido.");
     const items: Prisma.QuoteItemCreateWithoutQuoteInput[] = [];
     for (const i of p.items) {
@@ -153,7 +153,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async QuoteVersionCreated(tx, event, ctx) {
-    const p = z.object({ quoteVersion: int.min(2), items: z.array(quoteItem).min(1), totalCents: int.nonnegative(), ...versioned }).parse(event.payload);
+    const p = z.object({ quoteVersion: int.min(2), items: z.array(quoteItem).min(1).max(200), totalCents: int.nonnegative(), ...versioned }).parse(event.payload);
     const quote = await assertOwned(tx.quote.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Orçamento não encontrado.");
     if (quote.status !== "DRAFT" && quote.status !== "SENT") throw new Error(`Conflito: orçamento já está ${quote.status}.`);
     if (p.quoteVersion !== quote.currentVersion + 1) throw new Error(`Conflito: versão de orçamento ${p.quoteVersion} não sucede a atual ${quote.currentVersion}.`);
@@ -199,7 +199,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const item = z.object({ productId: z.string(), quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), unitCostCents: int.nonnegative(), movementId: uuid, description: z.string().optional(), nature: partNature });
     const p = z.object({
       id: uuid, number: z.string().min(1), customerId: optionalText, totalCents: int.nonnegative(), paymentMethod: z.string().min(1), note: optionalText, partsAuthorization: optionalText,
-      items: z.array(item).min(1),
+      items: z.array(item).min(1).max(200), // teto: um evento que estoura o timeout em toda tentativa travaria a fila do PC em 503
       receivable: z.object({ id: uuid, amountCents: int.nonnegative(), paid: z.boolean() }),
       paymentId: z.string().uuid().nullable(), cashMovementId: z.string().uuid().nullable(), cashSessionId: z.string().uuid().nullable(),
     }).parse(event.payload);

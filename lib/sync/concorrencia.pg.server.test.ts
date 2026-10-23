@@ -24,7 +24,6 @@ describe.skipIf(!url)("sync em Postgres real", () => {
   const push = (event: IncomingSyncEvent) => db.$transaction((tx) => applySyncEvent(tx, event, ctx), { maxWait: 5_000, timeout: 10_000 });
 
   beforeAll(async () => {
-    process.env.DATABASE_URL = url; // a rota do cron usa o `db` de lib/db
     db = new PrismaClient({ datasourceUrl: url });
     await db.organization.create({ data: { id: org, name: "Oficina de teste" } });
     await db.user.create({ data: { id: ctx.userId, name: "Teste", email: `${ctx.userId}@teste.invalid`, passwordHash: "!" } });
@@ -101,11 +100,15 @@ describe.skipIf(!url)("sync em Postgres real", () => {
     }
   }, 30_000);
 
-  it("A2: o cron de retenção não apaga o log de sync de oficina ativa (é o bootstrap do PC novo)", async () => {
+  // A rota do cron usa o `db` de lib/db, criado no import a partir de DATABASE_URL. Só roda quando ele aponta
+  // para o MESMO banco descartável: senão o cron de verdade anonimizaria/apagaria dados de outro banco.
+  it.skipIf(process.env.DATABASE_URL !== url)("A2: o cron de retenção não apaga o log de sync de oficina ativa (é o bootstrap do PC novo)", async () => {
     process.env.CRON_SECRET = "segredo-de-teste";
     const old = new Date(Date.now() - 200 * 86_400_000);
     const event = { organizationId: org, deviceId: ctx.deviceId, eventType: "CustomerCreated", entityType: "Customer", entityId: "c", operation: "CREATE", payload: {}, status: "APPLIED" as const, createdAt: old, receivedAt: old };
     const ativo = await db.syncEvent.create({ data: { ...event, eventId: randomUUID(), idempotencyKey: randomUUID() } });
+    // REJECTED não entra no pull (não serve ao bootstrap): continua podado em qualquer oficina
+    const recusado = await db.syncEvent.create({ data: { ...event, status: "REJECTED", eventId: randomUUID(), idempotencyKey: randomUUID() } });
 
     const canceled = `org-${randomUUID()}`;
     const device = randomUUID();
@@ -119,6 +122,7 @@ describe.skipIf(!url)("sync em Postgres real", () => {
       expect(res.status).toBe(200);
       expect(await db.syncEvent.findUnique({ where: { id: ativo.id } })).not.toBeNull();
       expect(await db.syncEvent.findUnique({ where: { id: encerrado.id } })).toBeNull();
+      expect(await db.syncEvent.findUnique({ where: { id: recusado.id } })).toBeNull();
     } finally {
       await db.organization.delete({ where: { id: canceled } });
     }
