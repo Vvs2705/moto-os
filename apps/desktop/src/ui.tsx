@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { partNatureLabels, partNatures, requiresPartAuthorization, statusLabel, type PartNature } from "../../../packages/domain/src";
+import { documentLabel, isValidCpf, partNatureLabels, partNatures, requiresPartAuthorization, statusLabel, type PartNature } from "../../../packages/domain/src";
 import { IconAlert, IconInbox } from "./icons";
 
 export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -43,6 +43,38 @@ export const decimalInput = (text: string) => {
 export const plateInput = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7);
 // Texto livre limpo: letras (com acento), dígitos, espaço, ponto e hífen — remove @#$%<>{} etc.
 export const cleanText = (text: string) => text.replace(/[^\p{L}\p{N} .,'\-]/gu, "");
+// CPF/CNPJ: o operador digita só números e a pontuação aparece sozinha (123.456.789-01 ou 12.345.678/0001-90).
+export const documentMask = (text: string) => {
+  const d = text.replace(/\D/g, "").slice(0, 14);
+  if (d.length === 11 || d.length === 14) return documentLabel(d);
+  return d;
+};
+// CNPJ pelos dígitos verificadores (o CPF usa isValidCpf do domínio, o mesmo do portal).
+export function isValidCnpj(value: string): boolean {
+  const d = value.replace(/\D/g, "");
+  if (d.length !== 14 || /^(\d)\1{13}$/.test(d)) return false;
+  const digit = (len: number) => {
+    let sum = 0;
+    for (let i = 0; i < len; i += 1) sum += Number(d[i]) * ((len - i - 1) % 8 + 2);
+    const rest = sum % 11;
+    return rest < 2 ? 0 : 11 - rest;
+  };
+  return digit(12) === Number(d[12]) && digit(13) === Number(d[13]);
+}
+// Documento do cliente para gravar: só dígitos (o portal compara só dígitos), vazio vira null.
+export function parseDocument(text: string): string | null {
+  const d = text.replace(/\D/g, "");
+  if (!d) return null;
+  if (d.length === 11 ? isValidCpf(d) : d.length === 14 && isValidCnpj(d)) return d;
+  throw new Error(d.length === 14 ? "CNPJ inválido. Confira os números." : "CPF inválido. Confira os 11 números.");
+}
+// E-mail: só confere o formato básico (algo@algo.algo); vazio vira null.
+export function parseEmail(text: string): string | null {
+  const e = text.trim().toLowerCase();
+  if (!e) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error("E-mail inválido.");
+  return e;
+}
 // Anos para o seletor de modelo: do próximo ano até 1970 (motos mais antigas são raras no balcão).
 export const modelYears = (): number[] => {
   const top = new Date().getFullYear() + 1;
