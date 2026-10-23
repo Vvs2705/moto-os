@@ -41,6 +41,11 @@ jobs:
         run: npm ci
         working-directory: apps/desktop
 
+      # Os testes importam enums e classes de erro do @prisma/client: gera o cliente de forma explícita,
+      # sem depender do postinstall do npm ci (que nem sempre roda, ex. com cache).
+      - name: Cliente Prisma
+        run: npx prisma generate
+
       - name: Testes unitários
         run: npx vitest --run
 

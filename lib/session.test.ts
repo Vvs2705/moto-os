@@ -16,12 +16,49 @@ vi.mock("next/headers", () => ({
   }),
   headers: async () => new Headers(),
 }));
-vi.mock("next/navigation", () => ({ redirect: vi.fn(() => { throw new Error("REDIRECT"); }) }));
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn(() => { throw new Error("REDIRECT"); }),
+  notFound: vi.fn(() => { throw new Error("NOT_FOUND"); }),
+}));
+
+/**
+ * Linha do User em memória com a semântica do Postgres que importa aqui: cada UPDATE é atômico (avalia o WHERE e
+ * escreve no mesmo passo) e devolve o valor já escrito. Um `await` antes de cada operação deixa as requisições
+ * paralelas se intercalarem como no banco de verdade.
+ */
+type Row = { id: string; failedLoginCount: number; lockedUntil: Date | null; twoFactorFailedCount: number; twoFactorLockedUntil: Date | null; totpLastStep: number | null; recoveryCodes: string[] };
+let row: Row;
+type Where = { id: string; OR?: Record<string, unknown>[]; recoveryCodes?: { equals: string[] } };
+const cond = (r: Row, c: Record<string, unknown>) => Object.entries(c).every(([k, v]) => {
+  const cur = r[k as keyof Row] as unknown;
+  if (v === null) return cur === null;
+  const op = v as { lte?: Date; lt?: number };
+  if (op.lte) return cur !== null && (cur as Date).getTime() <= op.lte.getTime();
+  if (op.lt !== undefined) return cur !== null && (cur as number) < op.lt;
+  return false;
+});
+const matches = (w: Where) => w.id === row.id && (!w.OR || w.OR.some((c) => cond(row, c))) && (!w.recoveryCodes || JSON.stringify(row.recoveryCodes) === JSON.stringify(w.recoveryCodes.equals));
+const apply = (data: Record<string, unknown>) => {
+  for (const [k, v] of Object.entries(data)) (row as Record<string, unknown>)[k] = v && typeof v === "object" && "increment" in v ? (row[k as keyof Row] as number) + (v as { increment: number }).increment : v;
+};
+const tick = () => new Promise((r) => setImmediate(r));
+const userUpdateManyAndReturn = vi.fn(async ({ where, data, select }: { where: Where; data: Record<string, unknown>; select: Record<string, true> }) => {
+  await tick(); if (!matches(where)) return [];
+  apply(data); return [Object.fromEntries(Object.keys(select).map((k) => [k, row[k as keyof Row]]))];
+});
+const userUpdateMany = vi.fn(async ({ where, data }: { where: Where; data: Record<string, unknown> }) => {
+  await tick(); if (!matches(where)) return { count: 0 };
+  apply(data); return { count: 1 };
+});
 
 const membershipFindUnique = vi.fn(), userUpdate = vi.fn(), deviceFindUnique = vi.fn(), deviceUpdate = vi.fn();
 vi.mock("@/lib/db", () => ({ db: {
   organizationUser: { findUnique: (...a: unknown[]) => membershipFindUnique(...a) },
-  user: { update: (...a: unknown[]) => userUpdate(...a) },
+  user: {
+    update: (...a: unknown[]) => userUpdate(...a),
+    updateMany: (a: Parameters<typeof userUpdateMany>[0]) => userUpdateMany(a),
+    updateManyAndReturn: (a: Parameters<typeof userUpdateManyAndReturn>[0]) => userUpdateManyAndReturn(a),
+  },
   device: { findUnique: (...a: unknown[]) => deviceFindUnique(...a), update: (...a: unknown[]) => deviceUpdate(...a) },
 } }));
 
@@ -36,10 +73,12 @@ const bearer = (token: string) => new Request("http://localhost/api/v1/sync/pull
 
 beforeEach(() => {
   jar.clear();
+  for (const m of [membershipFindUnique, userUpdate, deviceFindUnique, deviceUpdate, userUpdateMany, userUpdateManyAndReturn]) m.mockClear();
   for (const m of [membershipFindUnique, userUpdate, deviceFindUnique, deviceUpdate]) m.mockReset();
   deviceFindUnique.mockResolvedValue({ id: "dev1", organizationId: "org1", revokedAt: null });
   deviceUpdate.mockResolvedValue({});
-  userUpdate.mockResolvedValue({});
+  row = { id: "u1", failedLoginCount: 0, lockedUntil: null, twoFactorFailedCount: 0, twoFactorLockedUntil: null, totpLastStep: null, recoveryCodes: [] };
+  userUpdate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => { await tick(); apply(data); return {}; });
 });
 
 describe("audience dos JWT", () => {
@@ -91,28 +130,45 @@ describe("sessionVersion e papel", () => {
 });
 
 describe("bloqueio por conta (senha)", () => {
-  const user = (over: Partial<{ failedLoginCount: number; lockedUntil: Date | null; active: boolean }> = {}) =>
-    ({ id: "u1", passwordHash: hashSync("Senha@123", 4), active: over.active ?? true, failedLoginCount: over.failedLoginCount ?? 0, lockedUntil: over.lockedUntil ?? null });
+  const hash = hashSync("Senha@123", 4);
+  const user = (over: Partial<{ active: boolean }> = {}) => ({ id: "u1", passwordHash: hash, active: over.active ?? true });
+  const lockedFor15 = (d: Date | null) => !!d && d.getTime() > Date.now() + 14 * 60_000;
 
   it("e-mail inexistente → false (bcrypt roda mesmo assim)", async () => {
     expect(await session.checkPassword(null, "Senha@123")).toBe(false);
-    expect(userUpdate).not.toHaveBeenCalled();
+    expect(userUpdateManyAndReturn).not.toHaveBeenCalled();
   });
   it("senha errada conta; a 5ª bloqueia por 15 min e zera o contador", async () => {
-    expect(await session.checkPassword(user({ failedLoginCount: 0 }), "errada")).toBe(false);
-    expect(userUpdate.mock.calls[0][0].data).toEqual({ failedLoginCount: 1 });
-    expect(await session.checkPassword(user({ failedLoginCount: 4 }), "errada")).toBe(false);
-    const data = userUpdate.mock.calls[1][0].data as { failedLoginCount: number; lockedUntil: Date };
-    expect(data.failedLoginCount).toBe(0);
-    expect(data.lockedUntil.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
+    expect(await session.checkPassword(user(), "errada")).toBe(false);
+    expect(row.failedLoginCount).toBe(1);
+    for (let i = 0; i < 4; i++) await session.checkPassword(user(), "errada");
+    expect(row.failedLoginCount).toBe(0);
+    expect(lockedFor15(row.lockedUntil)).toBe(true);
   });
   it("conta bloqueada recusa até a senha certa, sem mexer no contador", async () => {
-    expect(await session.checkPassword(user({ lockedUntil: new Date(Date.now() + 60_000) }), "Senha@123")).toBe(false);
-    expect(userUpdate).not.toHaveBeenCalled();
+    row.lockedUntil = new Date(Date.now() + 60_000);
+    expect(await session.checkPassword(user(), "Senha@123")).toBe(false);
+    expect(row.failedLoginCount).toBe(0);
+  });
+  it("o bloqueio vem do banco, não do usuário lido no começo da requisição", async () => {
+    row.lockedUntil = new Date(Date.now() + 60_000); // outra requisição travou depois da leitura
+    expect(await session.checkPassword(user(), "Senha@123")).toBe(false);
   });
   it("bloqueio expirado volta a aceitar e a senha certa zera as falhas", async () => {
-    expect(await session.checkPassword(user({ lockedUntil: new Date(Date.now() - 1), failedLoginCount: 2 }), "Senha@123")).toBe(true);
-    expect(userUpdate.mock.calls[0][0].data).toEqual({ failedLoginCount: 0 });
+    row.lockedUntil = new Date(Date.now() - 1); row.failedLoginCount = 2;
+    expect(await session.checkPassword(user(), "Senha@123")).toBe(true);
+    expect(row.failedLoginCount).toBe(0);
+  });
+  it("20 senhas erradas em paralelo terminam com a conta bloqueada", async () => {
+    const results = await Promise.all(Array.from({ length: 20 }, () => session.checkPassword(user(), "errada")));
+    expect(results.every((r) => r === false)).toBe(true);
+    expect(lockedFor15(row.lockedUntil)).toBe(true);
+    expect(await session.checkPassword(user(), "Senha@123")).toBe(false);
+  });
+  it("em rajada paralela só as 5 primeiras tentativas valem: a senha certa na 6ª não entra", async () => {
+    const guesses = [...Array.from({ length: 5 }, () => "errada"), "Senha@123", ...Array.from({ length: 14 }, () => "errada")];
+    const results = await Promise.all(guesses.map((g) => session.checkPassword(user(), g)));
+    expect(results.every((r) => r === false)).toBe(true);
   });
 });
 
@@ -120,24 +176,61 @@ describe("2º fator", () => {
   const secret = generateSecret();
   const code = () => hotp(base32Decode(secret), totpStep());
   const codes = generateRecoveryCodes();
-  const user = (over: Partial<{ totpLastStep: number | null; twoFactorFailedCount: number; twoFactorLockedUntil: Date | null }> = {}) =>
-    ({ id: "u1", totpSecret: secret, totpLastStep: over.totpLastStep ?? null, recoveryCodes: codes.map(hashRecoveryCode), twoFactorFailedCount: over.twoFactorFailedCount ?? 0, twoFactorLockedUntil: over.twoFactorLockedUntil ?? null });
+  const hashed = codes.map(hashRecoveryCode);
+  const user = () => ({ id: "u1", totpSecret: secret, recoveryCodes: hashed });
+  beforeEach(() => { row.recoveryCodes = [...hashed]; });
 
   it("TOTP válido → ok e grava o passo; o mesmo passo de novo é replay", async () => {
     expect(await session.verifySecondFactor(user(), code())).toBe("ok");
-    expect(userUpdate.mock.calls[0][0].data).toEqual({ totpLastStep: totpStep(), twoFactorFailedCount: 0 });
-    expect(await session.verifySecondFactor(user({ totpLastStep: totpStep() }), code())).toBe("invalid");
+    expect(row.totpLastStep).toBe(totpStep());
+    expect(row.twoFactorFailedCount).toBe(0);
+    expect(await session.verifySecondFactor(user(), code())).toBe("invalid");
   });
-  it("código de recuperação → recovery e é consumido", async () => {
+  it("mesmo código em duas requisições simultâneas: só uma entra", async () => {
+    const results = await Promise.all([session.verifySecondFactor(user(), code()), session.verifySecondFactor(user(), code())]);
+    expect(results.filter((r) => r === "ok")).toHaveLength(1);
+  });
+  it("código de recuperação → recovery e é consumido; em paralelo, só um uso vale", async () => {
     expect(await session.verifySecondFactor(user(), codes[2])).toBe("recovery");
-    expect((userUpdate.mock.calls[0][0].data as { recoveryCodes: string[] }).recoveryCodes).toHaveLength(codes.length - 1);
+    expect(row.recoveryCodes).toHaveLength(codes.length - 1);
+    row.recoveryCodes = [...hashed];
+    const results = await Promise.all([session.verifySecondFactor(user(), codes[3]), session.verifySecondFactor(user(), codes[3])]);
+    expect(results.filter((r) => r === "recovery")).toHaveLength(1);
   });
   it("5ª falha bloqueia 15 min; bloqueado recusa até o código certo", async () => {
-    expect(await session.verifySecondFactor(user({ twoFactorFailedCount: 4 }), "000000")).toBe("locked");
-    const data = userUpdate.mock.calls[0][0].data as { twoFactorFailedCount: number; twoFactorLockedUntil: Date };
-    expect(data.twoFactorFailedCount).toBe(0);
-    expect(data.twoFactorLockedUntil.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
-    expect(await session.verifySecondFactor(user({ twoFactorLockedUntil: new Date(Date.now() + 60_000) }), code())).toBe("locked");
+    row.twoFactorFailedCount = 4;
+    expect(await session.verifySecondFactor(user(), "000000")).toBe("locked");
+    expect(row.twoFactorFailedCount).toBe(0);
+    expect(row.twoFactorLockedUntil!.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
+    expect(await session.verifySecondFactor(user(), code())).toBe("locked");
+  });
+  it("50 códigos em paralelo: no máximo 5 são avaliados e a conta fica bloqueada", async () => {
+    const results = await Promise.all(Array.from({ length: 50 }, (_, i) => session.verifySecondFactor(user(), String(i).padStart(6, "0"))));
+    expect(results.filter((r) => r === "invalid").length).toBeLessThanOrEqual(4);
+    expect(row.twoFactorLockedUntil!.getTime()).toBeGreaterThan(Date.now());
+    expect(await session.verifySecondFactor(user(), code())).toBe("locked");
+  });
+});
+
+describe("RBAC das telas", () => {
+  const routes = Object.keys(session.pagePermission) as (keyof typeof session.pagePermission)[];
+  const allowed = (role: string) => routes.filter((r) => session.can(role, session.pagePermission[r]));
+
+  it("mecânico só vê OS e pátio; estoquista só estoque; nenhum dos dois vê clientes ou financeiro", () => {
+    expect(allowed("MECHANIC").sort()).toEqual(["/orders", "/yard"]);
+    expect(allowed("STOCK")).toEqual(["/inventory"]);
+    expect(allowed("FINANCE").sort()).toEqual(["/cash", "/finance", "/reports"]);
+    expect(allowed("OWNER")).toEqual(routes);
+    expect(allowed("DESCONHECIDO")).toEqual([]);
+  });
+  it("requirePage: sem permissão → 404; com permissão → sessão", async () => {
+    await session.createSession(web, 1);
+    membershipFindUnique.mockResolvedValue(membership({ sessionVersion: 1, role: "MECHANIC" }));
+    await expect(session.requirePage("/customers")).rejects.toThrow("NOT_FOUND");
+    await expect(session.requirePage("/inventory")).rejects.toThrow("NOT_FOUND");
+    expect((await session.requirePage("/orders")).role).toBe("MECHANIC");
+    membershipFindUnique.mockResolvedValue(membership({ sessionVersion: 1, role: "ATTENDANT" }));
+    expect((await session.requirePage("/customers")).role).toBe("ATTENDANT");
   });
 });
 

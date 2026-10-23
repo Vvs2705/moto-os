@@ -1,5 +1,5 @@
-import Link from "next/link";import { AppShell } from "@/components/AppShell";import { Field } from "@/components/FormField";import { createQuote } from "@/app/actions";import { db } from "@/lib/db";import { statusLabel } from "@/packages/domain/src";import { requireSession } from "@/lib/session";import { money,dateBR } from "@/lib/format";
-export default async function Quotes(){const s=await requireSession();const [quotes,customers,vehicles,products]=await Promise.all([
+import Link from "next/link";import { AppShell } from "@/components/AppShell";import { Field } from "@/components/FormField";import { createQuote } from "@/app/actions";import { db } from "@/lib/db";import { statusLabel } from "@/packages/domain/src";import { requirePage } from "@/lib/session";import { money,dateBR } from "@/lib/format";
+export default async function Quotes(){const s=await requirePage("/quotes");const [quotes,customers,vehicles,products]=await Promise.all([
  db.quote.findMany({where:{organizationId:s.organizationId},include:{customer:true,vehicle:true},orderBy:{createdAt:"desc"},take:200}),
  db.customer.findMany({where:{organizationId:s.organizationId,deletedAt:null},orderBy:{name:"asc"},take:200}),
  db.vehicle.findMany({where:{organizationId:s.organizationId,deletedAt:null},include:{customer:true},orderBy:{createdAt:"desc"},take:200}),
