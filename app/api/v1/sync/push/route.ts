@@ -61,7 +61,9 @@ export async function POST(request: Request) {
         await db.$transaction(async (tx) => {
           await applySyncEvent(tx, event, { organizationId: session.organizationId, deviceId: session.deviceId, userId: session.userId });
           await tx.syncEvent.create({ data: { ...record, status: "APPLIED" } });
-        });
+          // Padrão do Prisma (maxWait 2s, timeout 5s) é curto para o Neon free acordando ou para uma linha
+          // travada por outro push. Estourar ainda é transitório (P2028 → 503 e o dispositivo reenvia).
+        }, { maxWait: 5_000, timeout: 10_000 });
         acks.push({ id: event.id, status: "ACK" });
       } catch (error) {
         // Unique-key race: another request applied it first — idempotent ACK.
@@ -73,7 +75,7 @@ export async function POST(request: Request) {
         // devolve tudo a PENDING e reenvia; o que já foi aplicado volta como ACK pelo atalho de idempotência.
         // Gravar REJECTED aqui congelaria um erro passageiro para sempre (achado MÉDIO de 2026-09-03).
         if (isTransientDbError(error)) {
-          console.error("[sync/push] erro transitório", event.eventType, event.id, error);
+          console.error("[sync/push] erro transitório", event.eventType, event.id, error instanceof Prisma.PrismaClientKnownRequestError ? error.code : "", error);
           return Response.json({ acks, error: TRANSIENT_MESSAGE }, { status: 503 });
         }
         // Só validação (zod) e domínio chegam ao dispositivo; texto cru do Prisma nunca (vaza host/caminho).
