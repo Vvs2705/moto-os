@@ -1,4 +1,4 @@
-import { calculateStockAvailability } from "../../domain/src";
+import { calculateStockAvailability, stockMovementTypeLabel } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { buildInsertWithOutbox, insertWithOutbox, runStatements, type LocalWriteContext } from "./entity-write";
 
@@ -25,10 +25,10 @@ export type LocalStockMovementInput = {
 
 function buildStockMovement(input: LocalStockMovementInput, ctx: LocalWriteContext) {
   const q = input.quantityThousandths;
-  if (!Number.isInteger(q) || !Number.isInteger(input.unitCostCents)) throw new Error("quantityThousandths and unitCostCents must be integers");
-  if (mustBePositive.includes(input.type) && q <= 0) throw new Error(`${input.type} quantity must be positive`);
-  if (mustBeNegative.includes(input.type) && q >= 0) throw new Error(`${input.type} quantity must be negative`);
-  if (q === 0) throw new Error("quantity must not be zero");
+  if (!Number.isInteger(q) || !Number.isInteger(input.unitCostCents)) throw new Error("Quantidade ou custo inválido.");
+  if (mustBePositive.includes(input.type) && q <= 0) throw new Error(`${stockMovementTypeLabel(input.type)}: a quantidade deve ser positiva.`);
+  if (mustBeNegative.includes(input.type) && q >= 0) throw new Error(`${stockMovementTypeLabel(input.type)}: a quantidade deve ser negativa (saída).`);
+  if (q === 0) throw new Error("A quantidade não pode ser zero.");
 
   return buildInsertWithOutbox(
     {
@@ -68,7 +68,7 @@ export type LocalStockReservationInput = {
 };
 
 export async function reserveLocalStock(db: LocalDbExecutor, input: LocalStockReservationInput, ctx: LocalWriteContext) {
-  if (!Number.isInteger(input.quantityThousandths) || input.quantityThousandths <= 0) throw new Error("reservation quantity must be a positive integer");
+  if (!Number.isInteger(input.quantityThousandths) || input.quantityThousandths <= 0) throw new Error("Quantidade da reserva inválida.");
   const { id, outboxEventId } = await insertWithOutbox(
     db,
     {
@@ -124,14 +124,14 @@ export type ConsumeStockInput = {
  * contador materializado para ficar dessincronizado entre dispositivos.
  */
 export async function buildWorkOrderStockConsumption(db: LocalDbExecutor, input: ConsumeStockInput, ctx: LocalWriteContext) {
-  if (!Number.isInteger(input.quantityThousandths) || input.quantityThousandths <= 0) throw new Error("quantity must be a positive integer");
+  if (!Number.isInteger(input.quantityThousandths) || input.quantityThousandths <= 0) throw new Error("Quantidade inválida.");
   const [workOrder] = await db.select<{ number: string; quote_id: string | null }>(
     "SELECT number, quote_id FROM work_orders WHERE organization_id = ? AND id = ? AND deleted_at IS NULL",
     [input.organizationId, input.workOrderId],
   );
-  if (!workOrder) throw new Error(`Work order not found: ${input.workOrderId}`);
+  if (!workOrder) throw new Error("OS não encontrada.");
   const [product] = await db.select<{ cost_cents: number }>("SELECT cost_cents FROM products WHERE organization_id = ? AND id = ?", [input.organizationId, input.productId]);
-  if (!product) throw new Error(`Product not found: ${input.productId}`);
+  if (!product) throw new Error("Produto não encontrado.");
 
   const [availability] = await getLocalStockAvailability(db, input.organizationId, input.productId);
   if ((availability?.stock ?? 0) < input.quantityThousandths) throw new Error("Estoque insuficiente.");

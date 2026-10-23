@@ -41,8 +41,8 @@ describe("local stock ledger", () => {
 
   it("rejects a purchase with non-positive quantity and a consumption with non-negative quantity", async () => {
     const { executor, ctx, productId } = await setup();
-    await expect(createLocalStockMovement(executor, { organizationId: "org-1", productId, type: "PURCHASE", quantityThousandths: 0, unitCostCents: 1, userId: "u" }, ctx)).rejects.toThrow(/positive/);
-    await expect(createLocalStockMovement(executor, { organizationId: "org-1", productId, type: "POS_SALE", quantityThousandths: 1_000, unitCostCents: 1, userId: "u" }, ctx)).rejects.toThrow(/negative/);
+    await expect(createLocalStockMovement(executor, { organizationId: "org-1", productId, type: "PURCHASE", quantityThousandths: 0, unitCostCents: 1, userId: "u" }, ctx)).rejects.toThrow(/Compra: a quantidade deve ser positiva/);
+    await expect(createLocalStockMovement(executor, { organizationId: "org-1", productId, type: "POS_SALE", quantityThousandths: 1_000, unitCostCents: 1, userId: "u" }, ctx)).rejects.toThrow(/Venda no balcão: a quantidade deve ser negativa/);
   });
 
   it("consumes parts on a work order as a negative movement and blocks when stock is insufficient", async () => {

@@ -70,7 +70,7 @@ describe("local work orders", () => {
   it("refuses to touch a work order from another organization", async () => {
     const { executor, deviceId, customerId, vehicleId } = await setup();
     const { workOrderId } = await createLocalWorkOrder(executor, { organizationId: "org-1", customerId, vehicleId, entryKm: 1, userId: "user-1" }, { deviceId });
-    await expect(changeLocalWorkOrderStatus(executor, { organizationId: "org-2", workOrderId, to: "DIAGNOSIS", userId: "u" }, { deviceId })).rejects.toThrow(/not found/);
+    await expect(changeLocalWorkOrderStatus(executor, { organizationId: "org-2", workOrderId, to: "DIAGNOSIS", userId: "u" }, { deviceId })).rejects.toThrow(/não encontrada/);
   });
 });
 

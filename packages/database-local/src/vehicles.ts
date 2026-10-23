@@ -78,7 +78,7 @@ export async function updateLocalVehicle(
   if (p.color !== undefined) columns.color = p.color ?? null;
   if (p.notes !== undefined) columns.notes = p.notes ?? null;
   if (p.currentKm !== undefined) {
-    if (!Number.isInteger(p.currentKm) || p.currentKm < 0) throw new Error("currentKm must be a non-negative integer");
+    if (!Number.isInteger(p.currentKm) || p.currentKm < 0) throw new Error("KM inválido: use número inteiro.");
     columns.current_km = p.currentKm;
   }
   if (Object.keys(columns).length === 0) throw new Error("Nenhum campo para atualizar.");

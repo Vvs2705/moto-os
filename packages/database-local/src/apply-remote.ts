@@ -1,4 +1,4 @@
-import { canTransitionWorkOrder, reopenableWorkOrderStatuses, type WorkOrderStatusValue } from "../../domain/src";
+import { canTransitionWorkOrder, reopenableWorkOrderStatuses, statusLabel, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { runStatements, type SqlStatement, type SqlValue } from "./entity-write";
 
@@ -107,7 +107,7 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
   async WorkOrderStatusChanged(db, p, ctx) {
     const [wo] = await db.select<{ status: string; version: number }>("SELECT status, version FROM work_orders WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
     if (!wo) return { conflict: { reason: "OS não existe localmente", localState: null } };
-    if (wo.status !== p.from || !canTransitionWorkOrder(p.from, p.to)) return { conflict: { reason: `OS local em ${wo.status}; remoto esperava ${p.from} -> ${p.to}`, localState: wo } };
+    if (wo.status !== p.from || !canTransitionWorkOrder(p.from, p.to)) return { conflict: { reason: `OS no computador está ${statusLabel(wo.status)}; a outra alteração esperava ${statusLabel(p.from)} → ${statusLabel(p.to)}`, localState: wo } };
     return { statements: [
       touched("work_orders", ctx.change.entityId, ctx, { status: p.to, completed_at: p.to === "COMPLETED" ? ctx.change.createdAt : null, delivered_at: p.to === "DELIVERED" ? ctx.change.createdAt : null }),
       eventRow("work_order_status_history", p.historyId, { work_order_id: ctx.change.entityId, from_status: p.from, to_status: p.to, user_id: p.userId, note: p.note ?? null }, ctx),
@@ -117,7 +117,7 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
     const [wo] = await db.select<{ status: string }>("SELECT status FROM work_orders WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
     if (!wo) return { conflict: { reason: "OS não existe localmente", localState: null } };
     if (wo.status !== p.from || !reopenableWorkOrderStatuses.includes(p.from as WorkOrderStatusValue)) {
-      return { conflict: { reason: `OS local em ${wo.status}; reabertura remota partia de ${p.from}`, localState: wo } };
+      return { conflict: { reason: `OS no computador está ${statusLabel(wo.status)}; a reabertura feita em outro lugar partia de ${statusLabel(p.from)}`, localState: wo } };
     }
     return { statements: [
       touched("work_orders", ctx.change.entityId, ctx, { status: "IN_PROGRESS", completed_at: null, delivered_at: null }),
@@ -152,7 +152,7 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
   async QuoteVersionCreated(db, p, ctx) {
     const [quote] = await db.select<{ status: string; current_version: number; version: number }>("SELECT status, current_version, version FROM quotes WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
     if (!quote) return { conflict: { reason: "Orçamento não existe localmente", localState: null } };
-    if (quote.status !== "DRAFT" && quote.status !== "SENT") return { conflict: { reason: `Orçamento local já está ${quote.status}`, localState: quote } };
+    if (quote.status !== "DRAFT" && quote.status !== "SENT") return { conflict: { reason: `Orçamento no computador já está ${statusLabel(quote.status, "quote")}`, localState: quote } };
     if (p.quoteVersion !== quote.current_version + 1 || quote.version !== p.baseVersion) return { conflict: { reason: `Versão local ${quote.current_version}/${quote.version} difere da base remota ${p.quoteVersion - 1}/${p.baseVersion}`, localState: quote } };
     const statements: SqlStatement[] = [
       { sql: "UPDATE quotes SET current_version = ?, total_cents = ?, version = ?, sync_status = 'SYNCED', synced_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?",
@@ -171,7 +171,7 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
   async QuoteApproved(db, p, ctx) {
     const [quote] = await db.select<{ status: string; customer_id: string; vehicle_id: string; total_cents: number; current_version: number }>("SELECT status, customer_id, vehicle_id, total_cents, current_version FROM quotes WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
     if (!quote) return { conflict: { reason: "Orçamento não existe localmente", localState: null } };
-    if (quote.status !== "DRAFT" && quote.status !== "SENT") return { conflict: { reason: `Orçamento local já está ${quote.status}`, localState: quote } };
+    if (quote.status !== "DRAFT" && quote.status !== "SENT") return { conflict: { reason: `Orçamento no computador já está ${statusLabel(quote.status, "quote")}`, localState: quote } };
     const items = await db.select<{ type: string; description: string; product_id: string | null; quantity_thousandths: number; unit_price_cents: number; unit_cost_cents: number; nature: string | null }>(
       "SELECT type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, nature FROM quote_items WHERE quote_id = ? AND quote_version = ? AND organization_id = ?", [ctx.change.entityId, p.approvedVersion, ctx.organizationId]);
     const wo = p.workOrder as P;
@@ -218,7 +218,7 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
   async PaymentReceived(db, p, ctx) {
     const [account] = await db.select<{ status: string }>("SELECT status FROM financial_accounts WHERE id = ? AND organization_id = ?", [p.accountId, ctx.organizationId]);
     if (!account) return { conflict: { reason: "Conta não existe localmente", localState: null } };
-    if (account.status !== "OPEN") return { conflict: { reason: `Conta local está ${account.status}`, localState: account } };
+    if (account.status !== "OPEN") return { conflict: { reason: `Conta no computador está ${statusLabel(account.status)}`, localState: account } };
     return { statements: [
       eventRow("payments", p.id, { financial_account_id: p.accountId, amount_cents: p.amountCents, method: p.method, reverses_payment_id: null, user_id: p.userId, note: p.note ?? null }, ctx),
       touched("financial_accounts", p.accountId, ctx, { status: "PAID", paid_at: p.receivedAt }),

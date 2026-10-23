@@ -35,7 +35,7 @@ export type LocalProductRow = {
 
 export async function createLocalProduct(db: LocalDbExecutor, input: LocalProductInput, ctx: LocalWriteContext) {
   if (!Number.isInteger(input.costCents) || !Number.isInteger(input.priceCents)) {
-    throw new Error("costCents and priceCents must be integer cents");
+    throw new Error("Custo ou preço inválido.");
   }
   const { id, outboxEventId } = await insertWithOutbox(
     db,
@@ -91,7 +91,7 @@ export async function updateLocalProduct(
   for (const [key, col] of [["costCents", "cost_cents"], ["priceCents", "price_cents"], ["minStockThousandths", "min_stock_thousandths"]] as const) {
     const value = p[key];
     if (value !== undefined) {
-      if (!Number.isInteger(value) || value < 0) throw new Error(`${key} must be a non-negative integer`);
+      if (!Number.isInteger(value) || value < 0) throw new Error(`${({ costCents: "Custo", priceCents: "Preço", minStockThousandths: "Estoque mínimo" } as const)[key]} inválido: use número positivo.`);
       columns[col] = value;
     }
   }
