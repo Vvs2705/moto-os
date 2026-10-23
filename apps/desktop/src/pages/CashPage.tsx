@@ -17,6 +17,9 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
   const [opening, setOpening] = useState("");
   const [movement, setMovement] = useState({ type: "SALE" as CashMovementTypeValue, direction: "in" as "in" | "out", description: "", amount: "" });
   const [counted, setCounted] = useState("");
+  // Fechar caixa é irreversível (caixa fechado só aceita correção compensatória): pede o valor contado
+  // e uma segunda confirmação mostrando a diferença, para um clique errado não registrar quebra de caixa.
+  const [confirmingClose, setConfirmingClose] = useState(false);
 
   const refresh = useCallback(async () => {
     const open = await getOpenLocalCashSession(db, ctx.organizationId);
@@ -86,17 +89,35 @@ export function CashPage({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: Pag
             <div className="card card-pad col panel-accent">
               <h4>Fechamento</h4>
               <div className="form-bar">
-                <input className="input input-w-md" placeholder="Valor contado (R$)" inputMode="decimal" value={counted} onChange={(e) => setCounted(moneyMask(e.target.value))} />
-                <button className="btn btn-primary" onClick={() => void act(() => closeLocalCash(db, { organizationId: ctx.organizationId, closingCountedCents: parseCents(counted || "0"), userId: ctx.userId }, { deviceId: ctx.deviceId }))}>
-                  <IconCheck size={15} /> Fechar caixa
-                </button>
+                <input className="input input-w-md" aria-label="Valor contado na gaveta (R$)" placeholder="Valor contado (R$)" inputMode="decimal" value={counted} onChange={(e) => { setCounted(moneyMask(e.target.value)); setConfirmingClose(false); }} />
+                {!confirmingClose && (
+                  <button className="btn btn-primary" disabled={difference === null} title={difference === null ? "Conte a gaveta e informe o valor antes de fechar" : undefined} onClick={() => setConfirmingClose(true)}>
+                    <IconCheck size={15} /> Fechar caixa
+                  </button>
+                )}
               </div>
+              {difference === null && <p className="mute-2" style={{ fontSize: 12.5 }}>Conte o dinheiro da gaveta e informe o valor para fechar.</p>}
               {difference !== null && (
                 <p className="row" style={{ fontSize: 13 }}>
                   Diferença:&nbsp;
                   <strong className="num" style={{ color: difference === 0 ? "var(--ok)" : Math.abs(difference) < 500 ? "var(--warn)" : "var(--danger)" }}>{money(difference)}</strong>
                   {difference === 0 && <span className="badge badge-ok">confere</span>}
                 </p>
+              )}
+              {confirmingClose && difference !== null && (
+                <div className="col" role="alertdialog" aria-label="Confirmar fechamento do caixa" style={{ gap: 8 }}>
+                  <p style={{ fontSize: 13 }}>
+                    Fechar o caixa com <strong className="num">{money(parseCents(counted))}</strong> contado
+                    {difference === 0 ? ", sem diferença?" : <> e diferença de <strong className="num">{money(difference)}</strong> ({difference < 0 ? "falta" : "sobra"})?</>}
+                    {" "}Depois de fechado, o caixa não recebe mais lançamentos.
+                  </p>
+                  <div className="form-bar">
+                    <button className="btn btn-primary" autoFocus onClick={() => void act(async () => { await closeLocalCash(db, { organizationId: ctx.organizationId, closingCountedCents: parseCents(counted), userId: ctx.userId }, { deviceId: ctx.deviceId }); setCounted(""); setConfirmingClose(false); })}>
+                      <IconCheck size={15} /> Confirmar fechamento
+                    </button>
+                    <button className="btn btn-ghost" onClick={() => setConfirmingClose(false)}>Voltar</button>
+                  </div>
+                </div>
               )}
             </div>
           </div>

@@ -17,7 +17,8 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
-import { EmptyState, ErrorLine, PageHead, SyncBadge, cleanText, errorMessage, onlyDigits, type PageContext } from "./ui";
+import { documentLabel, entityLabel, roleLabel, syncEventTypeLabel } from "../../../packages/domain/src";
+import { EmptyState, ErrorLine, PageHead, SyncBadge, cleanText, documentMask, errorMessage, onlyDigits, parseDocument, parseEmail, type PageContext } from "./ui";
 
 type Theme = "dark" | "light";
 
@@ -276,7 +277,7 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
         </nav>
 
         <div className="sidebar-foot">
-          <div className="device-line"><IconShield size={12} /> {auth.session.name} · {auth.session.role}</div>
+          <div className="device-line"><IconShield size={12} /> {auth.session.name} · {roleLabel(auth.session.role)}</div>
           <div className="device-line" style={{ marginTop: 5 }}>Dispositivo <code>{deviceId.slice(0, 8)}</code></div>
           <div className="device-line vstack-mark">Produzido por <strong>VSTACK Solutions</strong></div>
         </div>
@@ -317,13 +318,38 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
   );
 }
 
+type CustomerDraft = { name: string; document: string; phone: string; whatsapp: string; email: string };
+const emptyCustomer: CustomerDraft = { name: "", document: "", phone: "", whatsapp: "", email: "" };
+
+// Valida e normaliza antes de gravar: CPF/CNPJ só com dígitos (o portal do cliente entra com CPF + nº da OS).
+function customerFields(d: CustomerDraft) {
+  return {
+    name: d.name.trim(),
+    document: parseDocument(d.document),
+    phone: d.phone.trim() || null,
+    whatsapp: d.whatsapp.trim() || null,
+    email: parseEmail(d.email),
+  };
+}
+
+function CustomerInputs({ draft, onChange, autoFocus }: { draft: CustomerDraft; onChange: (d: CustomerDraft) => void; autoFocus?: boolean }) {
+  return (
+    <>
+      <input className="input input-grow" aria-label="Nome do cliente" value={draft.name} onChange={(e) => onChange({ ...draft, name: cleanText(e.target.value) })} placeholder="Nome do cliente" required autoFocus={autoFocus} />
+      <input className="input input-w-lg" aria-label="CPF ou CNPJ" inputMode="numeric" value={draft.document} onChange={(e) => onChange({ ...draft, document: documentMask(e.target.value) })} placeholder="CPF ou CNPJ" title="Necessário para o cliente acompanhar a OS no portal" />
+      <input className="input input-w-md" aria-label="Telefone" inputMode="numeric" value={draft.phone} onChange={(e) => onChange({ ...draft, phone: onlyDigits(e.target.value, 11) })} placeholder="Telefone" />
+      <input className="input input-w-md" aria-label="WhatsApp" inputMode="numeric" value={draft.whatsapp} onChange={(e) => onChange({ ...draft, whatsapp: onlyDigits(e.target.value, 11) })} placeholder="WhatsApp" />
+      <input className="input input-w-lg" aria-label="E-mail" type="email" value={draft.email} onChange={(e) => onChange({ ...draft, email: e.target.value.replace(/\s/g, "") })} placeholder="E-mail" />
+    </>
+  );
+}
+
 function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [draft, setDraft] = useState<CustomerDraft>(emptyCustomer);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ id: string; baseVersion: number; name: string; phone: string } | null>(null);
+  const [editing, setEditing] = useState<({ id: string; baseVersion: number } & CustomerDraft) | null>(null);
   const refresh = useCallback(() => listLocalCustomers(db, ctx.organizationId).then(setCustomers).catch((e: unknown) => setError(errorMessage(e))), [db, ctx.organizationId]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -331,8 +357,8 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
   async function submit(event: FormEvent) {
     event.preventDefault();
     try {
-      await createLocalCustomer(db, { organizationId: ctx.organizationId, name: name.trim(), phone: phone.trim() || null }, { deviceId: ctx.deviceId });
-      setName(""); setPhone(""); setError(null);
+      await createLocalCustomer(db, { organizationId: ctx.organizationId, ...customerFields(draft) }, { deviceId: ctx.deviceId });
+      setDraft(emptyCustomer); setError(null);
       await refresh();
       onChanged();
     } catch (e) {
@@ -343,7 +369,7 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
   async function saveEdit() {
     if (!editing) return;
     try {
-      await updateLocalCustomer(db, { organizationId: ctx.organizationId, customerId: editing.id, baseVersion: editing.baseVersion, patch: { name: editing.name.trim(), phone: editing.phone.trim() || null } }, { deviceId: ctx.deviceId });
+      await updateLocalCustomer(db, { organizationId: ctx.organizationId, customerId: editing.id, baseVersion: editing.baseVersion, patch: customerFields(editing) }, { deviceId: ctx.deviceId });
       setEditing(null); setError(null);
       await refresh();
       onChanged();
@@ -353,54 +379,60 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
   }
 
   const term = search.trim().toLowerCase();
-  const shown = term ? customers.filter((c) => c.name.toLowerCase().includes(term) || (c.phone ?? "").includes(term)) : customers;
+  const termDigits = term.replace(/\D/g, "");
+  const shown = term
+    ? customers.filter((c) => c.name.toLowerCase().includes(term) || (termDigits !== "" && [c.phone, c.whatsapp, c.document].some((v) => (v ?? "").replace(/\D/g, "").includes(termDigits))))
+    : customers;
+  const withoutDocument = customers.filter((c) => !c.document).length;
 
   return (
     <>
       <PageHead title="Clientes" subtitle={`${customers.length} cadastrado${customers.length === 1 ? "" : "s"} neste computador`} />
 
       <form className="card card-pad form-bar mb" onSubmit={submit}>
-        <input className="input input-grow" value={name} onChange={(e) => setName(cleanText(e.target.value))} placeholder="Nome do cliente" required />
-        <input className="input input-w-md" inputMode="numeric" value={phone} onChange={(e) => setPhone(onlyDigits(e.target.value, 11))} placeholder="Telefone (só números)" />
+        <CustomerInputs draft={draft} onChange={setDraft} />
         <button className="btn btn-primary" type="submit"><IconPlus size={15} /> Novo cliente</button>
       </form>
 
       <div className="card">
         <div className="card-head">
           <h3>Cadastrados</h3>
-          <input className="input input-w-md" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar…" />
+          <input className="input input-w-md" aria-label="Buscar cliente" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar…" />
         </div>
+        {withoutDocument > 0 && <p className="mute-2" style={{ fontSize: 12.5, padding: "0 16px 10px" }}><IconAlert size={13} /> {withoutDocument === 1 ? "1 cliente está" : `${withoutDocument} clientes estão`} sem CPF/CNPJ: sem ele, o cliente não consegue acompanhar a OS pelo portal.</p>}
         <ErrorLine>{error}</ErrorLine>
         {shown.length === 0 ? (
           <EmptyState title={term ? "Nenhum cliente encontrado" : "Nenhum cliente ainda"} hint={term ? "Tente outro termo." : "Cadastre o primeiro cliente acima — funciona sem internet."} />
         ) : (
           <div className="table-wrap">
             <table className="tbl">
-              <thead><tr><th>Cliente</th><th>Telefone</th><th>Versão</th><th>Sinc.</th><th /></tr></thead>
+              <thead><tr><th>Cliente</th><th>CPF/CNPJ</th><th>Contato</th><th>Sinc.</th><th /></tr></thead>
               <tbody>
                 {shown.map((c) => (
                   <tr key={c.id}>
                     {editing?.id === c.id ? (
                       <>
-                        <td><input className="input" value={editing.name} onChange={(e) => setEditing({ ...editing, name: cleanText(e.target.value) })} autoFocus /></td>
-                        <td><input className="input input-w-md" inputMode="numeric" value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: onlyDigits(e.target.value, 11) })} placeholder="Telefone" /></td>
-                        <td colSpan={2} className="mute-2">editando…</td>
+                        <td colSpan={4}>
+                          <div className="form-bar">
+                            <CustomerInputs draft={editing} onChange={(d) => setEditing({ ...editing, ...d })} autoFocus />
+                          </div>
+                        </td>
                         <td>
                           <div className="cell-actions">
                             <button className="btn btn-primary btn-sm" onClick={() => void saveEdit()}><IconCheck size={13} /> Salvar edição</button>
-                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing(null)}><IconX size={13} /></button>
+                            <button className="btn btn-quiet btn-sm" aria-label="Cancelar edição" title="Cancelar edição" onClick={() => setEditing(null)}><IconX size={13} /></button>
                           </div>
                         </td>
                       </>
                     ) : (
                       <>
-                        <td className="t-strong">{c.name}</td>
-                        <td className="num muted">{c.phone ?? "—"}</td>
-                        <td className="num mute-2">v{c.version}</td>
+                        <td className="t-strong">{c.name}{c.email && <div className="mute-2" style={{ fontSize: 12, fontWeight: 400 }}>{c.email}</div>}</td>
+                        <td className="num muted">{c.document ? documentLabel(c.document) : <span className="badge badge-pending">sem CPF</span>}</td>
+                        <td className="num muted">{c.phone ?? "—"}{c.whatsapp && c.whatsapp !== c.phone && <div className="mute-2" style={{ fontSize: 12 }}>WhatsApp {c.whatsapp}</div>}</td>
                         <td><SyncBadge status={c.sync_status} /></td>
                         <td>
                           <div className="cell-actions">
-                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing({ id: c.id, baseVersion: c.version, name: c.name, phone: c.phone ?? "" })}><IconEdit size={13} /> Editar</button>
+                            <button className="btn btn-quiet btn-sm" onClick={() => setEditing({ id: c.id, baseVersion: c.version, name: c.name, document: c.document ? documentMask(c.document) : "", phone: c.phone ?? "", whatsapp: c.whatsapp ?? "", email: c.email ?? "" })}><IconEdit size={13} /> Editar</button>
                           </div>
                         </td>
                       </>
@@ -485,8 +517,8 @@ function SyncDiagnostics({ db, deviceId, auth, state, busy, onSyncNow }: { db: L
                   <tbody>
                     {conflicts.map((c) => (
                       <tr key={c.id}>
-                        <td className="t-strong">{c.event_type}</td>
-                        <td className="muted">{c.entity_type} <code>{c.entity_id.slice(0, 8)}</code></td>
+                        <td className="t-strong" title={c.event_type}>{syncEventTypeLabel(c.event_type)}</td>
+                        <td className="muted">{entityLabel(c.entity_type)} <code>{c.entity_id.slice(0, 8)}</code></td>
                         <td className="muted">{c.reason}</td>
                         <td><div className="cell-actions"><button className="btn btn-ghost btn-sm" onClick={() => void resolveLocalSyncConflict(db, organizationId, c.id, "KEEP_LOCAL", "Mantido estado local pelo operador").then(reload)}>Manter local</button></div></td>
                       </tr>
@@ -506,8 +538,8 @@ function SyncDiagnostics({ db, deviceId, auth, state, busy, onSyncNow }: { db: L
                   <tbody>
                     {errors.map((e) => (
                       <tr key={e.id}>
-                        <td className="t-strong">{e.event_type}</td>
-                        <td className="muted">{e.entity_type} <code>{e.entity_id.slice(0, 8)}</code></td>
+                        <td className="t-strong" title={e.event_type}>{syncEventTypeLabel(e.event_type)}</td>
+                        <td className="muted">{entityLabel(e.entity_type)} <code>{e.entity_id.slice(0, 8)}</code></td>
                         <td className="t-right num">{e.attempts}</td>
                         <td style={{ color: "var(--danger)", maxWidth: 320 }}>{e.last_error}</td>
                         <td className="num mute-2">{e.next_retry_at ? new Date(e.next_retry_at).toLocaleTimeString("pt-BR") : "—"}</td>
