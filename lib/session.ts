@@ -162,7 +162,7 @@ export function clientIp(h: Headers): string | undefined {
 }
 
 const permissions: Record<string, string[]> = {
-  OWNER: ["*"], MANAGER: ["customers","vehicles","quotes","orders","inventory","finance","cash","reports","audit"],
+  OWNER: ["*"], MANAGER: ["customers","vehicles","quotes","orders","inventory","finance","cash","reports","audit","privacy"],
   ATTENDANT: ["customers","vehicles","quotes","orders"], MECHANIC: ["orders"], STOCK: ["inventory"],
   FINANCE: ["finance","cash","reports"], ACCOUNTANT: ["finance","reports","audit"]
 };

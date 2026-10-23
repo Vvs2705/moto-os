@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { canTransitionWorkOrder, hasPermission, partNatures, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue, type RoleValue } from "@/packages/domain/src";
 import { mediaMimeTypes } from "@/packages/sync/src";
+import { anonimizarCliente } from "@/lib/lgpd";
+import { deleteMedia } from "@/lib/media-storage";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -54,6 +56,14 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const row = await assertOwned(tx.customer.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Cliente não encontrado.");
     if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: cliente está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
     await tx.customer.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: row.syncVersion + 1 } });
+  },
+
+  // Pedido de eliminação do titular (LGPD art. 18 IV/VI). Não é otimista: anonimizar vence qualquer versão,
+  // e repetir não muda nada. Os arquivos saem depois de o banco gravar (best-effort, ver lib/lgpd.ts).
+  async CustomerAnonymized(tx, event, ctx) {
+    z.object({ id: z.string().min(1) }).parse(event.payload);
+    const { arquivos } = await anonimizarCliente(tx, ctx.organizationId, event.entityId);
+    await deleteMedia(ctx.organizationId, arquivos).catch((err) => console.error("anonimizar cliente: falha ao apagar mídia", err instanceof Error ? err.message : err));
   },
 
   async VehicleUpdated(tx, event, ctx) {
@@ -414,7 +424,7 @@ async function assertNonNegativeStock(tx: Tx, organizationId: string, productId:
  * A matriz de permissões é a de packages/domain/src/rbac.ts — a mesma do web, não uma segunda cópia.
  */
 const eventPermissions: Record<string, PermissionValue> = {
-  CustomerCreated: "customers", CustomerUpdated: "customers",
+  CustomerCreated: "customers", CustomerUpdated: "customers", CustomerAnonymized: "privacy",
   VehicleCreated: "vehicles", VehicleUpdated: "vehicles",
   ProductCreated: "inventory", ProductUpdated: "inventory",
   WorkOrderCreated: "orders", WorkOrderStatusChanged: "orders", WorkOrderReopened: "orders", WorkOrderNotesUpdated: "orders",

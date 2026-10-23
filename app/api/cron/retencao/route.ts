@@ -1,8 +1,10 @@
 // Cron diário (vercel.json). Protegido por CRON_SECRET: a Vercel manda "Authorization: Bearer <CRON_SECRET>".
-// (a) Organizações canceladas com purgeAfter vencido → ANONIMIZA dados pessoais (LGPD). OS, estoque e
-//     financeiro ficam: é o histórico contábil da oficina. (b) Apaga SyncEvent velho SÓ de organização encerrada.
+// (a) Organizações canceladas com purgeAfter vencido → ANONIMIZA dados pessoais (LGPD, lib/lgpd.ts). OS,
+//     estoque e financeiro ficam: é o histórico contábil da oficina. (b) Apaga SyncEvent velho SÓ de organização encerrada.
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { anonimizarOrganizacao } from "@/lib/lgpd";
+import { deleteOrganizationMedia } from "@/lib/media-storage";
 import { SUBSCRIPTION_RULES } from "@/packages/domain/src/plans";
 
 export const dynamic = "force-dynamic";
@@ -13,23 +15,16 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) return Response.json({ error: "Não autorizado." }, { status: 401 });
 
   const now = new Date();
-  const orgs = await db.organization.findMany({ where: { subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, select: { id: true } });
+  const guarda = SUBSCRIPTION_RULES.retentionDays * DAY;
 
-  let clientes = 0, usuarios = 0;
+  const orgs = await db.organization.findMany({ where: { subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, select: { id: true } });
+  let clientes = 0, usuarios = 0, arquivos = 0;
   for (const { id } of orgs) {
-    const r = await db.$transaction(async (tx) => {
-      const c = await tx.customer.updateMany({ where: { organizationId: id }, data: { name: "Cliente removido", document: null, phone: null, whatsapp: null, email: null, address: null, birthDate: null } });
-      // Só usuários que pertencem apenas a esta organização (um mesmo login pode servir outra oficina ativa).
-      const membros = await tx.organizationUser.findMany({ where: { organizationId: id }, select: { userId: true } });
-      const sozinhos = await tx.user.findMany({ where: { id: { in: membros.map((m) => m.userId) }, memberships: { every: { organizationId: id } } }, select: { id: true } });
-      for (const u of sozinhos) {
-        await tx.user.update({ where: { id: u.id }, data: { name: "Usuário removido", email: `removido+${u.id}@moto-os.invalid`, passwordHash: "!", active: false, twoFactorEnabled: false, totpSecret: null, recoveryCodes: [] } });
-      }
-      await tx.organization.update({ where: { id }, data: { purgeAfter: null, mpPayerEmail: null } });
-      return { c: c.count, u: sozinhos.length };
-    });
-    await audit({ organizationId: id, action: "billing.purge", entity: "Organization", entityId: id, after: { clientes: r.c, usuarios: r.u } });
-    clientes += r.c; usuarios += r.u;
+    const r = await db.$transaction((tx) => anonimizarOrganizacao(tx, id), { timeout: 60_000 });
+    // Depois do commit: Blob não volta atrás. Falha aqui não desfaz a anonimização do banco; fica no log.
+    arquivos += await deleteOrganizationMedia(id).catch((err) => { console.error("retenção: falha ao apagar mídia", id, err instanceof Error ? err.message : err); return 0; });
+    await audit({ organizationId: id, action: "billing.purge", entity: "Organization", entityId: id, after: { clientes: r.clientes, usuarios: r.usuarios, syncEvents: r.syncEvents } });
+    clientes += r.clientes; usuarios += r.usuarios;
   }
 
   // Cancelamentos com período pago já encerrado viram CANCELED de fato (somente leitura).
@@ -45,10 +40,10 @@ export async function GET(request: Request) {
   // nunca entra no pull, então não serve ao bootstrap: esse continua podado por idade em qualquer oficina.
   const sync = await db.syncEvent.deleteMany({
     where: {
-      receivedAt: { lt: new Date(now.getTime() - SUBSCRIPTION_RULES.retentionDays * DAY) },
+      receivedAt: { lt: new Date(now.getTime() - guarda) },
       OR: [{ status: "REJECTED" }, { organization: { subscriptionStatus: "CANCELED", OR: [{ purgeAfter: null }, { purgeAfter: { lt: now } }] } }],
     },
   });
 
-  return Response.json({ ok: true, organizacoesAnonimizadas: orgs.length, clientesAnonimizados: clientes, usuariosAnonimizados: usuarios, syncEventsApagados: sync.count, assinaturasEncerradas: viradas.count, limitesPodados: limites.count });
+  return Response.json({ ok: true, organizacoesAnonimizadas: orgs.length, arquivosApagados: arquivos, clientesAnonimizados: clientes, usuariosAnonimizados: usuarios, syncEventsApagados: sync.count, assinaturasEncerradas: viradas.count, limitesPodados: limites.count });
 }
