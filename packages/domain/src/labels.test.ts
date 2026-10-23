@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { paymentMethodLabel, statusLabel } from "./labels";
+import { auditActionLabel, entityLabel, mediaCategoryLabel, paymentMethodLabel, statusLabel, syncEventTypeLabels } from "./labels";
+import { syncEventTypes } from "../../sync/src/events";
 
 describe("rótulos em português", () => {
   it("nunca devolve o enum cru para status conhecido", () => {
@@ -20,5 +21,19 @@ describe("rótulos em português", () => {
 
   it("valor desconhecido cai para o próprio texto (nunca quebra)", () => {
     expect(statusLabel("QUALQUER_COISA")).toBe("QUALQUER_COISA");
+  });
+});
+
+describe("rótulos de auditoria e sincronização", () => {
+  it("todo evento do sync tem rótulo em português", () => {
+    expect(syncEventTypes.filter((t) => !syncEventTypeLabels[t])).toEqual([]);
+  });
+
+  it("ação e entidade da auditoria em português, com fallback legível", () => {
+    expect(auditActionLabel("customer.create")).toBe("Cliente cadastrado");
+    expect(auditActionLabel("portal.consulta")).toBe("Consulta no portal do cliente");
+    expect(auditActionLabel("algo.novo_x")).toBe("Algo novo x");
+    expect(entityLabel("WorkOrder")).toBe("OS");
+    expect(mediaCategoryLabel("DIAGNOSTICO")).toBe("Diagnóstico");
   });
 });

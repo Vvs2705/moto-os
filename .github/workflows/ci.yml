@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    name: Testes, tipos e build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      # Fictícios: o build e os testes unitários não conectam no banco.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+
+      # Mesma linha da Vercel (Node 24.x); os testes usam node:sqlite (Node >= 22.5).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+
+      - name: Dependências (web)
+        run: npm ci
+
+      - name: Dependências (desktop)
+        run: npm ci
+        working-directory: apps/desktop
+
+      - name: Testes unitários
+        run: npx vitest --run
+
+      - name: Tipos (raiz)
+        run: npx tsc --noEmit
+
+      - name: Tipos (desktop)
+        run: npx tsc --noEmit
+        working-directory: apps/desktop
+
+      # O next build carrega lib/session.ts com NODE_ENV=production, que exige SESSION_SECRET.
+      # Gera um segredo aleatório por execução; não é o segredo de produção.
+      - name: Build web
+        run: |
+          SESSION_SECRET="$(node -e "console.log(require('crypto').randomBytes(48).toString('base64'))")"
+          echo "::add-mask::$SESSION_SECRET"
+          export SESSION_SECRET
+          npm run build
+
+      # Só o frontend do app da oficina; o instalador Tauri (.exe) não compila neste runner.
+      - name: Build desktop (frontend)
+        run: npx vite build
+        working-directory: apps/desktop

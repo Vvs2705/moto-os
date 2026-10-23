@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { db } from "./db";
 import { loadSessionSecret } from "./session-secret";
 import { matchRecoveryCode, verifyTotp } from "./totp";
+import { userError } from "@/packages/domain/src";
 
 const secret = new TextEncoder().encode(loadSessionSecret());
 const COOKIE = "caio_session";
@@ -170,7 +171,7 @@ export function can(role: string, permission: string) {
   return p.includes("*") || p.includes(permission);
 }
 export function assertPermission(role: string, permission: string) {
-  if (!can(role, permission)) throw new Error("Sem permissão para esta operação.");
+  if (!can(role, permission)) throw userError("Sem permissão para esta operação.");
 }
 
 /** Rota da web → permissão. O menu (AppShell) e a página (requirePage) leem esta mesma tabela; rota fora dela é de todos. */

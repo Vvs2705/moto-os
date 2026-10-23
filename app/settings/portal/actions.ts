@@ -1,4 +1,5 @@
 "use server";
+import { userError } from "@/packages/domain/src";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -19,7 +20,7 @@ const PROFILE_FIELDS = { slug: true, publicEnabled: true, about: true, phone: tr
 
 export async function updatePortalProfile(formData: FormData) {
   const s = await requireSession();
-  if (s.role !== "OWNER" && s.role !== "MANAGER") throw new Error("Sem permissão para editar o perfil público.");
+  if (s.role !== "OWNER" && s.role !== "MANAGER") throw userError("Sem permissão para editar o perfil público.");
 
   const slug = text(formData.get("slug")).toLowerCase();
   const reason = slugRejectionReason(slug);
