@@ -54,7 +54,7 @@ describe("offline updates with optimistic versioning", () => {
     expect((await listLocalProducts(executor, "org-1"))[0]).toMatchObject({ price_cents: 2_500, location: "A1" });
 
     await expect(updateLocalCustomer(executor, { organizationId: "org-1", customerId, baseVersion: 1, patch: {} }, ctx)).rejects.toThrow(/campo/i);
-    await expect(updateLocalProduct(executor, { organizationId: "org-1", productId, baseVersion: 2, patch: { priceCents: 10.5 } }, ctx)).rejects.toThrow(/integer/i);
+    await expect(updateLocalProduct(executor, { organizationId: "org-1", productId, baseVersion: 2, patch: { priceCents: 10.5 } }, ctx)).rejects.toThrow(/Preço inválido/);
   });
 });
 

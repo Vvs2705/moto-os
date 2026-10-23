@@ -40,6 +40,6 @@ describe("local products repository", () => {
 
     expect(await listLocalProducts(executor, "org-1")).toMatchObject([{ sku: "OLEO-10W40", cost_cents: 1850, price_cents: 3500, unit: "UN" }]);
     await expect(createLocalProduct(executor, { organizationId: "org-1", sku: "OLEO-10W40", name: "Dup", costCents: 1, priceCents: 1 }, { deviceId })).rejects.toThrow();
-    await expect(createLocalProduct(executor, { organizationId: "org-1", sku: "X", name: "Float", costCents: 18.5, priceCents: 1 }, { deviceId })).rejects.toThrow(/integer/);
+    await expect(createLocalProduct(executor, { organizationId: "org-1", sku: "X", name: "Float", costCents: 18.5, priceCents: 1 }, { deviceId })).rejects.toThrow(/Custo ou preço inválido/);
   });
 });

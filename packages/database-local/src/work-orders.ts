@@ -204,7 +204,7 @@ export async function listPendingWorkOrderParts(db: LocalDbExecutor, organizatio
 // Transition is validated by packages/domain (never only in UI); update + history + outbox commit together.
 export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: ChangeWorkOrderStatusInput, ctx: LocalWriteContext) {
   const current = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
-  if (!current) throw new Error(`Work order not found: ${input.workOrderId}`);
+  if (!current) throw new Error("OS não encontrada.");
   assertWorkOrderTransition(current.status, input.to);
 
   // Ao CONCLUIR, as peças do orçamento saem do estoque sozinhas — o operador não precisa
@@ -260,7 +260,7 @@ export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: Cha
 
   const updated = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
   if (!updated || updated.version !== current.version + 1) {
-    throw new Error(`Work order ${input.workOrderId} changed concurrently; reload and retry`);
+    throw new Error("Esta OS foi alterada em outro balcão ao mesmo tempo. Recarregue e tente de novo.");
   }
 
   return { historyId, outboxEventId: event.id, status: updated.status, autoConsumed: autoParts.length };
@@ -271,7 +271,7 @@ export type ReopenWorkOrderInput = { organizationId: string; workOrderId: string
 // Finished work orders never change silently: reopen requires a reason and leaves history + audit + sync event.
 export async function reopenLocalWorkOrder(db: LocalDbExecutor, input: ReopenWorkOrderInput, ctx: LocalWriteContext) {
   const current = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
-  if (!current) throw new Error(`Work order not found: ${input.workOrderId}`);
+  if (!current) throw new Error("OS não encontrada.");
   assertWorkOrderReopen(current.status, input.reason);
 
   const now = (ctx.now ?? new Date()).toISOString();
@@ -294,7 +294,7 @@ export async function reopenLocalWorkOrder(db: LocalDbExecutor, input: ReopenWor
   ]);
 
   const updated = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
-  if (!updated || updated.version !== current.version + 1) throw new Error(`Work order ${input.workOrderId} changed concurrently; reload and retry`);
+  if (!updated || updated.version !== current.version + 1) throw new Error("Esta OS foi alterada em outro balcão ao mesmo tempo. Recarregue e tente de novo.");
   return { historyId, outboxEventId: event.id };
 }
 

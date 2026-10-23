@@ -173,3 +173,10 @@ export const mediaCategoryLabels: Record<string, string> = {
   EXECUCAO: "Execução", ENTREGA: "Entrega", GARANTIA: "Garantia",
 };
 export const mediaCategoryLabel = (category: string): string => mediaCategoryLabels[category] ?? category;
+
+// Tipos de movimento de estoque (StockMovement.type).
+export const stockMovementTypeLabels: Record<string, string> = {
+  PURCHASE: "Compra", WORK_ORDER_CONSUMPTION: "Uso na OS", POS_SALE: "Venda no balcão", RETURN: "Devolução",
+  WARRANTY: "Garantia", ADJUSTMENT: "Ajuste", LOSS: "Perda", TRANSFER: "Transferência", INVENTORY: "Inventário",
+};
+export const stockMovementTypeLabel = (type: string): string => stockMovementTypeLabels[type] ?? type;

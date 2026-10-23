@@ -278,6 +278,6 @@ export async function approveLocalQuote(db: LocalDbExecutor, input: ApproveQuote
   await runStatements(db, [...statements, outboxInsert(event)]);
 
   const updated = await getLocalQuote(db, input.organizationId, input.quoteId);
-  if (!updated || updated.version !== quote.version + 1) throw new Error(`Quote ${input.quoteId} changed concurrently; reload and retry`);
+  if (!updated || updated.version !== quote.version + 1) throw new Error("Este orçamento foi alterado em outro balcão ao mesmo tempo. Recarregue e tente de novo.");
   return { workOrderId: workOrder.workOrderId, workOrderNumber: workOrder.number, reservationIds: reservations.map((r) => r.id), accountId, outboxEventId: event.id };
 }
