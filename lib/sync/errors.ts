@@ -10,8 +10,17 @@ import { jsonError } from "@/lib/api-auth";
  */
 export const TRANSIENT_MESSAGE = "Erro temporário do servidor. Tente novamente.";
 
+// SQLSTATE que o Postgres devolve quando a CONCORRÊNCIA falhou, não o dado: deadlock, serialização e
+// lock_timeout. Numa query crua ($executeRaw/$queryRaw) o Prisma embrulha em P2010 com o SQLSTATE em meta.code.
+const transientSqlStates = new Set(["40P01", "40001", "55P03"]);
+
 export function isTransientDbError(error: unknown) {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code.startsWith("P1") || error.code === "P2024" || error.code === "P2034";
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    // P2028 = a transação interativa estourou maxWait/timeout (Neon acordando, linha travada por outro push).
+    // Antes virava REJECTED definitivo e a retentativa repetia a recusa para sempre (achado ALTO A4 de 2026-10-23).
+    if (error.code.startsWith("P1") || error.code === "P2024" || error.code === "P2028" || error.code === "P2034") return true;
+    return error.code === "P2010" && transientSqlStates.has(String((error.meta as { code?: unknown } | undefined)?.code));
+  }
   return error instanceof Prisma.PrismaClientUnknownRequestError || error instanceof Prisma.PrismaClientInitializationError || error instanceof Prisma.PrismaClientRustPanicError;
 }
 

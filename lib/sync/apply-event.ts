@@ -117,7 +117,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     if (wo.status !== p.from) throw new Error(`Conflito: OS está em ${wo.status}, evento esperava ${p.from}.`);
     if (!canTransitionWorkOrder(p.from, p.to)) throw new Error(`Transição inválida: ${p.from} -> ${p.to}`);
     const when = new Date(event.createdAt);
-    await tx.workOrder.update({ where: { id: wo.id }, data: { status: p.to, completedAt: p.to === "COMPLETED" ? when : wo.completedAt, deliveredAt: p.to === "DELIVERED" ? when : wo.deliveredAt } });
+    await compareAndSet(tx.workOrder.updateMany({ where: { id: wo.id, organizationId: ctx.organizationId, status: p.from }, data: { status: p.to, completedAt: p.to === "COMPLETED" ? when : wo.completedAt, deliveredAt: p.to === "DELIVERED" ? when : wo.deliveredAt } }), `Conflito: a OS saiu de ${p.from} enquanto o evento era aplicado.`);
     await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: p.to, userId: ctx.userId, note: p.note, createdAt: when } });
   },
 
@@ -127,7 +127,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     if (wo.status !== p.from) throw new Error(`Conflito: OS está em ${wo.status}, reabertura partia de ${p.from}.`);
     if (!reopenableWorkOrderStatuses.includes(p.from)) throw new Error(`OS em ${p.from} não pode ser reaberta.`);
     const when = new Date(event.createdAt);
-    await tx.workOrder.update({ where: { id: wo.id }, data: { status: "IN_PROGRESS", completedAt: null, deliveredAt: null } });
+    await compareAndSet(tx.workOrder.updateMany({ where: { id: wo.id, organizationId: ctx.organizationId, status: p.from }, data: { status: "IN_PROGRESS", completedAt: null, deliveredAt: null } }), `Conflito: a OS saiu de ${p.from} enquanto a reabertura era aplicada.`);
     await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: "IN_PROGRESS", userId: ctx.userId, note: `Reabertura: ${p.reason}`, createdAt: when } });
   },
 
@@ -138,7 +138,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async QuoteCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), number: z.string().min(1), totalCents: int.nonnegative(), validUntil: z.string(), notes: optionalText, items: z.array(quoteItem).min(1) }).parse(event.payload);
+    const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), number: z.string().min(1), totalCents: int.nonnegative(), validUntil: z.string(), notes: optionalText, items: z.array(quoteItem).min(1).max(200) }).parse(event.payload);
     await assertOwned(tx.vehicle.findFirst({ where: { id: p.vehicleId, customerId: p.customerId, organizationId: ctx.organizationId } }), "Cliente/moto inválido.");
     const items: Prisma.QuoteItemCreateWithoutQuoteInput[] = [];
     for (const i of p.items) {
@@ -153,10 +153,12 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async QuoteVersionCreated(tx, event, ctx) {
-    const p = z.object({ quoteVersion: int.min(2), items: z.array(quoteItem).min(1), totalCents: int.nonnegative(), ...versioned }).parse(event.payload);
+    const p = z.object({ quoteVersion: int.min(2), items: z.array(quoteItem).min(1).max(200), totalCents: int.nonnegative(), ...versioned }).parse(event.payload);
     const quote = await assertOwned(tx.quote.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Orçamento não encontrado.");
     if (quote.status !== "DRAFT" && quote.status !== "SENT") throw new Error(`Conflito: orçamento já está ${quote.status}.`);
     if (p.quoteVersion !== quote.currentVersion + 1) throw new Error(`Conflito: versão de orçamento ${p.quoteVersion} não sucede a atual ${quote.currentVersion}.`);
+    // avança a versão ANTES dos itens: duas versões "N+1" concorrentes não gravam itens em dobro na mesma versão
+    await compareAndSet(tx.quote.updateMany({ where: { id: quote.id, organizationId: ctx.organizationId, currentVersion: quote.currentVersion, status: { in: ["DRAFT", "SENT"] } }, data: { currentVersion: p.quoteVersion, total: cents(p.totalCents) } }), `Conflito: o orçamento mudou de versão enquanto a versão ${p.quoteVersion} era aplicada.`);
     for (const i of p.items) {
       let unitCost = "0.00";
       if (i.productId) {
@@ -165,7 +167,6 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       }
       await tx.quoteItem.create({ data: { quoteId: quote.id, version: p.quoteVersion, type: i.type, description: i.description, productId: i.productId ?? undefined, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), nature: i.nature ?? undefined } });
     }
-    await tx.quote.update({ where: { id: quote.id }, data: { currentVersion: p.quoteVersion, total: cents(p.totalCents) } });
   },
 
   async QuoteApproved(tx, event, ctx) {
@@ -198,7 +199,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const item = z.object({ productId: z.string(), quantityThousandths: int.positive(), unitPriceCents: int.nonnegative(), unitCostCents: int.nonnegative(), movementId: uuid, description: z.string().optional(), nature: partNature });
     const p = z.object({
       id: uuid, number: z.string().min(1), customerId: optionalText, totalCents: int.nonnegative(), paymentMethod: z.string().min(1), note: optionalText, partsAuthorization: optionalText,
-      items: z.array(item).min(1),
+      items: z.array(item).min(1).max(200), // teto: um evento que estoura o timeout em toda tentativa travaria a fila do PC em 503
       receivable: z.object({ id: uuid, amountCents: int.nonnegative(), paid: z.boolean() }),
       paymentId: z.string().uuid().nullable(), cashMovementId: z.string().uuid().nullable(), cashSessionId: z.string().uuid().nullable(),
     }).parse(event.payload);
@@ -207,6 +208,16 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     if (p.totalCents !== sum || p.receivable.amountCents !== sum) throw new Error(`Total da venda (${cents(p.totalCents)}) não bate com a soma dos itens (${cents(sum)}).`);
     if (p.customerId) await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
     const when = new Date(event.createdAt);
+
+    // Deadlock de 2026-10-23 (achado ALTO A3): os itens eram inseridos primeiro (a FK pega FOR KEY SHARE em
+    // cada Product) e o lock vinha depois, produto a produto. Duas vendas com 2+ peças em comum esperavam
+    // uma pela outra e o Postgres matava uma — rejeitada para sempre. Agora TODOS os produtos da venda são
+    // travados numa instrução só, em ordem fixa, ANTES de qualquer insert. O lock é FOR NO KEY UPDATE: ainda
+    // serializa as saídas de estoque entre si, mas não briga com o KEY SHARE das FKs de outras transações.
+    await lockProducts(tx, ctx.organizationId, p.items.map((i) => i.productId));
+    for (const productId of new Set(p.items.map((i) => i.productId))) {
+      await assertOwned(tx.product.findFirst({ where: { id: productId, organizationId: ctx.organizationId } }), "Produto inválido.");
+    }
 
     // A venda de balcão passa a MORAR no servidor (antes só virava ledger): sem ela a natureza da peça
     // vendida não tinha onde ser guardada. É o registro do comprovante — CDC art. 21/70.
@@ -219,11 +230,9 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     });
 
     // a venda avulsa também vira ledger: um movimento negativo por item, mais o financeiro
+    // (os produtos já estão travados acima: sem o lock, dois balcões vendendo a última peça somam só o
+    // commitado (READ COMMITTED) e ambos passam na guarda de saldo → estoque negativo)
     for (const i of p.items) {
-      await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
-      // serializa por produto: sem o lock, dois balcões vendendo a última peça somam só o commitado
-      // (READ COMMITTED) e ambos passam na guarda de saldo → estoque negativo.
-      await tx.$executeRaw`SELECT 1 FROM "Product" WHERE id = ${i.productId} AND "organizationId" = ${ctx.organizationId} FOR UPDATE`;
       await tx.stockMovement.create({ data: { id: i.movementId, organizationId: ctx.organizationId, productId: i.productId, type: "POS_SALE", quantity: thousandths(-i.quantityThousandths), unitCost: cents(i.unitCostCents), reference: p.number, userId: ctx.userId, createdAt: when } });
       await assertNonNegativeStock(tx, ctx.organizationId, i.productId);
     }
@@ -247,7 +256,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const wo = p.workOrderId ? await assertOwned(tx.workOrder.findFirst({ where: { id: p.workOrderId, organizationId: ctx.organizationId } }), "OS inválida.") : null;
     if (p.type === "WORK_ORDER_CONSUMPTION" && wo && !consumingWorkOrderStatuses.includes(wo.status)) throw new Error(`OS em ${wo.status} não está em execução; não aceita consumo de peça.`);
     // serializa por produto antes de somar o saldo (READ COMMITTED não vê o insert concorrente não-commitado)
-    if (p.quantityThousandths < 0) await tx.$executeRaw`SELECT 1 FROM "Product" WHERE id = ${p.productId} AND "organizationId" = ${ctx.organizationId} FOR UPDATE`;
+    if (p.quantityThousandths < 0) await lockProducts(tx, ctx.organizationId, [p.productId]);
     await tx.stockMovement.create({ data: { id: p.id, organizationId: ctx.organizationId, productId: p.productId, workOrderId: p.workOrderId ?? undefined, type: p.type, quantity: thousandths(p.quantityThousandths), unitCost: cents(p.unitCostCents), reference: p.reference, note: p.note, userId: ctx.userId, createdAt: new Date(event.createdAt) } });
     // "não se consome o que não existe" só existia no cliente local e no web. Dois dispositivos offline
     // baixavam a MESMA última peça e ambos passavam na checagem local. A soma vale aqui, DEPOIS do insert,
@@ -336,7 +345,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const p = z.object({ closedAt: z.string(), closingCountedCents: int.nonnegative() }).parse(event.payload);
     const session = await assertOwned(tx.cashSession.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Caixa inválido.");
     if (session.closedAt) throw new Error("Caixa já fechado.");
-    await tx.cashSession.update({ where: { id: session.id }, data: { closedAt: new Date(p.closedAt), closedById: ctx.userId, closingCounted: cents(p.closingCountedCents) } });
+    await compareAndSet(tx.cashSession.updateMany({ where: { id: session.id, organizationId: ctx.organizationId, closedAt: null }, data: { closedAt: new Date(p.closedAt), closedById: ctx.userId, closingCounted: cents(p.closingCountedCents) } }), "Caixa já fechado.");
   },
 
   async FileQueued(tx, event, ctx) {
@@ -361,6 +370,27 @@ async function assertOwned<T>(query: Promise<T | null>, message: string): Promis
 // OS "em execução": só nesses status a peça sai da prateleira para a bancada. PAUSED entra porque a
 // execução só está suspensa; a baixa automática ao concluir chega em QUALITY_CHECK ou já em COMPLETED.
 const consumingWorkOrderStatuses: string[] = ["APPROVED", "IN_PROGRESS", "PAUSED", "QUALITY_CHECK", "COMPLETED"];
+
+/**
+ * Trava produtos para a guarda de saldo, numa instrução só e em ordem fixa (ORDER BY id): duas transações
+ * com produtos em comum nunca se travam em ordem cruzada. FOR NO KEY UPDATE serializa as saídas entre si,
+ * mas é compatível com o FOR KEY SHARE que a FK de StockMovement/PartSaleItem/StockReservation pega no
+ * Product — com FOR UPDATE, esse KEY SHARE de outra transação fechava o ciclo do deadlock.
+ */
+function lockProducts(tx: Tx, organizationId: string, productIds: string[]) {
+  const ids = [...new Set(productIds)];
+  return tx.$executeRaw`SELECT 1 FROM "Product" WHERE "organizationId" = ${organizationId} AND id = ANY(${ids}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+}
+
+/**
+ * Transição de estado com compare-and-set (achado MÉDIO M1 de 2026-10-23): ler o status e depois fazer
+ * update({ where: { id } }) deixava dois eventos concorrentes partirem do MESMO estado e ambos levarem ACK.
+ * O updateMany com o estado esperado no WHERE espera o lock da linha e reavalia a condição (READ COMMITTED):
+ * quem chega depois vê 0 linhas e recebe o conflito, igual ao caso sequencial.
+ */
+async function compareAndSet(update: Promise<{ count: number }>, conflict: string) {
+  if ((await update).count !== 1) throw new Error(conflict);
+}
 
 /** Mesmo padrão do lock por produto: SELECT ... FOR UPDATE antes de ler/gravar o título (READ COMMITTED). */
 function lockFinancialAccount(tx: Tx, organizationId: string, accountId: string) {

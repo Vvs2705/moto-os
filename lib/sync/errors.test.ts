@@ -20,6 +20,12 @@ describe("classificação de erro do sync", () => {
     expect(isTransientDbError(known("P2034"))).toBe(true);
     expect(isTransientDbError(new Prisma.PrismaClientInitializationError("Can't reach database server at db.internal:5432", "6.14.0"))).toBe(true);
     expect(isTransientDbError(new Prisma.PrismaClientUnknownRequestError("boom", { clientVersion: "6.14.0" }))).toBe(true);
+    expect(isTransientDbError(known("P2028"))).toBe(true); // timeout da transação interativa
+    // query crua ($executeRaw do lock): deadlock, serialização e lock_timeout chegam como P2010 + SQLSTATE
+    const raw = (sqlState: string) => new Prisma.PrismaClientKnownRequestError("Raw query failed.", { code: "P2010", clientVersion: "6.14.0", meta: { code: sqlState } });
+    for (const s of ["40P01", "40001", "55P03"]) expect(isTransientDbError(raw(s))).toBe(true);
+    expect(isTransientDbError(raw("23505"))).toBe(false);
+    expect(isTransientDbError(known("P2010"))).toBe(false);
     expect(isTransientDbError(known("P2002"))).toBe(false);
     expect(isTransientDbError(new Error("Conflito: OS está em OPEN"))).toBe(false);
   });

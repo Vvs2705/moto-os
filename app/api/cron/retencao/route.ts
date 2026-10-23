@@ -1,6 +1,6 @@
 // Cron diário (vercel.json). Protegido por CRON_SECRET: a Vercel manda "Authorization: Bearer <CRON_SECRET>".
 // (a) Organizações canceladas com purgeAfter vencido → ANONIMIZA dados pessoais (LGPD). OS, estoque e
-//     financeiro ficam: é o histórico contábil da oficina. (b) Apaga SyncEvent velho (o pull só serve delta).
+//     financeiro ficam: é o histórico contábil da oficina. (b) Apaga SyncEvent velho SÓ de organização encerrada.
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { SUBSCRIPTION_RULES } from "@/packages/domain/src/plans";
@@ -36,7 +36,19 @@ export async function GET(request: Request) {
   const viradas = await db.organization.updateMany({ where: { canceledAt: { not: null }, subscriptionStatus: { not: "CANCELED" }, currentPeriodEnd: { lt: now } }, data: { subscriptionStatus: "CANCELED" } });
   // Tabela de rate limit: linhas cuja janela já fechou não servem mais.
   const limites = await db.rateLimit.deleteMany({ where: { resetAt: { lt: now } } });
-  const sync = await db.syncEvent.deleteMany({ where: { receivedAt: { lt: new Date(now.getTime() - SUBSCRIPTION_RULES.retentionDays * DAY) } } });
+  // O log de SyncEvent é o ÚNICO jeito de um PC novo (segundo balcão, troca de máquina, reinstalação) se
+  // popular: ele começa no cursor 0 e reconstrói tudo pelo pull. Podar por idade em toda organização
+  // (achado ALTO A2 de 2026-10-23) entregava só os últimos 90 dias, e evento recente apontando para
+  // cliente/moto/produto antigo quebrava a FK do SQLite e travava o pull para sempre naquele PC.
+  // Enquanto não existe bootstrap por snapshot, só se poda o log de quem está CANCELED e já passou do
+  // prazo de guarda (purgeAfter vencido, ou já anonimizado acima e com purgeAfter zerado). Evento REJECTED
+  // nunca entra no pull, então não serve ao bootstrap: esse continua podado por idade em qualquer oficina.
+  const sync = await db.syncEvent.deleteMany({
+    where: {
+      receivedAt: { lt: new Date(now.getTime() - SUBSCRIPTION_RULES.retentionDays * DAY) },
+      OR: [{ status: "REJECTED" }, { organization: { subscriptionStatus: "CANCELED", OR: [{ purgeAfter: null }, { purgeAfter: { lt: now } }] } }],
+    },
+  });
 
   return Response.json({ ok: true, organizacoesAnonimizadas: orgs.length, clientesAnonimizados: clientes, usuariosAnonimizados: usuarios, syncEventsApagados: sync.count, assinaturasEncerradas: viradas.count, limitesPodados: limites.count });
 }
