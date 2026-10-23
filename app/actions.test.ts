@@ -14,13 +14,15 @@ vi.mock("@/lib/session", () => ({
   assertPermission: () => {},
 }));
 
-const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn();
+const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn();
 vi.mock("@/lib/db", () => ({ db: {
+  financialAccount: { create: (...a: unknown[]) => accountCreate(...a) },
   user: { findUnique: (...a: unknown[]) => userFindUnique(...a), create: (...a: unknown[]) => userCreate(...a) },
   organizationUser: { upsert: (...a: unknown[]) => membershipUpsert(...a) },
 } }));
 
-const { createOrganizationUser } = await import("./actions");
+const { createOrganizationUser, createFinancialAccount } = await import("./actions");
+const { userErrorMessage } = await import("@/packages/domain/src");
 
 const form = (over: Record<string, string> = {}) => {
   const fd = new FormData();
@@ -28,7 +30,7 @@ const form = (over: Record<string, string> = {}) => {
   return fd;
 };
 
-beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert]) m.mockReset(); });
+beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate]) m.mockReset(); });
 
 // A assinatura nao entra nestes testes: as acoes de escrita chamam assertWritable antes de tudo.
 vi.mock("@/lib/billing", () => ({ assertWritable: vi.fn(async () => undefined) }));
@@ -60,5 +62,26 @@ describe("createOrganizationUser", () => {
     userFindUnique.mockResolvedValue(null);
     await expect(createOrganizationUser(form({ password: "abcdefgh" }))).rejects.toThrow(/maiúscula/);
     expect(userFindUnique).not.toHaveBeenCalled();
+  });
+});
+
+/** ALTO da auditoria de UX 2026-10-23 (W1): "1.500" gravava R$ 1,50 e "1.234,56" virava NaN. */
+describe("valor em reais digitado em pt-BR", () => {
+  const conta = (amount: string) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries({ type: "PAYABLE", description: "Aluguel", amount, dueDate: "2026-11-05" })) fd.set(k, v);
+    return fd;
+  };
+
+  it.each([["1.500", 1500], ["1.234,56", 1234.56], ["150", 150], ["89,90", 89.9]])("%s grava %d", async (digitado, esperado) => {
+    accountCreate.mockResolvedValue({ id: "c1" });
+    await createFinancialAccount(conta(digitado));
+    expect(accountCreate.mock.calls[0][0].data.amount).toBe(esperado);
+  });
+
+  it("valor que não é número é recusado com mensagem que chega à tela em produção", async () => {
+    const err = await createFinancialAccount(conta("12,34,5")).catch((e) => e);
+    expect(userErrorMessage(err.digest)).toMatch(/Valor inválido/);
+    expect(accountCreate).not.toHaveBeenCalled();
   });
 });

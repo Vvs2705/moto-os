@@ -1,5 +1,6 @@
 // Estado da assinatura e aplicação de eventos de cobrança (webhook do Mercado Pago ou ação manual).
 // Regra de leitura/escrita fica em packages/domain/src/plans.ts (subscriptionState) — aqui só banco.
+import { userError } from "@/packages/domain/src";
 import { Prisma, type Plan, type SubscriptionStatus } from "@prisma/client";
 import { db } from "./db";
 import { audit } from "./audit";
@@ -19,7 +20,7 @@ export async function getSubscription(organizationId: string) {
 /** Chamar antes de toda escrita (Server Actions e push do sync). Leitura nunca é bloqueada. */
 export async function assertWritable(organizationId: string) {
   const { state } = await getSubscription(organizationId);
-  if (state.readOnly) throw new Error("Sua assinatura está somente leitura. Regularize em Configurações > Assinatura.");
+  if (state.readOnly) throw userError("Sua assinatura está somente leitura. Regularize em Configurações > Assinatura.");
 }
 
 // ponytail: setUTCMonth transborda (31/jan + 1 → 3/mar); dá 1-3 dias a mais de prazo, nunca a menos.
