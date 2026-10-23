@@ -1,0 +1,12 @@
+# swarm.yaml — configuração do ORQUESTRADOR para o Moto-OS (prioridade sobre a escolha automática)
+topologia: hierarchical          # coordenador do Projeto decompõe -> threads executam -> coordenador consolida
+max_agentes_por_leva: 4          # 4 threads por leva (orçamento do plano)
+papeis_fixos:
+  - security-compliance          # pagamentos (Mercado Pago), login e dados de clientes (LGPD) em toda missão ampla
+revisao_final: mesh-review       # leva final: revisor-cruzado + simplificador revisam os PRs antes do merge
+regras_decomposicao:
+  - "web (app/, lib/, components/) e desktop (apps/desktop/) sempre em raias separadas"
+  - "packages/ (domínio/sync compartilhado) tem dono único por leva: muda contrato antes, consumidores depois"
+  - "toda alteração em prisma/ (schema ou migração) passa por postgres-dba e tem um dono só por leva"
+  - "auth, RBAC, pagamentos e sync exigem consenso: especialista + security-compliance ou revisor-cruzado"
+  - "ordem de integração: contratos -> dados -> backend -> frontend -> testes -> docs"
