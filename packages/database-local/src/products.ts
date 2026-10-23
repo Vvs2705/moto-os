@@ -91,7 +91,7 @@ export async function updateLocalProduct(
   for (const [key, col] of [["costCents", "cost_cents"], ["priceCents", "price_cents"], ["minStockThousandths", "min_stock_thousandths"]] as const) {
     const value = p[key];
     if (value !== undefined) {
-      if (!Number.isInteger(value) || value < 0) throw new Error(`${({ costCents: "Custo", priceCents: "Preço", minStockThousandths: "Estoque mínimo" } as const)[key]} inválido: use número positivo.`);
+      if (!Number.isInteger(value) || value < 0) throw new Error(`${({ costCents: "Custo", priceCents: "Preço", minStockThousandths: "Estoque mínimo" } as const)[key]} inválido: use zero ou mais.`);
       columns[col] = value;
     }
   }

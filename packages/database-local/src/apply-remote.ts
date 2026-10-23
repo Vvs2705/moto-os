@@ -218,7 +218,7 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
   async PaymentReceived(db, p, ctx) {
     const [account] = await db.select<{ status: string }>("SELECT status FROM financial_accounts WHERE id = ? AND organization_id = ?", [p.accountId, ctx.organizationId]);
     if (!account) return { conflict: { reason: "Conta não existe localmente", localState: null } };
-    if (account.status !== "OPEN") return { conflict: { reason: `Conta no computador está ${statusLabel(account.status)}`, localState: account } };
+    if (account.status !== "OPEN") return { conflict: { reason: `Conta no computador com situação ${statusLabel(account.status)}`, localState: account } };
     return { statements: [
       eventRow("payments", p.id, { financial_account_id: p.accountId, amount_cents: p.amountCents, method: p.method, reverses_payment_id: null, user_id: p.userId, note: p.note ?? null }, ctx),
       touched("financial_accounts", p.accountId, ctx, { status: "PAID", paid_at: p.receivedAt }),
