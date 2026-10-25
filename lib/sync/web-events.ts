@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { ZodError } from "zod";
 import { db } from "@/lib/db";
 import { UserError, userError } from "@/packages/domain/src";
 import { applySyncEvent, type Tx } from "./apply-event";
@@ -70,5 +71,9 @@ export function webEventError(error: unknown) {
     console.error("[web/sync] erro transitório", error);
     return userError("O servidor está ocupado agora. Tente de novo em instantes.");
   }
-  return userError(rejectionMessage(error));
+  if (error instanceof ZodError) return userError("Dados inválidos. Confira os campos e tente de novo.");
+  const message = rejectionMessage(error);
+  // conflito do handler fala em enum ("conta está PAID"): na web, o que importa é que mudou em outro lugar
+  if (message.startsWith("Conflito")) return userError("Este registro foi alterado em outro lugar enquanto você salvava. Recarregue a página e tente de novo.");
+  return userError(message);
 }

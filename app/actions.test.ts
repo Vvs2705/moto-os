@@ -110,8 +110,10 @@ describe("escrita da web vira evento de sync", () => {
   });
 
   it("forma de pagamento fora da lista é recusada", async () => {
-    const err = await markAccountPaid(fd({ id: "acc-1", method: "BITCOIN" })).catch((e) => e);
-    expect(userErrorMessage(err.digest)).toMatch(/Forma de pagamento/);
+    for (const method of ["BITCOIN", "constructor", "FIADO"]) {
+      const err = await markAccountPaid(fd({ id: "acc-1", method })).catch((e) => e);
+      expect(userErrorMessage(err.digest)).toMatch(/Forma de pagamento/);
+    }
     expect(accountCreate).not.toHaveBeenCalled();
   });
 
@@ -120,7 +122,7 @@ describe("escrita da web vira evento de sync", () => {
     const { userError } = await import("@/packages/domain/src");
     accountCreate.mockRejectedValue(userError("Conflito: a OS saiu de IN_PROGRESS enquanto o evento era aplicado."));
     const err = await transitionOrder(fd({ id: "wo-1", to: "PAUSED" })).catch((e) => e);
-    expect(userErrorMessage(err.digest)).toMatch(/alterada em outro lugar/);
+    expect(userErrorMessage(err.digest)).toMatch(/em outro lugar/);
     expect(accountCreate.mock.calls[0][1][0]).toMatchObject({ eventType: "WorkOrderStatusChanged", payload: { from: "IN_PROGRESS", to: "PAUSED" } });
   });
 });

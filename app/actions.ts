@@ -89,6 +89,7 @@ export async function createVehicle(formData: FormData) {
   const data={customerId:text(formData.get("customerId")),brand:text(formData.get("brand")),model:text(formData.get("model")),plate:optional(formData.get("plate"))?.toUpperCase(),modelYear:int(formData.get("modelYear"))||undefined,currentKm:int(formData.get("currentKm")),color:optional(formData.get("color")),displacementCc:int(formData.get("displacementCc"))||undefined,notes:optional(formData.get("notes"))};
   if(!data.brand||!data.model) throw userError("Marca e modelo são obrigatórios.");
   if(data.currentKm<0) throw userError("Quilometragem inválida.");
+  if((data.displacementCc??1)<=0||(data.modelYear??1900)<1900) throw userError("Cilindrada ou ano inválido.");
   const id=crypto.randomUUID();
   await applyWebEvents(s,[{eventType:"VehicleCreated",entityType:"Vehicle",entityId:id,operation:"CREATE",payload:{id,...data}}]);
   revalidatePath("/vehicles");
@@ -194,7 +195,7 @@ export async function createFinancialAccount(formData: FormData) {
 }
 export async function markAccountPaid(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"finance"); const id=text(formData.get("id"));
-  const method=text(formData.get("method"))||"DINHEIRO"; if(!(method in paymentMethodLabels)) throw userError("Forma de pagamento inválida.");
+  const method=text(formData.get("method"))||"DINHEIRO"; if(method==="FIADO"||!Object.hasOwn(paymentMethodLabels,method)) throw userError("Forma de pagamento inválida.");
   const row=await db.financialAccount.findFirst({where:{id,organizationId:s.organizationId}}); if(!row||row.status!=="OPEN") throw userError("Conta inválida.");
   // baixa = pagamento do valor da conta (antes só marcava PAID, sem Payment: o recebimento no PC era recusado)
   const paymentId=crypto.randomUUID();

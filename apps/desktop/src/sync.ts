@@ -54,14 +54,16 @@ export function httpPullTransport(apiBaseUrl: string) {
   };
 }
 
-// Carga inicial de PC novo (GET /api/v1/sync/snapshot). 404 = servidor ainda sem a rota: segue só com o pull.
+// Carga inicial de PC novo (GET /api/v1/sync/snapshot). 404 = servidor ainda sem a rota; 413 = oficina grande
+// demais para uma resposta só: nos dois casos segue só com o pull desde o início do log (comportamento antigo).
+// Erro passageiro (rede, 5xx) tenta de novo no próximo ciclo; a carga é atômica, então nada fica pela metade.
 export function httpSnapshotTransport(apiBaseUrl: string) {
   return {
     async snapshot(): Promise<SyncSnapshot | null> {
       const token = await getDeviceToken();
       if (!token) throw new Error("Este computador ainda não tem acesso ao servidor. Entre uma vez com internet para sincronizar.");
       const res = await request(`${apiBaseUrl}/api/v1/sync/snapshot`, { headers: { authorization: `Bearer ${token}` } });
-      if (res.status === 404) return null;
+      if (res.status === 404 || res.status === 413) return null;
       if (!res.ok) {
         throw await apiError(res, "baixar os dados da oficina");
       }

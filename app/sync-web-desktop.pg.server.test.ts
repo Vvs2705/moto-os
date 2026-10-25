@@ -169,6 +169,10 @@ describe.skipIf(!url)("sync web → desktop em Postgres real", () => {
       const [maria] = await pc.select<{ document: string | null; phone: string }>("SELECT document, phone FROM customers WHERE name = 'Maria'");
       expect(maria).toEqual({ document: null, phone: "11999990000" });
       expect((await pc.select<{ n: number }>("SELECT COUNT(*) AS n FROM stock_movements"))[0].n).toBe(2);
+      // nem o tipo do evento de dinheiro recente aparece para o mecânico
+      await actions.openCash(form({ openingAmount: "10" }));
+      const snap = await (await snapshotRoute(new Request("http://x/api/v1/sync/snapshot"))).json();
+      expect(snap.covered.map((e: { eventType: string }) => e.eventType)).not.toContain("CashOpened");
     } finally {
       real.role = "OWNER";
     }

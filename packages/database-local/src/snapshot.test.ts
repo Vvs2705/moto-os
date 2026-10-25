@@ -55,6 +55,14 @@ describe("carga inicial do PC novo", () => {
     expect(await needsSnapshotBootstrap(executor)).toBe(true);
   });
 
+  it("carga é atômica: falha numa tabela posterior não deixa as anteriores gravadas pela metade", async () => {
+    const { executor } = await pc();
+    const broken = snapshot({ tables: { customers: [customer("c-1", "Maria")], vehicles: [["v-1", "cliente-que-nao-existe"]] } as SyncSnapshot["tables"] });
+    await expect(applySyncSnapshot(executor, "org-1", broken)).rejects.toThrow();
+    expect((await executor.select<{ n: number }>("SELECT COUNT(*) AS n FROM customers"))[0].n).toBe(0);
+    expect(await needsSnapshotBootstrap(executor)).toBe(true);
+  });
+
   it("tabela desconhecida no JSON é ignorada: o SQL só usa nomes do contrato", async () => {
     const { executor } = await pc();
     const evil = snapshot({ tables: { customers: [customer("c-1", "Maria")], "customers; DROP TABLE products": [["x"]] } as SyncSnapshot["tables"] });

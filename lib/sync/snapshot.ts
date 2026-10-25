@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { hasPermission, type RoleValue } from "@/packages/domain/src";
 import { snapshotTables, type SnapshotTableName, type SnapshotValue, type SyncSnapshot } from "@/packages/sync/src";
-import type { Tx } from "./apply-event";
+import { syncEventPermission, type Tx } from "./apply-event";
 
 /**
  * Monta a carga inicial (contrato em packages/sync/src/snapshot.ts) DENTRO de uma transação
@@ -151,5 +151,10 @@ export async function buildSyncSnapshot(tx: Tx, organizationId: string, role: Ro
     }))));
   }
 
-  return { cursor, covered: covered.map((e) => ({ id: e.eventId, sequence: e.sequence, deviceId: e.deviceId, eventType: e.eventType })), tables, generatedAt: now.toISOString() };
+  // mesmo corte do pull: evento de dinheiro nem aparece (nem o tipo) para quem não tem a permissão
+  const visibleCovered = covered.filter((e) => {
+    const permission = syncEventPermission({ eventType: e.eventType, payload: null });
+    return (permission !== "finance" && permission !== "cash") || hasPermission(role, permission);
+  });
+  return { cursor, covered: visibleCovered.map((e) => ({ id: e.eventId, sequence: e.sequence, deviceId: e.deviceId, eventType: e.eventType })), tables, generatedAt: now.toISOString() };
 }
