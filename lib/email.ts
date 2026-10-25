@@ -10,7 +10,7 @@ const FROM_PADRAO = "Moto-OS <nao-responda@vstack-solutions.com.br>";
 export type Email = { assunto: string; html: string; texto: string };
 export type ResultadoEnvio = { enviado: true; id?: string } | { enviado: false; motivo: string };
 
-export async function enviarEmail({ para, assunto, html, texto }: Email & { para: string }): Promise<ResultadoEnvio> {
+export async function enviarEmail({ para, assunto, html, texto, headers }: Email & { para: string; headers?: Record<string, string> }): Promise<ResultadoEnvio> {
   const apiKey = process.env.RESEND_API_KEY;
   const subject = assunto.startsWith(PREFIXO) ? assunto : PREFIXO + assunto;
   if (!apiKey) {
@@ -21,7 +21,7 @@ export async function enviarEmail({ para, assunto, html, texto }: Email & { para
     const res = await fetch(RESEND_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: process.env.RESEND_FROM || FROM_PADRAO, to: [para], subject, html, text: texto }),
+      body: JSON.stringify({ from: process.env.RESEND_FROM || FROM_PADRAO, to: [para], subject, html, text: texto, ...(headers ? { headers } : {}) }),
     });
     if (!res.ok) return { enviado: false, motivo: `Resend respondeu HTTP ${res.status}` };
     const data = (await res.json().catch(() => ({}))) as { id?: string };
@@ -141,7 +141,9 @@ export function emailAvisoVencimento(a: AvisoVencimentoParams): Email {
   const quando = dias > 1 ? `em ${dias} dias (${dataBR(a.vence)})` : dias === 1 ? `amanhã (${dataBR(a.vence)})` : `hoje`;
   const oQue = a.tipo === "teste" ? "Seu período de teste termina" : "Sua assinatura vence";
   const assunto = a.tipo === "teste" ? `Seu teste grátis termina ${quando}` : `Sua assinatura vence ${quando}`;
-  const depois = `Depois do vencimento você tem ${R.graceDays} dias de tolerância com tudo funcionando. Passado esse prazo, o sistema fica somente leitura até a regularização. Nada é apagado.`;
+  const depois = a.tipo === "teste"
+    ? `Depois do fim do teste você tem ${R.graceDays} dias de tolerância com tudo funcionando. Passado esse prazo, o sistema fica somente leitura. Se a oficina não assinar em até ${R.retentionDays} dias depois do fim do teste, os dados pessoais são anonimizados de forma definitiva.`
+    : `Depois do vencimento você tem ${R.graceDays} dias de tolerância com tudo funcionando. Passado esse prazo, o sistema fica somente leitura até a regularização. Nada é apagado.`;
   const html = moldura(assunto, [
     p(`Olá, <strong>${esc(nome1(a.nome))}</strong>. ${oQue} ${quando} para a oficina <strong>${esc(a.oficina)}</strong>.`),
     p(esc(depois)),
@@ -149,6 +151,42 @@ export function emailAvisoVencimento(a: AvisoVencimentoParams): Email {
     muted(`Pagamento pelo Mercado Pago (Pix ou cartão). Cancelamento a qualquer momento, sem multa.`),
   ].join(""));
   const texto = `Olá, ${a.nome}.\n\n${oQue} ${quando} para a oficina ${a.oficina}.\n${depois}\n\nAssinatura: ${a.linkAssinatura}`;
+  return { assunto, html, texto };
+}
+
+export type CupomParams = { nome: string; oficina: string; exclusaoEm: Date; linkAssinatura: string; linkDescadastro: string };
+
+const linhaCupom = (c: { codigo: string; percentual: number }) =>
+  `Assinando o plano mensal agora, a primeira mensalidade sai com <strong>${c.percentual}% de desconto</strong> (cupom ${esc(c.codigo)}, uma vez por CPF ou CNPJ). Da segunda em diante vale o preço normal.`;
+const rodapeOferta = (link: string) => muted(`Não quer mais receber ofertas do Moto-OS? <a href="${esc(link)}" style="color:#94a3b8;">Sair da lista de ofertas</a>. Avisos sobre a sua conta continuam chegando.`);
+
+/** Teste vencido há poucos dias: os dados estão guardados e o cupom de volta vale. É e-mail de oferta. */
+export function emailTesteVencidoCupom(a: CupomParams & { cupom: { codigo: string; percentual: number } }): Email {
+  const assunto = `Seu teste acabou: ${a.cupom.percentual}% de desconto na primeira mensalidade`;
+  const html = moldura("Seus dados continuam aqui", [
+    p(`Olá, <strong>${esc(nome1(a.nome))}</strong>. O teste grátis da oficina <strong>${esc(a.oficina)}</strong> terminou, mas nada foi perdido: clientes, motos, ordens de serviço e estoque continuam guardados.`),
+    p(linhaCupom(a.cupom)),
+    botao(a.linkAssinatura, "Assinar com desconto"),
+    muted(`Se a oficina não assinar, os dados pessoais serão anonimizados de forma definitiva em ${dataBR(a.exclusaoEm)}.`),
+    rodapeOferta(a.linkDescadastro),
+  ].join(""));
+  const texto = `Olá, ${a.nome}.\n\nO teste grátis da oficina ${a.oficina} terminou, mas seus dados continuam guardados.\nAssinando o plano mensal agora, a primeira mensalidade sai com ${a.cupom.percentual}% de desconto (cupom ${a.cupom.codigo}, uma vez por CPF ou CNPJ). Da segunda em diante vale o preço normal.\n\nAssinar: ${a.linkAssinatura}\n\nSe a oficina não assinar, os dados pessoais serão anonimizados de forma definitiva em ${dataBR(a.exclusaoEm)}.\n\nSair da lista de ofertas: ${a.linkDescadastro}`;
+  return { assunto, html, texto };
+}
+
+/** Aviso de exclusão do teste vencido (7 dias antes e na véspera). Informativo; o cupom entra se ainda valer. */
+export function emailExclusaoTeste(a: CupomParams & { dias: number; cupom: { codigo: string; percentual: number } | null }): Email {
+  const quando = a.dias <= 1 ? "amanhã" : `em ${a.dias} dias`;
+  const assunto = `Os dados da sua oficina serão removidos ${quando}`;
+  const html = moldura(`Os dados serão removidos ${quando}`, [
+    p(`Olá, <strong>${esc(nome1(a.nome))}</strong>. O teste grátis da oficina <strong>${esc(a.oficina)}</strong> terminou e a conta não foi assinada. Pela nossa política de privacidade, em <strong>${dataBR(a.exclusaoEm)}</strong> os dados pessoais cadastrados (clientes, motos, contatos e usuários) serão anonimizados de forma definitiva e a conta deixa de existir, sem como recuperar.`),
+    p(`Para manter tudo, basta assinar antes dessa data. Se preferir, entre no sistema e exporte o que quiser guardar.`),
+    a.cupom ? p(linhaCupom(a.cupom)) : "",
+    botao(a.linkAssinatura, "Manter meus dados"),
+    muted(`Depois da exclusão, um cadastro novo com este e-mail começa do zero.`),
+    a.cupom ? rodapeOferta(a.linkDescadastro) : "",
+  ].join(""));
+  const texto = `Olá, ${a.nome}.\n\nO teste grátis da oficina ${a.oficina} terminou e a conta não foi assinada. Em ${dataBR(a.exclusaoEm)} os dados pessoais cadastrados serão anonimizados de forma definitiva e a conta deixa de existir, sem como recuperar.\nPara manter tudo, basta assinar antes dessa data.${a.cupom ? `\nAssinando o plano mensal agora, a primeira mensalidade sai com ${a.cupom.percentual}% de desconto (cupom ${a.cupom.codigo}, uma vez por CPF ou CNPJ).` : ""}\n\nAssinar: ${a.linkAssinatura}\n\nDepois da exclusão, um cadastro novo com este e-mail começa do zero.${a.cupom ? `\n\nSair da lista de ofertas: ${a.linkDescadastro}` : ""}`;
   return { assunto, html, texto };
 }
 

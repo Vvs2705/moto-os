@@ -87,7 +87,8 @@ printf '%s' "$SUPABASE_SERVICE_ROLE" | gcloud secrets create SUPABASE_SECRET_KEY
 ```
 
 Opcionais (listar em `CLOUD_RUN_EXTRA_SECRETS`): `RESEND_API_KEY`, `MERCADO_PAGO_ACCESS_TOKEN`,
-`MERCADO_PAGO_WEBHOOK_SECRET`. No Git Bash do Windows, limpar `\r` com `tr -d '\r\n'` antes de gravar.
+`MERCADO_PAGO_WEBHOOK_SECRET`, `COUPON_HMAC_KEY` (cupom de volta; gerar uma vez com
+`openssl rand -hex 32 | tr -d '\r\n' | gcloud secrets create COUPON_HMAC_KEY --data-file=- ...` e nunca trocar). No Git Bash do Windows, limpar `\r` com `tr -d '\r\n'` antes de gravar.
 `SESSION_SECRET` novo derruba as sessões da stack antiga: é esperado no corte.
 
 Liberar o acesso da conta de serviço do servidor a cada segredo já vem do papel `secretAccessor` do passo 1.

@@ -71,3 +71,20 @@ describe("templates", () => {
     expect(a.html).toContain("https://app/settings");
   });
 });
+
+describe("e-mails do teste vencido", () => {
+  it("aviso de fim do teste diz que os dados são anonimizados depois da guarda (não mais 'nada é apagado')", () => {
+    const e = emailAvisoVencimento({ nome: "Ana", oficina: "Oficina", tipo: "teste", vence: new Date(Date.now() + 2 * 86_400_000), linkAssinatura: "https://x/a" });
+    expect(e.texto).toContain(`${SUBSCRIPTION_RULES.retentionDays} dias depois do fim do teste`);
+    expect(e.texto).not.toContain("Nada é apagado");
+  });
+
+  it("enviarEmail repassa cabeçalhos (List-Unsubscribe) ao Resend", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_teste");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "abc" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await enviarEmail({ para: "x@y.com", assunto: "T", html: "<p>oi</p>", texto: "oi", headers: { "List-Unsubscribe": "<https://x/d>" } });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).headers).toEqual({ "List-Unsubscribe": "<https://x/d>" });
+  });
+});

@@ -199,7 +199,16 @@ cliente manda o CPF e recebe o status da última OS aberta. Sem campanhas, sem d
   sem cartão com tudo do Oficina, tabela de preços (`PLANS`/`formatBRL`), tolerância de 7 dias → somente
   leitura sem apagar nada, 30 dias offline, retenção de 90 dias exportável, preço travado 12 meses, links
   para `/termos` e `/privacidade`.
-- **Aviso de vencimento (`emailAvisoVencimento`):** só o template por enquanto (teste acabando / assinatura
-  vencendo, explica a tolerância). Quem dispara é o cron de cobrança (`CRON_SECRET`), fase própria.
+- **E-mails do teste vencido (decisão 2026-10-25, `lib/lembretes.ts`):** o cron diário manda um por janela,
+  contando do fim do teste: dia −2 aviso (`emailAvisoVencimento`), dia +3 cupom de volta (oferta), dia +83 e
+  dia +89 aviso de anonimização. `OrganizationEmail` (único por oficina+tipo) evita repetição; só vai para dono
+  ativo com e-mail confirmado; aviso de exclusão só para quem o cron vai mesmo anonimizar; teto de 80 por
+  execução (limite do Resend grátis). Oferta tem link de descadastro assinado (`/descadastrar`,
+  `Organization.marketingOptOutAt`) e cabeçalho `List-Unsubscribe`.
+- **Cupom de volta (`VOLTA30`, `packages/domain/src/cupom.ts`):** 30% só na primeira mensalidade, uma vez por
+  CPF/CNPJ, para teste vencido há 3 dias ou mais sem pagamento aprovado. O documento nunca é gravado: só o
+  HMAC-SHA256 com `COUPON_HMAC_KEY` em `CouponRedemption` (sem FK; sobrevive à anonimização; guarda de 5 anos).
+  O webhook aceita o valor com desconto só se a oficina tem reserva, volta a assinatura ao preço cheio
+  (`PUT /preapproval`) e marca o cupom como usado. Sem a chave o cupom fica desligado.
 - **Falhas nunca derrubam o fluxo:** `enviarEmail` não lança; devolve `{ enviado:false, motivo }` e o chamador
   audita `email.falha` com `{ tipo, motivo }` (sem PII além do `userId`).

@@ -2,16 +2,18 @@ import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Rota do webhook do MP de ponta a ponta: assinatura real (HMAC), billing real, só o MP e o Prisma falsos.
+const couponFindFirst = vi.fn(), couponUpdate = vi.fn(), atualizarValorPreapproval = vi.fn();
 const billingEventCreate = vi.fn(), orgFindUnique = vi.fn(), orgFindFirst = vi.fn(), orgFindOrThrow = vi.fn(), orgUpdate = vi.fn(), auditCreate = vi.fn();
 const fake = {
   billingEvent: { create: (...a: unknown[]) => billingEventCreate(...a) },
   organization: { findUnique: (...a: unknown[]) => orgFindUnique(...a), findFirst: (...a: unknown[]) => orgFindFirst(...a), findUniqueOrThrow: (...a: unknown[]) => orgFindOrThrow(...a), update: (...a: unknown[]) => orgUpdate(...a) },
   auditLog: { create: (...a: unknown[]) => auditCreate(...a) },
+  couponRedemption: { findFirst: (...a: unknown[]) => couponFindFirst(...a), update: (...a: unknown[]) => couponUpdate(...a) },
   $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(fake),
 };
 vi.mock("@/lib/db", () => ({ db: fake }));
 const obterPagamento = vi.fn(), obterPreapproval = vi.fn();
-vi.mock("@/lib/mercadopago", async (orig) => ({ ...(await orig<typeof import("@/lib/mercadopago")>()), mpConfigurado: () => true, obterPagamento: (id: string) => obterPagamento(id), obterPreapproval: (id: string) => obterPreapproval(id) }));
+vi.mock("@/lib/mercadopago", async (orig) => ({ ...(await orig<typeof import("@/lib/mercadopago")>()), mpConfigurado: () => true, obterPagamento: (id: string) => obterPagamento(id), obterPreapproval: (id: string) => obterPreapproval(id), atualizarValorPreapproval: (id: string, c: number) => atualizarValorPreapproval(id, c) }));
 
 const SECRET = "segredo-de-teste";
 process.env.MERCADO_PAGO_WEBHOOK_SECRET = SECRET;
@@ -31,7 +33,8 @@ const pagamento = (over: Record<string, unknown> = {}) => ({
 const org = { id: "org-1", plan: "ESSENCIAL", subscriptionStatus: "TRIALING", trialEndsAt: null, currentPeriodEnd: null, canceledAt: null, purgeAfter: null, mpPreapprovalId: null, mpPayerEmail: null, billingCycle: null };
 
 beforeEach(() => {
-  for (const m of [billingEventCreate, orgFindUnique, orgFindFirst, orgFindOrThrow, orgUpdate, auditCreate, obterPagamento, obterPreapproval]) m.mockReset();
+  for (const m of [billingEventCreate, orgFindUnique, orgFindFirst, orgFindOrThrow, orgUpdate, auditCreate, obterPagamento, obterPreapproval, couponFindFirst, couponUpdate, atualizarValorPreapproval]) m.mockReset();
+  couponFindFirst.mockResolvedValue(null); couponUpdate.mockResolvedValue({}); atualizarValorPreapproval.mockResolvedValue({});
   billingEventCreate.mockResolvedValue({}); orgUpdate.mockResolvedValue({}); auditCreate.mockResolvedValue({});
   orgFindUnique.mockResolvedValue({ id: "org-1" }); orgFindOrThrow.mockResolvedValue(org);
 });
@@ -85,6 +88,52 @@ describe("POST /api/billing/webhook", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "Erro ao processar." });
     err.mockRestore();
+  });
+
+  describe("primeira mensalidade com o cupom de volta (30%)", () => {
+    const comCupom = () => pagamento({ transaction_amount: 104.3 }); // Oficina: 149 × 0,7
+
+    it("com reserva: libera o plano, volta a assinatura ao preço cheio e marca o cupom como usado", async () => {
+      orgFindUnique.mockResolvedValue({ id: "org-1", mpPreapprovalId: "pre-1" });
+      couponFindFirst.mockResolvedValue({ documentHash: "h1", confirmedAt: null });
+      obterPagamento.mockResolvedValue(comCupom());
+      expect((await webhook("123")).status).toBe(200);
+      expect(atualizarValorPreapproval).toHaveBeenCalledWith("pre-1", 14900);
+      expect(orgUpdate.mock.calls[0][0].data).toMatchObject({ subscriptionStatus: "ACTIVE", plan: "OFICINA", billingCycle: "MENSAL" });
+      expect(couponUpdate).toHaveBeenCalledWith({ where: { documentHash: "h1" }, data: { confirmedAt: new Date("2026-10-01T12:00:00Z") } });
+    });
+
+    it("sem reserva da oficina: valor divergente, nada muda (ninguém inventa desconto)", async () => {
+      orgFindUnique.mockResolvedValue({ id: "org-1", mpPreapprovalId: "pre-1" });
+      obterPagamento.mockResolvedValue(comCupom());
+      await webhook("123");
+      expect(orgUpdate).not.toHaveBeenCalled();
+      expect(atualizarValorPreapproval).not.toHaveBeenCalled();
+      expect(auditCreate.mock.calls[0][0].data).toMatchObject({ action: "billing.payment.valor_divergente" });
+    });
+
+    it("MP recusa voltar ao preço cheio: quem pagou não fica sem acesso e a falha é auditada", async () => {
+      orgFindUnique.mockResolvedValue({ id: "org-1", mpPreapprovalId: "pre-1" });
+      couponFindFirst.mockResolvedValue({ documentHash: "h1", confirmedAt: null });
+      atualizarValorPreapproval.mockRejectedValue(new Error("Mercado Pago respondeu 400"));
+      const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      obterPagamento.mockResolvedValue(comCupom());
+      expect((await webhook("123")).status).toBe(200);
+      err.mockRestore();
+      expect(orgUpdate.mock.calls[0][0].data).toMatchObject({ subscriptionStatus: "ACTIVE", plan: "OFICINA" });
+      expect(auditCreate.mock.calls.map((c) => c[0].data.action)).toContain("billing.cupom.falha_preco_cheio");
+    });
+
+    it("estorno da mensalidade com cupom conta como pagamento do plano (vira pendente)", async () => {
+      orgFindUnique.mockResolvedValue({ id: "org-1", mpPreapprovalId: "pre-1" });
+      orgFindOrThrow.mockResolvedValue({ ...org, subscriptionStatus: "ACTIVE", currentPeriodEnd: new Date(Date.now() + 20 * 86_400_000) });
+      couponFindFirst.mockResolvedValue({ documentHash: "h1", confirmedAt: new Date() });
+      obterPagamento.mockResolvedValue(pagamento({ transaction_amount: 104.3, status: "charged_back" }));
+      await webhook("123");
+      expect(orgUpdate.mock.calls[0][0].data).toMatchObject({ subscriptionStatus: "PAST_DUE" });
+      expect(atualizarValorPreapproval).not.toHaveBeenCalled();
+      expect(couponUpdate).not.toHaveBeenCalled();
+    });
   });
 
   it("tipo ignorado → 200 para o MP não reenviar", async () => {
