@@ -1,86 +1,93 @@
-# IMPORTANTE — CONTINUAÇÃO DO DESENVOLVIMENTO
+# Moto-OS
 
-Antes de alterar o projeto, leia:
+Sistema de gestão para oficina de motos, vendido por assinatura. A oficina trabalha no **app instalado
+no Windows**, que funciona sem internet e sincroniza com a nuvem quando a conexão volta. A **versão web**
+serve o cadastro da oficina, a assinatura, o portal do cliente e a API de sincronização.
 
-`CHATGPT_OFFLINE_FIRST_PROMPT.md`
+## O que o sistema faz
 
-Esse arquivo contém a nova arquitetura oficial: aplicativo desktop instalável, offline-first, SQLite local e sincronização automática com a nuvem.
+- Clientes e motos, com portal público da oficina (o cliente consulta a OS com CPF + número da OS).
+- Orçamentos versionados com aprovação; a aprovação gera a OS e reserva as peças.
+- Ordem de serviço com máquina de estados, checklist de entrada, fotos e natureza da peça (CDC).
+- Estoque por ledger de movimentos (o saldo nunca é editado à mão) e venda de balcão.
+- Financeiro (contas a receber e a pagar, pagamentos, estornos) e caixa (abrir, movimentar, fechar).
+- Relatórios, auditoria das operações sensíveis e perfis de acesso (dono, gerente, atendente, mecânico,
+  estoque, financeiro, contador).
+- Recados ao cliente pelo WhatsApp (link `wa.me` com o texto pronto).
+- Cadastro self-serve da oficina, teste de 14 dias, assinatura pelo Mercado Pago, 2FA (TOTP) e
+  anonimização LGPD.
 
----
+## Arquitetura em uma frase
 
-# Caio Motos — MVP
+Monorepo de **um produto só**: o domínio e a sincronização em `packages/` são usados tanto pelo servidor
+web quanto pelo app desktop. Detalhes em [`docs/architecture.md`](docs/architecture.md).
 
-MVP funcional do sistema de gestão para oficina de motos, baseado no PRD fornecido.
+| Pasta | O que é |
+|---|---|
+| `app/`, `lib/`, `components/`, `middleware.ts` | Servidor web (Next.js 15): telas, portal, API `/api/v1/*` de sync, webhook, cron |
+| `prisma/` | Schema e migrações do Postgres da nuvem |
+| `apps/desktop/` | App da oficina (Tauri 2 + React + SQLite), offline-first |
+| `packages/` | Código compartilhado: `domain` (regras e rótulos em pt-BR), `database-local` (SQLite), `sync`, `device` |
+| `tests/e2e/` | Testes de ponta a ponta (precisam de Postgres e do servidor rodando) |
+| `scripts/` | `seed-oficina.ts`: cria a conta real de uma oficina em produção |
+| `docs/` | Documentação técnica · `marketing/`: identidade visual |
 
-## O que está implementado
+## Onde roda
 
-- Multi-tenant por `organizationId`
-- Login com sessão HTTP-only e senha com bcrypt
-- RBAC básico por perfil
-- Dashboard operacional
-- Clientes e motos
-- Gestão de usuários e configuração da empresa
-- Produtos + estoque por ledger (entrada/ajuste/consumo)
-- Orçamentos com itens, versão e aprovação
-- Criação automática de OS ao aprovar orçamento
-- Reserva de peças no orçamento aprovado
-- OS com máquina de estados
-- Fotos da OS por categoria (storage local no piloto)
-- Checklist de entrada
-- Financeiro básico: contas a receber/pagar
-- Caixa: abertura, movimentos e fechamento
-- Auditoria das operações sensíveis
-- Relatórios básicos
-- Link manual de WhatsApp
-- Páginas imprimíveis para orçamento/OS
-- Seed de demonstração
+**Hoje (produção):** servidor na Vercel (região `gru1`), banco Postgres no Neon, fotos e logos no Vercel
+Blob privado, rotina diária de retenção pelo cron da Vercel (`vercel.json`). O app desktop é baixado pela
+página de login (`public/Moto-OS-setup.exe`) e aponta para `https://moto-os.vercel.app`.
 
-## Requisitos
-
-- Node.js 20+
-- Docker (recomendado para PostgreSQL)
+**Destino (em preparação):** Google Cloud Run em São Paulo + Supabase em São Paulo (banco e fotos), com
+domínio próprio na Cloudflare. A troca exige um instalador novo do desktop, porque a URL do servidor fica
+gravada no app. O passo a passo da nova stack fica em `docs/DEPLOY.md`.
 
 ## Rodar localmente
 
+Requisitos: Node.js 24 e Docker (só para o Postgres de desenvolvimento).
+
 ```bash
-cp .env.example .env
-docker compose up -d
+cp .env.example .env        # preencha SESSION_SECRET (o comando para gerar está no arquivo)
+docker compose up -d        # Postgres 16 na porta 5432
 npm install
-npm run db:migrate -- --name init
-npm run db:seed
-npm run dev
+npm run db:deploy           # aplica as migrações
+npm run db:seed             # dados de demonstração (recusa rodar em produção)
+npm run dev                 # http://localhost:3000
 ```
 
-Acesse http://localhost:3000
+Usuário de demonstração: `admin@caiomotos.local` / `Admin123!` (só existe no banco de dev).
 
-### Usuário inicial
+App desktop: `cd apps/desktop && npm install && npm run tauri dev` (exige Rust, Build Tools C++ e
+WebView2). Build do instalador e publicação: [`docs/desktop.md`](docs/desktop.md).
 
-- E-mail: `admin@caiomotos.local`
-- Senha: `Admin123!`
+## Testes
 
-Troque a senha antes de qualquer uso real.
+```bash
+npx vitest --run                                  # unitários (raiz e packages/)
+npx tsc --noEmit && (cd apps/desktop && npx tsc --noEmit)
+npm run build                                     # precisa de SESSION_SECRET no ambiente
+npm run test:e2e                                  # precisa de Postgres migrado + `npm run dev`
+```
 
-## Decisões importantes
+O CI (`.github/workflows/ci.yml`) roda vitest, tsc (raiz e desktop) e os dois builds em todo PR.
 
-1. **Saldo de estoque não é editado diretamente.** O saldo é calculado pelo ledger `StockMovement`.
-2. **Tenant não vem do formulário.** O `organizationId` é obtido da sessão no servidor.
-3. **Orçamento aprovado é versionado.** A versão aprovada é preservada.
-4. **Transições da OS são validadas no servidor.**
-5. **Auditoria é escrita no servidor** para operações críticas.
-6. **Valores monetários usam `Decimal` no Prisma/PostgreSQL.**
+## Regras que não se quebram
 
-## Escopo fora desta primeira entrega
+1. Saldo de estoque só pelo ledger `StockMovement`; correção é sempre um movimento compensatório.
+2. `organizationId` vem da sessão no servidor, nunca do formulário ou do corpo da requisição.
+3. Dinheiro em `Decimal` no Postgres e em centavos inteiros no SQLite.
+4. Transições de OS e permissões validadas no servidor; a tela só esconde o que o servidor já bloqueia.
+5. Todo texto visível em português do Brasil, usando os rótulos de `packages/domain`.
 
-Integração fiscal real, WhatsApp API oficial, anexos em object storage, compras/XML, PDV completo, agenda, comissões, garantias e portal do cliente estão preparados como próximos módulos do roadmap, mas não entram neste MVP P0 executável.
+## Documentação
 
-## Produção
-
-Antes de publicar comercialmente: configurar HTTPS, banco gerenciado com backups/restores testados, observabilidade, rate limiting, MFA, storage privado e política LGPD.
-
-## Desktop offline-first (Tauri)
-
-- Dev: `cd apps/desktop && npm install && npm run tauri dev` (exige Rust + VS Build Tools C++ + WebView2).
-- Instalador Windows: `npm run tauri build` gera `apps/desktop/src-tauri/target/release/bundle/nsis/CaioMotos_0.1.0_x64-setup.exe` (defina `VITE_API_BASE_URL` para o servidor padrão do login).
-- Dados locais: `%APPDATA%/br.com.caiomotos.desktop/` (`oficina.db`, `files/`, `backups/`). Restore: ver `docs/offline-first.md`.
-- Testes: `npm test` (unitários dos pacotes) e `npm run test:e2e` (aceite offline->sync; requer Postgres migrado/semeado e `next dev` ativo).
-- Docs: `docs/offline-first.md`, `docs/sync.md`, `docs/conflicts.md`, `docs/database.md`, `docs/security.md`.
+- [`docs/architecture.md`](docs/architecture.md): visão geral e princípios.
+- [`docs/offline-first.md`](docs/offline-first.md), [`docs/sync.md`](docs/sync.md),
+  [`docs/conflicts.md`](docs/conflicts.md): como o desktop trabalha sem internet e sincroniza.
+- [`docs/database.md`](docs/database.md): SQLite local e Postgres da nuvem.
+- [`docs/desktop.md`](docs/desktop.md): build, publicação e dados locais do app da oficina.
+- [`docs/cobranca.md`](docs/cobranca.md): assinatura, Mercado Pago, retenção LGPD, e-mails e WhatsApp.
+- [`docs/security.md`](docs/security.md), [`docs/permissions.md`](docs/permissions.md),
+  [`docs/workflows.md`](docs/workflows.md): segurança, perfis e fluxo da oficina.
+- [`docs/INSTRUCOES_PROJETO_CLAUDE.md`](docs/INSTRUCOES_PROJETO_CLAUDE.md) e `CLAUDE.md`: regras de
+  trabalho e de merge para os agentes.

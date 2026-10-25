@@ -2,7 +2,7 @@
 
 ## Local (SQLite, desktop)
 
-- Arquivo: `%APPDATA%/br.com.caiomotos.desktop/oficina.db` (WAL). Migrações versionadas em `packages/database-local/src/migrations.ts`, aplicadas no boot via `schema_migrations`.
+- Arquivo: `%APPDATA%/br.com.motoos.desktop/oficina.db` (WAL). Migrações versionadas em `packages/database-local/src/migrations.ts`, aplicadas no boot via `schema_migrations`.
 - Toda entidade de negócio carrega `organization_id`; toda query filtra por ele.
 - Entidades mutáveis: `version` (otimista), `sync_status`, `synced_at`, `device_id`, `created_by_device_id`, `deleted_at` (soft delete), `created_at`, `updated_at`.
 - Eventos imutáveis (ledger): `stock_movements`, `payments`, `cash_movements`, `work_order_status_history`, `checklist_entries`, `audit_logs` — sem update/delete; correções por evento compensatório.

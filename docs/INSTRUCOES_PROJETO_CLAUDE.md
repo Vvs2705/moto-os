@@ -1,4 +1,4 @@
-Projeto Moto-OS (repo Vvs2705/moto-os, pasta local caio-motos-mvp-offline-first): sistema de gestão para oficina de motos. Monorepo de UM produto: web/servidor Next.js 15 + Prisma (app/, lib/, components/, prisma/, middleware.ts), app desktop offline-first Tauri + SQLite (apps/desktop/), domínio e sync compartilhados (packages/). Leia CLAUDE.md, README.md e CHATGPT_OFFLINE_FIRST_PROMPT.md antes de mudar arquitetura. Histórico e decisões: memoria.md e auditoria.md.
+Projeto Moto-OS (repo Vvs2705/moto-os, pasta local caio-motos-mvp-offline-first): sistema de gestão para oficina de motos. Monorepo de UM produto: web/servidor Next.js 15 + Prisma (app/, lib/, components/, prisma/, middleware.ts), app desktop offline-first Tauri + SQLite (apps/desktop/), domínio e sync compartilhados (packages/). Leia CLAUDE.md, README.md e docs/architecture.md antes de mudar arquitetura. Histórico de decisões: git log, PRs e a memória do Projeto (não fica em arquivo no repositório).
 
 ## Como trabalhar — ORQUESTRADOR
 - Este projeto roda com o ORQUESTRADOR (skill `orquestrador` + repositório Vvs2705/vstack-agentes). O coordenador do Projeto é o COORDENADOR (queen); cada thread é uma raia (worker). Siga o "Modo Projeto" da skill.
@@ -27,13 +27,14 @@ Pare e pergunte na conversa do Projeto ANTES de:
 - Migração destrutiva ou irreversível (DROP de tabela/coluna, mudança de tipo com perda, apagar ou reescrever dados de produção).
 - Criar, alterar ou rotacionar secrets/variáveis de ambiente de produção (Vercel, Neon, Resend, Mercado Pago).
 - Configuração real do Mercado Pago (credenciais, URLs de webhook, planos/preços de cobrança).
-- Qualquer ação no Fly.io: está DESATIVADO por decisão do dono, sem nenhuma cobrança lá. Nunca rodar `fly deploy`; fly.toml é legado.
+- Qualquer ação no Fly.io: está DESATIVADO por decisão do dono, sem nenhuma cobrança lá. Nunca rodar `fly deploy` (o fly.toml foi removido do repositório).
 - Qualquer coisa que gere custo novo (plano pago, serviço novo, upgrade).
 - Apagar branches, arquivos em massa ou histórico do git (nada de force-push na `main`).
 
 ## Regras do repositório
 - Branch por thread a partir da `main`; nome `claude/<area>-<resumo>`; um PR por thread, título em português. A regra do CLAUDE.md de "não usar worktrees" vale para a máquina local; nas threads da nuvem, branch própria é o padrão.
 - Não criar pastas novas sem necessidade real (regra do dono). Docs em `docs/`, marca em `marketing/`.
+- O repositório mostra só o estado atual do sistema (regra do dono, 2026-10-25): README e `docs/` descrevem o que existe hoje e o destino já decidido. Auditorias, relatórios de thread, passo a passos pontuais, planos superados e prompts antigos NÃO entram no repositório: vão para os arquivos do Projeto (`/mnt/project-files/`) ou para o corpo do PR. Ao mudar stack, comportamento ou comando, atualize o doc correspondente no mesmo PR e apague o que ficou obsoleto.
 - Todo texto visível ao usuário em português do Brasil, usando os rótulos de `packages/domain`.
 - Saldo de estoque só pelo ledger `StockMovement`; `organizationId` sempre da sessão; valores monetários em `Decimal`; transições de OS validadas no servidor; auditoria das operações sensíveis no servidor.
 - Banco de produção é Neon (plano gratuito, limite de transferência). Não rodar consultas pesadas ou varreduras contra produção; usar banco local/de teste.

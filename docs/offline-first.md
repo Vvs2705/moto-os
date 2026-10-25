@@ -6,7 +6,7 @@ A oficina não pode parar se a internet cair. Toda ação do usuário no desktop
 AÇÃO → SALVA NO SQLITE LOCAL (concluída) → ENTRA NA OUTBOX → COM INTERNET → SINCRONIZA
 ```
 
-O banco local (`%APPDATA%/br.com.caiomotos.desktop/oficina.db`) é a fonte persistente real, não cache.
+O banco local (`%APPDATA%/br.com.motoos.desktop/oficina.db`) é a fonte persistente real, não cache.
 
 ## O que funciona 100% offline
 
