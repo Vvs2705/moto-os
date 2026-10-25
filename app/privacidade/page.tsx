@@ -38,10 +38,12 @@ export default function Privacidade() {
             <tr><td><strong>Oficina:</strong> nome, CNPJ (opcional), endereço, telefone, WhatsApp, logo</td><td>Identificar a oficina nos documentos e no portal público</td><td>Execução de contrato</td></tr>
             <tr><td><strong>Cobrança:</strong> e-mail do pagador, plano, situação e histórico de pagamentos (o cartão fica só no Mercado Pago)</td><td>Cobrar a assinatura e emitir comprovantes</td><td>Execução de contrato e obrigação legal (fiscal)</td></tr>
             <tr><td><strong>Clientes da oficina:</strong> nome, CPF, telefone, e-mail, endereço, motos (placa, chassi), ordens de serviço, fotos das OS</td><td>A oficina gerir seu atendimento; o cliente acompanhar a OS pelo portal</td><td>Definida pela oficina (em geral execução de contrato entre ela e o cliente); portal público só com o link/CPF fornecidos pelo próprio cliente</td></tr>
+            <tr><td><strong>Cupom de volta:</strong> uma impressão digital (HMAC-SHA256 com chave secreta) do CPF ou CNPJ informado ao usar o cupom. O número em si não é guardado, e sem a chave, que fica fora do banco, não dá para saber de quem é</td><td>Impedir que o mesmo documento use o cupom de primeira assinatura mais de uma vez, inclusive com outra conta</td><td>Legítimo interesse (prevenção a fraude)</td></tr>
+            <tr><td><strong>Avisos e ofertas por e-mail:</strong> nome e e-mail do responsável pela conta</td><td>Avisar sobre o fim do teste e a exclusão dos dados, e oferecer o desconto de primeira assinatura do próprio Moto-OS</td><td>Execução de contrato (avisos) e legítimo interesse (ofertas, com saída por um link em todo e-mail de oferta)</td></tr>
             <tr><td><strong>Uso técnico:</strong> IP, data/hora de login e ações relevantes (trilha de auditoria), dispositivos do app desktop, log de sincronização</td><td>Segurança, prevenção de fraude, resolver problemas de sincronização</td><td>Legítimo interesse (segurança) e obrigação legal (Marco Civil)</td></tr>
           </tbody>
         </table>
-        <p>Não coletamos dados sensíveis (saúde, biometria, religião etc.) e não usamos os dados para publicidade nem os vendemos a ninguém.</p>
+        <p>Não coletamos dados sensíveis (saúde, biometria, religião etc.), não vendemos dados a ninguém e não os usamos para publicidade de terceiros. As únicas ofertas que mandamos são do próprio Moto-OS, para o responsável pela conta.</p>
 
         <h2 style={h2}>3. Com quem compartilhamos</h2>
         <p>Só com fornecedores necessários para o serviço funcionar, cada um recebendo apenas o que precisa:</p>
@@ -49,7 +51,7 @@ export default function Privacidade() {
           <li><strong>Vercel</strong> (hospedagem do sistema web) e <strong>Neon</strong> (banco de dados PostgreSQL), com servidores na região de São Paulo.</li>
           <li><strong>Vercel Blob</strong>: armazenamento das fotos das OS (privadas) e das logos das oficinas (públicas).</li>
           <li><strong>Mercado Pago</strong>: processamento do pagamento da assinatura. Os dados do cartão vão direto para eles.</li>
-          <li><strong>Resend</strong>: envio dos e-mails do sistema (confirmação de conta, avisos de assinatura).</li>
+          <li><strong>Resend</strong>: envio dos e-mails do sistema (confirmação de conta, avisos de assinatura e ofertas do Moto-OS).</li>
           <li><strong>WhatsApp</strong>: só quando a oficina clica em "Avisar no WhatsApp"; o recado abre no aparelho da oficina e é ela quem envia.</li>
         </ul>
         <p>Fora isso, compartilhamos dados apenas por ordem judicial ou obrigação legal, e avisamos a oficina quando a lei permitir.</p>
@@ -61,6 +63,7 @@ export default function Privacidade() {
         <ul>
           <li><strong>Enquanto a assinatura estiver ativa:</strong> tudo fica disponível para a oficina.</li>
           <li><strong>Após cancelamento ou fim do teste:</strong> os dados ficam guardados por <strong>{R.retentionDays} dias</strong> e podem ser exportados. Depois são anonimizados de forma irreversível, e o e-mail de quem só usava essa oficina fica livre para um novo cadastro, que começa do zero.</li>
+          <li><strong>Impressão digital do documento do cupom:</strong> 5 anos depois do uso, mesmo que a oficina já tenha sido anonimizada, para o cupom não ser usado de novo. Se o cupom foi reservado e não pago, sai em 30 dias.</li>
           <li><strong>Log de sincronização e auditoria técnica:</strong> {R.retentionDays} dias.</li>
           <li><strong>Registros fiscais da cobrança:</strong> pelo prazo que a lei exige (em geral 5 anos).</li>
           <li><strong>Backups:</strong> diários, guardados por até 30 dias e depois descartados.</li>

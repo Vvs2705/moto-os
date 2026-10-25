@@ -14,12 +14,15 @@ vi.mock("@/lib/db", () => ({ db: fake }));
 const deleteOrganizationMedia = vi.fn(async (_id: string) => 3);
 vi.mock("@/lib/media-storage", async (orig) => ({ ...(await orig<typeof import("@/lib/media-storage")>()), deleteOrganizationMedia: (id: string) => deleteOrganizationMedia(id) }));
 
+const enviarLembretesTeste = vi.fn(async (_agora: Date) => ({ enviados: 2, falhas: 0, pulados: 1 }));
+vi.mock("@/lib/lembretes", () => ({ enviarLembretesTeste: (agora: Date) => enviarLembretesTeste(agora) }));
+
 process.env.CRON_SECRET = "cron-teste";
 const { GET } = await import("./route");
 const run = (auth = "Bearer cron-teste") => GET(new Request("https://moto-os.test/api/cron/retencao", { headers: { authorization: auth } }));
 const find = (op: string) => calls.filter((c) => c.op === op);
 
-beforeEach(() => { calls = []; answers = {}; deleteOrganizationMedia.mockClear(); });
+beforeEach(() => { calls = []; answers = {}; deleteOrganizationMedia.mockClear(); enviarLembretesTeste.mockClear(); });
 
 describe("GET /api/cron/retencao", () => {
   it("sem o CRON_SECRET certo → 401 e nada no banco", async () => {
@@ -84,5 +87,25 @@ describe("GET /api/cron/retencao", () => {
     expect(find("organization.update")).toEqual([]);
     expect(find("customer.updateMany")).toEqual([]);
     err.mockRestore();
+  });
+
+  it("manda os e-mails do teste vencido e poda a guarda do cupom (5 anos usado, 30 dias reserva)", async () => {
+    const res = await (await run()).json();
+    expect(enviarLembretesTeste).toHaveBeenCalledOnce();
+    expect(res.emails).toEqual({ enviados: 2, falhas: 0, pulados: 1 });
+    const [usado, reserva] = find("couponRedemption.deleteMany")[0].arg.where.OR;
+    const anos = (Date.now() - usado.confirmedAt.lt.getTime()) / (365 * 86_400_000);
+    expect(Math.round(anos)).toBe(5);
+    expect(reserva.confirmedAt).toBeNull();
+    expect(Math.round((Date.now() - reserva.reservedAt.lt.getTime()) / 86_400_000)).toBe(30);
+  });
+
+  it("falha nos e-mails não derruba o cron (a anonimização já rodou)", async () => {
+    enviarLembretesTeste.mockRejectedValueOnce(new Error("banco fora"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const res = await run();
+    err.mockRestore();
+    expect(res.status).toBe(200);
+    expect((await res.json()).emails).toEqual({ erro: true });
   });
 });

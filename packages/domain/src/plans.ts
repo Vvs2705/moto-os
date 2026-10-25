@@ -76,7 +76,7 @@ export const SUBSCRIPTION_RULES = {
   offlineDays: 30, // app desktop segue sem confirmar a assinatura com o servidor
   retentionDays: 90, // dados guardados após cancelar; depois anonimizados
   priceLockMonths: 12, // aumento só para novos assinantes por 12 meses
-  termsVersion: "2026-09-04",
+  termsVersion: "2026-10-25",
 } as const;
 
 export const planLabel = (code: string): string => PLANS[code as PlanCode]?.name ?? code;

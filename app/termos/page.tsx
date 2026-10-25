@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { CUPOM_VOLTA } from "@/packages/domain/src/cupom";
 import { PLANS, SUBSCRIPTION_RULES, formatBRL, type PlanCode } from "@/packages/domain/src/plans";
 
 // Dono: confirmar o e-mail de suporte, a razão social/CNPJ e a comarca antes de publicar.
@@ -32,7 +33,7 @@ export default function Termos() {
         <p>Ao criar a conta você informa dados verdadeiros da oficina e do responsável e confirma o e-mail pelo link que enviamos. A senha é sua e intransferível; recomendamos ativar a verificação em duas etapas. O que for feito na sua conta é de sua responsabilidade. Você pode convidar sua equipe conforme o limite de usuários do plano.</p>
 
         <h2 style={h2}>3. Teste grátis</h2>
-        <p>Toda conta nova começa com <strong>{R.trialDays} dias de teste grátis, sem cartão</strong>, com tudo do plano {PLANS.OFICINA.name}. Ao fim do teste você escolhe um plano. Se não assinar, o sistema segue funcionando por {R.graceDays} dias e depois fica <strong>somente leitura</strong>: você continua vendo e exportando tudo, mas não edita. Nada é apagado.</p>
+        <p>Toda conta nova começa com <strong>{R.trialDays} dias de teste grátis, sem cartão</strong>, com tudo do plano {PLANS.OFICINA.name}. Ao fim do teste você escolhe um plano. Se não assinar, o sistema segue funcionando por {R.graceDays} dias e depois fica <strong>somente leitura</strong>: você continua vendo e exportando tudo, mas não edita. Se a oficina não assinar em até {R.retentionDays} dias depois do fim do teste, os dados são anonimizados (item 8). Avisamos por e-mail antes.</p>
 
         <h2 style={h2}>4. Planos e preços</h2>
         <table>
@@ -46,6 +47,7 @@ export default function Termos() {
           </tbody>
         </table>
         <p className="muted tiny">Valores em reais, já com impostos. O plano {PLANS.REDE.name} é fechado com o comercial conforme o número de unidades.</p>
+        <p><strong>Cupom de volta ({CUPOM_VOLTA.codigo}):</strong> quem não assinou durante o teste pode receber {CUPOM_VOLTA.percentual}% de desconto <strong>só na primeira mensalidade</strong> do plano mensal, a partir de {CUPOM_VOLTA.apartirDoDiaDepoisDoTeste} dias depois do fim do teste e enquanto os dados estiverem guardados. Da segunda mensalidade em diante vale o preço normal do plano. Não vale para o plano anual nem para o {PLANS.REDE.name}, não se soma a outro desconto e vale <strong>uma vez por CPF ou CNPJ</strong>, mesmo com outra conta ou outro e-mail. Para isso pedimos o documento na hora de usar o cupom e guardamos só uma impressão digital dele (Política de privacidade, item 2).</p>
 
         <h2 style={h2}>5. Cobrança</h2>
         <p>O pagamento é feito pelo <strong>Mercado Pago</strong> (Pix ou cartão, com renovação automática no plano mensal ou anual). Nós não guardamos os dados do seu cartão; quem processa é o Mercado Pago. A cobrança acontece no início de cada período. Se o pagamento falhar ou atrasar, você tem <strong>{R.graceDays} dias de tolerância</strong> com tudo funcionando e um aviso na tela; depois disso o sistema fica somente leitura até a regularização. Nada é apagado por atraso.</p>

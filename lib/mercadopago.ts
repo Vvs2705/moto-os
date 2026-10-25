@@ -26,16 +26,20 @@ const reais = (cents: number) => Math.round(cents) / 100;
 // ponytail: chave por dia evita preapproval duplicado no duplo clique e ainda permite reassinar amanhã.
 const chaveDoDia = (...parts: string[]) => [...parts, new Date().toISOString().slice(0, 10)].join(":");
 
-/** Assinatura mensal no cartão (preapproval). Devolve o link para o cliente autorizar. */
-export async function criarPreapproval(p: { orgId: string; plano: PlanCode; emailPagador: string; backUrl: string }): Promise<Checkout> {
+/**
+ * Assinatura mensal no cartão (preapproval). Devolve o link para o cliente autorizar. `valorCents` só para
+ * a primeira mensalidade com cupom: o webhook volta a assinatura ao preço cheio quando ela é paga.
+ */
+export async function criarPreapproval(p: { orgId: string; plano: PlanCode; emailPagador: string; backUrl: string; valorCents?: number }): Promise<Checkout> {
+  const valor = p.valorCents ?? PLANS[p.plano].monthlyCents;
   const r = await mp<Checkout>("/preapproval", {
     method: "POST",
-    idempotencyKey: chaveDoDia(p.orgId, "preapproval", p.plano),
+    idempotencyKey: chaveDoDia(p.orgId, "preapproval", p.plano, String(valor)),
     body: JSON.stringify({
       reason: `Moto-OS ${planLabel(p.plano)} (mensal)`,
       external_reference: p.orgId,
       payer_email: p.emailPagador,
-      auto_recurring: { frequency: 1, frequency_type: "months", transaction_amount: reais(PLANS[p.plano].monthlyCents), currency_id: "BRL" },
+      auto_recurring: { frequency: 1, frequency_type: "months", transaction_amount: reais(valor), currency_id: "BRL" },
       back_url: p.backUrl,
       status: "pending",
     }),
@@ -63,11 +67,19 @@ export async function criarPreferenceAnual(p: { orgId: string; plano: PlanCode; 
   return { id: String(r.id), init_point: r.init_point };
 }
 
-export type MpPagamento = { id: number | string; status: string; transaction_amount: number; currency_id?: string | null; external_reference?: string | null; date_approved?: string | null; date_created?: string; metadata?: Record<string, unknown> };
+export type MpPagamento = {
+  id: number | string; status: string; transaction_amount: number; currency_id?: string | null; external_reference?: string | null; date_approved?: string | null; date_created?: string; metadata?: Record<string, unknown>;
+  payer?: { identification?: { type?: string | null; number?: string | null } | null } | null;
+  /** Cobrança de assinatura: o MP informa de qual preapproval ela veio. */
+  point_of_interaction?: { type?: string | null; transaction_data?: { subscription_id?: string | null } | null } | null;
+};
 export type MpPreapproval = { id: string; status: string; external_reference?: string | null; payer_email?: string; next_payment_date?: string | null };
 
 export const obterPagamento = (id: string) => mp<MpPagamento>(`/v1/payments/${encodeURIComponent(id)}`);
 export const obterPreapproval = (id: string) => mp<MpPreapproval>(`/preapproval/${encodeURIComponent(id)}`);
+/** Troca o valor das próximas cobranças da assinatura (PUT /preapproval/{id}, auto_recurring.transaction_amount). */
+export const atualizarValorPreapproval = (id: string, cents: number) =>
+  mp<MpPreapproval>(`/preapproval/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ auto_recurring: { transaction_amount: reais(cents), currency_id: "BRL" } }) });
 export const cancelarPreapproval = (id: string) => mp<MpPreapproval>(`/preapproval/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ status: "cancelled" }) });
 
 /** Qual plano/ciclo corresponde ao valor efetivamente pago (o valor vem do MP, não do cliente). */

@@ -25,6 +25,22 @@ nunca bloqueia.
   responde 503; sem `MERCADO_PAGO_WEBHOOK_SECRET` todo webhook é recusado (401).
 - A configuração real no painel do MP (credenciais, URL do webhook, preços) depende do dono.
 
+## Cupom de volta (VOLTA30)
+
+`packages/domain/src/cupom.ts` (regra) e `lib/cupom.ts` (banco). 30% só na **primeira mensalidade** (o anual
+fica de fora), uma vez por CPF/CNPJ, para teste vencido há 3 dias ou mais sem pagamento aprovado. O dono
+informa o documento na tela de assinatura. Ele **nunca é gravado**: só o HMAC-SHA256 com `COUPON_HMAC_KEY`
+vai para `CouponRedemption`, tabela sem FK que sobrevive à anonimização. Assim, o mesmo documento não ganha o
+cupom de novo com outra conta. Guarda de 5 anos, podada pelo cron. Sem a chave o cupom fica desligado, e
+trocar a chave zera a proteção. A reserva guarda a assinatura do MP criada com o desconto, e o webhook só
+aceita o valor com desconto se o pagamento vier dela (`point_of_interaction.transaction_data.subscription_id`
+ou, na falta, a assinatura atual da oficina) e ela ainda não tiver voltado ao preço cheio. Com o pagamento
+aprovado, volta a assinatura ao preço cheio (`PUT /preapproval`), marca o cupom como usado e marca também o
+documento do titular do pagamento informado pelo MP. Se o MP recusar a troca, o acesso é liberado mesmo
+assim, a falha é auditada (`billing.cupom.falha_preco_cheio`) e o cron tenta de novo todo dia
+(`restaurarPrecoCheio`). Tentativas de cupom: 5 por hora por oficina, e a mesma mensagem para "já usado" e
+"em uso", para não revelar quem já foi cliente.
+
 ## Retenção diária (LGPD)
 
 `GET /api/cron/retencao`, protegido por `CRON_SECRET` (`Authorization: Bearer`). Hoje agendado pelo cron
@@ -39,8 +55,15 @@ ele.
 `lib/email.ts`, chamada direta à API do Resend. Variáveis: `RESEND_API_KEY` (vazia = não envia; em dev o
 conteúdo sai no console), `RESEND_FROM` (domínio verificado no Resend) e `APP_URL` (origem dos links).
 E-mails: confirmação de cadastro (token de uso único, só o sha256 fica no banco, validade de 48 h), boas-
-vindas com a versão dos termos aceita e o template de aviso de vencimento. Falha de envio nunca derruba o
+vindas com a versão dos termos aceita, e os e-mails do teste vencido. Falha de envio nunca derruba o
 fluxo: vai para a auditoria como `email.falha`.
+
+E-mails do teste vencido (`lib/lembretes.ts`, chamados pelo cron diário): um por janela, contando do fim do
+teste. No dia −2 vai o aviso de fim do teste. No dia +3 vai o cupom (oferta). Nos dias +83 e +89 vão os avisos
+de anonimização. `OrganizationEmail` (único por oficina+tipo) evita repetição. Só vão para dono ativo com
+e-mail confirmado, com teto de 80 por execução. O aviso de anonimização só sai para quem o cron vai mesmo
+anonimizar. Oferta leva link de descadastro assinado (`/descadastrar`, grava
+`Organization.marketingOptOutAt`) e cabeçalho `List-Unsubscribe`.
 
 ## WhatsApp
 

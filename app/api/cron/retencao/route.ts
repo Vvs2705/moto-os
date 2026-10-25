@@ -1,11 +1,15 @@
 // Cron diário (vercel.json). Protegido por CRON_SECRET: a Vercel manda "Authorization: Bearer <CRON_SECRET>".
 // (a) Organizações canceladas com purgeAfter vencido, ou teste vencido há 90 dias → ANONIMIZA dados pessoais (LGPD, lib/lgpd.ts). OS,
 //     estoque e financeiro ficam: é o histórico contábil da oficina. (b) Apaga SyncEvent velho SÓ de organização encerrada.
+// (c) E-mails do teste vencido (lib/lembretes.ts) e poda da guarda do cupom de volta.
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { anonimizarOrganizacao } from "@/lib/lgpd";
 import { deleteOrganizationMedia } from "@/lib/media-storage";
+import { enviarLembretesTeste, type ResultadoLembretes } from "@/lib/lembretes";
+import { restaurarPrecoCheio } from "@/lib/cupom";
 import { SUBSCRIPTION_RULES } from "@/packages/domain/src/plans";
+import { CUPOM_VOLTA } from "@/packages/domain/src/cupom";
 
 export const dynamic = "force-dynamic";
 const DAY = 86_400_000;
@@ -56,5 +60,20 @@ export async function GET(request: Request) {
     },
   });
 
-  return Response.json({ ok: true, organizacoesAnonimizadas: orgs.length, arquivosApagados: arquivos, clientesAnonimizados: clientes, usuariosAnonimizados: usuarios, syncEventsApagados: sync.count, assinaturasEncerradas: viradas.count, limitesPodados: limites.count });
+  // Guarda do HMAC do cupom (privacidade): usado → 5 anos do uso; reserva que nunca virou pagamento → 30 dias.
+  const cupons = await db.couponRedemption.deleteMany({
+    where: { OR: [
+      { confirmedAt: { lt: new Date(now.getTime() - CUPOM_VOLTA.retencaoAnos * 365 * DAY) } },
+      { confirmedAt: null, reservedAt: { lt: new Date(now.getTime() - 30 * DAY) } },
+    ] },
+  });
+  // Por último e isolado: falha no MP ou no envio de e-mail não pode impedir a anonimização acima.
+  let precoCheio: Awaited<ReturnType<typeof restaurarPrecoCheio>> | { erro: true } = { erro: true };
+  try { precoCheio = await restaurarPrecoCheio(); }
+  catch (err) { console.error("retenção: falha ao voltar cupons ao preço cheio", err instanceof Error ? err.message : err); }
+  let emails: ResultadoLembretes | { erro: true } = { erro: true };
+  try { emails = await enviarLembretesTeste(now); }
+  catch (err) { console.error("retenção: falha nos e-mails do teste vencido", err instanceof Error ? err.message : err); }
+
+  return Response.json({ ok: true, cuponsPodados: cupons.count, precoCheio, emails, organizacoesAnonimizadas: orgs.length, arquivosApagados: arquivos, clientesAnonimizados: clientes, usuariosAnonimizados: usuarios, syncEventsApagados: sync.count, assinaturasEncerradas: viradas.count, limitesPodados: limites.count });
 }

@@ -115,10 +115,13 @@ model Organization {
   termsAcceptedAt      DateTime?
   termsAcceptedByUserId String?
   policiesEmailSentAt  DateTime?
+  // Saiu dos e-mails de oferta (link do rodapé). Avisos de cobrança e de exclusão continuam.
+  marketingOptOutAt    DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   memberships     OrganizationUser[]
   billingEvents   BillingEvent[]
+  lifecycleEmails OrganizationEmail[]
   customers       Customer[]
   vehicles        Vehicle[]
   products        Product[]
@@ -579,6 +582,34 @@ model BillingEvent {
   receivedAt     DateTime @default(now())
 
   @@index([organizationId, receivedAt])
+}
+
+/// E-mail do ciclo de vida já mandado (um por tipo por oficina, ver packages/domain/src/cupom.ts): o cron não repete.
+model OrganizationEmail {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  kind           String
+  sentAt         DateTime     @default(now())
+
+  @@unique([organizationId, kind])
+}
+
+/// Cupom de volta reservado no checkout ou já usado. Guarda SÓ o HMAC-SHA256 do CPF/CNPJ (chave fora do banco,
+/// COUPON_HMAC_KEY): sem a chave não dá para saber de quem é. Sem FK de propósito: sobrevive à anonimização da
+/// oficina para o mesmo documento não ganhar o cupom de novo com outro e-mail. Guarda de 5 anos (privacidade).
+model CouponRedemption {
+  documentHash   String    @id
+  code           String
+  organizationId String
+  // Assinatura do MP criada com o desconto: só pagamento dela vale como mensalidade com cupom.
+  preapprovalId  String?
+  reservedAt     DateTime  @default(now())
+  confirmedAt    DateTime?
+  // A assinatura voltou ao preço cheio (PUT no MP). Nulo depois de pago = o cron tenta de novo.
+  fullPriceAt    DateTime?
+
+  @@index([organizationId])
 }
 
 /// Limite compartilhado entre instâncias (Vercel não compartilha memória): chave livre (ip, cpf-hash, e-mail).
