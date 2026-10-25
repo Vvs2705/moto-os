@@ -20,7 +20,7 @@ const REGRAS = [
   `Venceu? Você tem ${SUBSCRIPTION_RULES.graceDays} dias de tolerância com tudo funcionando e um aviso na tela.`,
   "Depois da tolerância o sistema fica somente leitura: nada é apagado, você continua vendo e exportando tudo.",
   `O app da oficina segue funcionando sem internet por até ${SUBSCRIPTION_RULES.offlineDays} dias sem confirmar a assinatura.`,
-  `Cancelou? Seus dados ficam guardados por ${SUBSCRIPTION_RULES.retentionDays} dias; depois os dados pessoais são removidos.`,
+  `Cancelou, ou o teste acabou sem assinatura? Seus dados ficam guardados por ${SUBSCRIPTION_RULES.retentionDays} dias; depois os dados pessoais são removidos.`,
   `Preço travado por ${SUBSCRIPTION_RULES.priceLockMonths} meses: reajuste só vale para novos assinantes.`,
   "Cancelamento a qualquer momento, sem multa, direto nesta tela.",
 ];

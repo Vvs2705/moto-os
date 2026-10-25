@@ -1,18 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const find = vi.fn(), create = vi.fn(), update = vi.fn(), deleteMany = vi.fn(), orgFind = vi.fn();
+const find = vi.fn(), create = vi.fn(), update = vi.fn(), deleteMany = vi.fn(), orgFind = vi.fn(), findMany = vi.fn(), putValor = vi.fn();
 const fake = {
-  couponRedemption: { findUnique: (...a: unknown[]) => find(...a), create: (...a: unknown[]) => create(...a), update: (...a: unknown[]) => update(...a), deleteMany: (...a: unknown[]) => deleteMany(...a) },
+  couponRedemption: { findUnique: (...a: unknown[]) => find(...a), create: (...a: unknown[]) => create(...a), update: (...a: unknown[]) => update(...a), deleteMany: (...a: unknown[]) => deleteMany(...a), findMany: (...a: unknown[]) => findMany(...a) },
   organization: { findUnique: (...a: unknown[]) => orgFind(...a) },
   $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(fake),
 };
 vi.mock("@/lib/db", () => ({ db: fake }));
+const hitRateLimit = vi.fn(async () => true);
+vi.mock("./mercadopago", () => ({ mpConfigurado: () => true, atualizarValorPreapproval: (id: string, c: number) => putValor(id, c) }));
+vi.mock("./rate-limit-db", () => ({ hitRateLimit: () => hitRateLimit() }));
 process.env.COUPON_HMAC_KEY = "chave-de-teste-com-mais-de-32-caracteres!!";
-const { descadastroValido, hashDocumento, linkDescadastro, oficinaElegivelAoCupom, reservarCupom } = await import("./cupom");
+const { descadastroValido, hashDocumento, linkDescadastro, oficinaElegivelAoCupom, reservarCupom, restaurarPrecoCheio } = await import("./cupom");
 
 const DAY = 86_400_000;
 const agora = new Date("2026-10-25T12:00:00Z");
-beforeEach(() => { for (const m of [find, create, update, deleteMany, orgFind]) m.mockReset(); });
+beforeEach(() => { for (const m of [find, create, update, deleteMany, orgFind, findMany, putValor]) m.mockReset(); });
 
 describe("impressão digital do documento", () => {
   it("é HMAC com chave: mesma entrada com ou sem pontuação, chave diferente muda tudo, nunca contém o número", () => {
@@ -30,6 +33,12 @@ describe("reservarCupom", () => {
     expect(find).not.toHaveBeenCalled();
   });
 
+  it("muitas tentativas na mesma oficina: bloqueia antes de consultar o banco", async () => {
+    hitRateLimit.mockResolvedValueOnce(false);
+    await expect(reservarCupom("org-1", "529.982.247-25", agora)).rejects.toThrow("Muitas tentativas");
+    expect(find).not.toHaveBeenCalled();
+  });
+
   it("documento novo: cria a reserva só com o hash (o número não vai para o banco)", async () => {
     find.mockResolvedValue(null);
     await reservarCupom("org-1", "529.982.247-25", agora);
@@ -40,14 +49,14 @@ describe("reservarCupom", () => {
 
   it("documento que já usou o cupom é recusado, mesmo vindo de outra conta (oficina anonimizada)", async () => {
     find.mockResolvedValue({ organizationId: "org-antiga", confirmedAt: new Date(), reservedAt: new Date() });
-    await expect(reservarCupom("org-nova", "52998224725", agora)).rejects.toThrow("já usou o cupom");
+    await expect(reservarCupom("org-nova", "52998224725", agora)).rejects.toThrow("não está disponível para este CPF/CNPJ");
     expect(create).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
   });
 
   it("reserva de outra conta há menos de 1 dia bloqueia; mais velha é assumida pela conta nova", async () => {
     find.mockResolvedValue({ organizationId: "org-2", confirmedAt: null, reservedAt: new Date(agora.getTime() - 3_600_000) });
-    await expect(reservarCupom("org-1", "52998224725", agora)).rejects.toThrow("em uso em outra conta");
+    await expect(reservarCupom("org-1", "52998224725", agora)).rejects.toThrow("não está disponível para este CPF/CNPJ");
 
     find.mockResolvedValue({ organizationId: "org-2", confirmedAt: null, reservedAt: new Date(agora.getTime() - 2 * DAY) });
     await reservarCupom("org-1", "52998224725", agora);
@@ -76,5 +85,19 @@ describe("link de descadastro", () => {
     expect(descadastroValido("org-2", t)).toBe(false);
     expect(descadastroValido("org-1", t.slice(0, -1) + (t.endsWith("A") ? "B" : "A"))).toBe(false);
     expect(descadastroValido("org-1", "curto")).toBe(false);
+  });
+});
+
+describe("restaurarPrecoCheio (cron)", () => {
+  it("tenta de novo o preço cheio dos cupons pagos; sucesso marca, falha fica para amanhã", async () => {
+    findMany.mockResolvedValue([{ documentHash: "h1", organizationId: "org-1", preapprovalId: "pre-1" }, { documentHash: "h2", organizationId: "org-2", preapprovalId: "pre-2" }]);
+    orgFind.mockResolvedValue({ plan: "OFICINA" });
+    putValor.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("400"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await restaurarPrecoCheio()).toEqual({ restaurados: 1, falhas: 1 });
+    err.mockRestore();
+    expect(putValor).toHaveBeenCalledWith("pre-1", 14900);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0]).toMatchObject({ where: { documentHash: "h1" }, data: { fullPriceAt: expect.any(Date) } });
   });
 });

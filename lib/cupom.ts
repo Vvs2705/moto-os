@@ -5,12 +5,17 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { userError } from "@/packages/domain/src";
 import { CUPOM_VOLTA, normalizarDocumento, tipoDocumento } from "@/packages/domain/src/cupom";
+import { PLANS, type PlanCode } from "@/packages/domain/src/plans";
 import { db } from "./db";
+import { atualizarValorPreapproval, mpConfigurado } from "./mercadopago";
+import { hitRateLimit } from "./rate-limit-db";
 import { loadSessionSecret } from "./session-secret";
 
 const DAY = 86_400_000;
 /** Reserva de outra oficina com o mesmo documento bloqueia por este tempo (checkout aberto em paralelo). */
 const RESERVA_MS = DAY;
+/** Mesma mensagem para "já usou" e "em uso em outra conta": não revela se um CPF já foi cliente. */
+const INDISPONIVEL = "O cupom não está disponível para este CPF/CNPJ.";
 
 const chave = () => {
   const k = process.env.COUPON_HMAC_KEY;
@@ -40,23 +45,64 @@ export async function oficinaElegivelAoCupom(organizationId: string, agora = new
  */
 export async function reservarCupom(organizationId: string, documento: string, agora = new Date()): Promise<void> {
   if (!tipoDocumento(documento)) throw userError("Informe um CPF ou CNPJ válido para usar o cupom.");
+  if (!(await hitRateLimit(`cupom:${organizationId}`, 5, 3600))) throw userError("Muitas tentativas com o cupom. Tente de novo em uma hora.");
   const documentHash = hashDocumento(documento);
   try {
     await db.$transaction(async (tx) => {
       const atual = await tx.couponRedemption.findUnique({ where: { documentHash } });
-      if (atual?.confirmedAt) throw userError("Este CPF/CNPJ já usou o cupom de primeira assinatura.");
-      if (atual && atual.organizationId !== organizationId && agora.getTime() - atual.reservedAt.getTime() < RESERVA_MS) {
-        throw userError("Este CPF/CNPJ está com um cupom em uso em outra conta. Tente de novo amanhã.");
-      }
+      if (atual?.confirmedAt) throw userError(INDISPONIVEL);
+      if (atual && atual.organizationId !== organizationId && agora.getTime() - atual.reservedAt.getTime() < RESERVA_MS) throw userError(INDISPONIVEL);
       await tx.couponRedemption.deleteMany({ where: { organizationId, confirmedAt: null, documentHash: { not: documentHash } } });
-      if (atual) await tx.couponRedemption.update({ where: { documentHash }, data: { organizationId, reservedAt: agora, code: CUPOM_VOLTA.codigo } });
+      if (atual) await tx.couponRedemption.update({ where: { documentHash }, data: { organizationId, reservedAt: agora, code: CUPOM_VOLTA.codigo, preapprovalId: null } });
       else await tx.couponRedemption.create({ data: { documentHash, organizationId, code: CUPOM_VOLTA.codigo, reservedAt: agora } });
     });
   } catch (err) {
     // Duas contas criando a mesma reserva ao mesmo tempo: a segunda perde.
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw userError("Este CPF/CNPJ está com um cupom em uso em outra conta. Tente de novo amanhã.");
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw userError(INDISPONIVEL);
     throw err;
   }
+}
+
+/** Liga a reserva da oficina à assinatura com desconto recém-criada no MP (só pagamento dela vale o cupom). */
+export const vincularAssinaturaAoCupom = (organizationId: string, preapprovalId: string | null) =>
+  db.couponRedemption.updateMany({ where: { organizationId, confirmedAt: null }, data: { preapprovalId } });
+
+/**
+ * O titular do cartão também gasta o cupom: o documento que o MP informa no pagamento vira uma reserva já
+ * usada. Quem trocou o CPF digitado por um gerado não consegue repetir com o mesmo cartão/titular.
+ */
+export async function registrarPagadorDoCupom(organizationId: string, documentoPagador: string | null | undefined, usadoEm: Date) {
+  if (!documentoPagador || !chave() || !tipoDocumento(documentoPagador)) return;
+  const documentHash = hashDocumento(documentoPagador);
+  await db.couponRedemption.upsert({
+    where: { documentHash },
+    create: { documentHash, organizationId, code: CUPOM_VOLTA.codigo, reservedAt: usadoEm, confirmedAt: usadoEm, fullPriceAt: usadoEm },
+    update: {},
+  });
+}
+
+/**
+ * Cron diário: cupom já pago cuja assinatura não voltou ao preço cheio (o MP recusou no webhook). Tenta de
+ * novo todo dia; enquanto isso, a próxima cobrança com desconto ainda libera o acesso (o webhook aceita).
+ */
+export async function restaurarPrecoCheio(): Promise<{ restaurados: number; falhas: number }> {
+  const r = { restaurados: 0, falhas: 0 };
+  if (!mpConfigurado()) return r;
+  const pendentes = await db.couponRedemption.findMany({ where: { confirmedAt: { not: null }, fullPriceAt: null, preapprovalId: { not: null } }, take: 50 });
+  for (const c of pendentes) {
+    const org = await db.organization.findUnique({ where: { id: c.organizationId }, select: { plan: true } });
+    const plano = org && PLANS[org.plan as PlanCode];
+    if (!plano || plano.contactSales) continue;
+    try {
+      await atualizarValorPreapproval(c.preapprovalId!, plano.monthlyCents);
+      await db.couponRedemption.update({ where: { documentHash: c.documentHash }, data: { fullPriceAt: new Date() } });
+      r.restaurados += 1;
+    } catch (err) {
+      r.falhas += 1;
+      console.error("cupom: falha ao voltar ao preço cheio; tenta amanhã", c.organizationId, err instanceof Error ? err.message : err);
+    }
+  }
+  return r;
 }
 
 // ---------------------------------------------------------------- descadastro dos e-mails de oferta

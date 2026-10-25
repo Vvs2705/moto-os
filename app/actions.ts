@@ -8,10 +8,11 @@ import { db } from "@/lib/db";
 import { assertWritable } from "@/lib/billing";
 import { createSession, destroySession, requireSession, assertPermission, createPendingTwoFactor, getPendingTwoFactor, destroyPendingTwoFactor, checkPassword, verifySecondFactor, clientIp } from "@/lib/session";
 import { audit } from "@/lib/audit";
-import { consumingWorkOrderStatuses, lockProducts, stockBalance } from "@/lib/stock-guard";
-import { parseBRNumber, passwordRejectionReason, statusLabel, userError } from "@/packages/domain/src";
+import { consumingWorkOrderStatuses } from "@/lib/stock-guard";
+import { applyWebEvents, toCents, toThousandths, type WebEvent } from "@/lib/sync/web-events";
+import { parseBRNumber, passwordRejectionReason, paymentMethodLabels, statusLabel, UserError, userError } from "@/packages/domain/src";
 import { canTransition } from "@/lib/workflow";
-import { AccountType, CashMovementType, ItemType, QuoteStatus, StockMovementType, WorkOrderStatus, Role, Prisma } from "@prisma/client";
+import { AccountType, CashMovementType, ItemType, QuoteStatus, WorkOrderStatus, Role } from "@prisma/client";
 import { z } from "zod";
 
 const text = (v: FormDataEntryValue | null) => String(v ?? "").trim();
@@ -74,41 +75,46 @@ export async function verifyTwoFactorAction(formData: FormData) {
 }
 export async function logoutAction() { await destroySession(); redirect("/login"); }
 
+// Escritas operacionais passam pelo sync (lib/sync/web-events.ts): mesmo payload e mesmo handler do app da
+// oficina, gravadas como SyncEvent para os PCs receberem pelo pull. A auditoria sai do applySyncEvent.
 export async function createCustomer(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"customers");
   const name=text(formData.get("name")); if(!name) throw userError("Nome obrigatório.");
-  const row=await db.customer.create({data:{organizationId:s.organizationId,name,document:optional(formData.get("document")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),email:optional(formData.get("email")),city:optional(formData.get("city")),notes:optional(formData.get("notes")),marketingConsent:formData.get("marketingConsent")==="on"}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"customer.create",entity:"Customer",entityId:row.id,after:{name:row.name}}).catch(()=>undefined);
+  const id=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"CustomerCreated",entityType:"Customer",entityId:id,operation:"CREATE",payload:{id,name,document:optional(formData.get("document")),phone:optional(formData.get("phone")),whatsapp:optional(formData.get("whatsapp")),email:optional(formData.get("email")),city:optional(formData.get("city")),notes:optional(formData.get("notes")),marketingConsent:formData.get("marketingConsent")==="on"}}]);
   revalidatePath("/customers");
 }
 export async function createVehicle(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"vehicles");
   const data={customerId:text(formData.get("customerId")),brand:text(formData.get("brand")),model:text(formData.get("model")),plate:optional(formData.get("plate"))?.toUpperCase(),modelYear:int(formData.get("modelYear"))||undefined,currentKm:int(formData.get("currentKm")),color:optional(formData.get("color")),displacementCc:int(formData.get("displacementCc"))||undefined,notes:optional(formData.get("notes"))};
-  const owner=await db.customer.findFirst({where:{id:data.customerId,organizationId:s.organizationId}}); if(!owner) throw userError("Cliente inválido.");
-  const row=await db.vehicle.create({data:{organizationId:s.organizationId,...data}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"vehicle.create",entity:"Vehicle",entityId:row.id,after:{plate:row.plate,model:row.model}}).catch(()=>undefined);
+  if(!data.brand||!data.model) throw userError("Marca e modelo são obrigatórios.");
+  if(data.currentKm<0) throw userError("Quilometragem inválida.");
+  if((data.displacementCc??1)<=0||(data.modelYear??1900)<1900) throw userError("Cilindrada ou ano inválido.");
+  const id=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"VehicleCreated",entityType:"Vehicle",entityId:id,operation:"CREATE",payload:{id,...data}}]);
   revalidatePath("/vehicles");
 }
 export async function createProduct(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"inventory");
-  const schema=z.object({sku:z.string().min(1),name:z.string().min(1),cost:z.number().nonnegative(),price:z.number().nonnegative()});
-  const v=schema.parse({sku:text(formData.get("sku")),name:text(formData.get("name")),cost:num(formData.get("cost")),price:num(formData.get("price"))});
-  const row=await db.product.create({data:{organizationId:s.organizationId,...v,barcode:optional(formData.get("barcode")),category:optional(formData.get("category")),minStock:num(formData.get("minStock"))}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"product.create",entity:"Product",entityId:row.id,after:{sku:row.sku,name:row.name}}).catch(()=>undefined);
+  const schema=z.object({sku:z.string().min(1),name:z.string().min(1),cost:z.number().nonnegative(),price:z.number().nonnegative(),minStock:z.number().nonnegative()});
+  const v=schema.safeParse({sku:text(formData.get("sku")),name:text(formData.get("name")),cost:num(formData.get("cost")),price:num(formData.get("price")),minStock:num(formData.get("minStock"))});
+  if(!v.success) throw userError("Preencha código, nome, custo e preço (sem valores negativos).");
+  const id=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"ProductCreated",entityType:"Product",entityId:id,operation:"CREATE",payload:{id,sku:v.data.sku,name:v.data.name,costCents:toCents(v.data.cost),priceCents:toCents(v.data.price),barcode:optional(formData.get("barcode")),category:optional(formData.get("category")),minStockThousandths:toThousandths(v.data.minStock)}}]);
   revalidatePath("/inventory");
 }
 export async function addStock(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"inventory");
   const productId=text(formData.get("productId")), quantity=num(formData.get("quantity")), unitCost=num(formData.get("unitCost"));
   if(quantity===0) throw userError("Quantidade inválida.");
+  if(unitCost<0) throw userError("Custo inválido.");
   const product=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}}); if(!product) throw userError("Produto inválido.");
-  await db.$transaction(async tx=>{
-    // ajuste negativo é saída: mesma guarda da baixa na OS (lock por produto + saldo do ledger)
-    if(quantity<0){ await lockProducts(tx,s.organizationId,[productId]); if(await stockBalance(tx,s.organizationId,productId)< -quantity) throw userError("Estoque insuficiente para essa saída."); }
-    await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,type:quantity>0?StockMovementType.PURCHASE:StockMovementType.ADJUSTMENT,quantity,unitCost:unitCost||product.cost,reference:optional(formData.get("reference")),userId:s.userId}});
-    if(unitCost>0) await tx.product.update({where:{id:productId},data:{cost:unitCost}});
-  });
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"stock.movement",entity:"Product",entityId:productId,after:{quantity,unitCost}}).catch(()=>undefined);
+  // ajuste negativo é saída: o handler trava o produto e confere o saldo do ledger (mesma guarda da baixa na OS)
+  const id=crypto.randomUUID();
+  const events:WebEvent[]=[{eventType:"StockMovementCreated",entityType:"StockMovement",entityId:id,operation:"CREATE",payload:{id,productId,type:quantity>0?"PURCHASE":"ADJUSTMENT",quantityThousandths:toThousandths(quantity),unitCostCents:toCents(unitCost||product.cost),reference:optional(formData.get("reference"))}}];
+  // custo novo vale para o produto em todos os PCs: vai como alteração versionada do produto
+  if(unitCost>0&&toCents(unitCost)!==toCents(product.cost)) events.push({eventType:"ProductUpdated",entityType:"Product",entityId:productId,operation:"UPDATE",payload:{baseVersion:product.syncVersion,resultVersion:product.syncVersion+1,patch:{costCents:toCents(unitCost)}}});
+  await applyWebEvents(s,events);
   revalidatePath("/inventory");
 }
 async function nextNumber(orgId:string, kind:"quote"|"order") {
@@ -123,63 +129,49 @@ export async function createQuote(formData: FormData) {
   const vehicle=await db.vehicle.findFirst({where:{id:vehicleId,customerId,organizationId:s.organizationId}});
   if(!customer||!vehicle) throw userError("Cliente/moto inválido.");
   const types=formData.getAll("itemType").map(String), descriptions=formData.getAll("description").map(String), qtys=formData.getAll("quantity").map(x=>num(x)), prices=formData.getAll("unitPrice").map(x=>num(x)), productIds=formData.getAll("productId").map(String);
-  const items=descriptions.map((description,i)=>({type:(types[i]||"SERVICE") as ItemType,description:description.trim(),quantity:qtys[i]||1,unitPrice:prices[i]||0,productId:productIds[i]||undefined})).filter(x=>x.description);
+  const items=descriptions.map((description,i)=>({type:(types[i]||"SERVICE") as ItemType,description:description.trim(),quantityThousandths:toThousandths(qtys[i]||1),unitPriceCents:toCents(prices[i]||0),discountCents:0,productId:productIds[i]||undefined})).filter(x=>x.description);
   if(!items.length) throw userError("Inclua ao menos um item.");
-  let total=0;
-  for (const item of items) total += item.quantity*item.unitPrice;
+  if(items.some(i=>i.quantityThousandths<=0||i.unitPriceCents<0)) throw userError("Quantidade e preço dos itens não podem ser negativos.");
+  // mesma conta do desktop (milésimos × centavos, arredondado em centavos): o total vira o valor do recebível
+  const totalCents=items.reduce((acc,i)=>acc+Math.round(i.quantityThousandths*i.unitPriceCents/1000),0);
   const org=await db.organization.findUniqueOrThrow({where:{id:s.organizationId}});
-  const validUntil=new Date(Date.now()+org.quoteValidityDays*86400000);
-  const number=await nextNumber(s.organizationId,"quote");
-  const row=await db.$transaction(async tx=>{
-    const q=await tx.quote.create({data:{organizationId:s.organizationId,customerId,vehicleId,number,validUntil,notes:optional(formData.get("notes")),total}});
-    for(const item of items){
-      let unitCost=0;
-      if(item.productId){
-        const p=await tx.product.findFirst({where:{id:item.productId,organizationId:s.organizationId}}); if(!p) throw userError("Produto inválido."); unitCost=Number(p.cost);
-      }
-      await tx.quoteItem.create({data:{quoteId:q.id,version:1,type:item.type,description:item.description,quantity:item.quantity,unitPrice:item.unitPrice,unitCost,productId:item.productId}});
-    }
-    return q;
-  });
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"quote.create",entity:"Quote",entityId:row.id,after:{number,total}}).catch(()=>undefined);
-  revalidatePath("/quotes"); redirect(`/quotes/${row.id}`);
+  const validUntil=new Date(Date.now()+org.quoteValidityDays*86400000).toISOString();
+  const id=crypto.randomUUID(), number=await nextNumber(s.organizationId,"quote");
+  await applyWebEvents(s,[{eventType:"QuoteCreated",entityType:"Quote",entityId:id,operation:"CREATE",payload:{id,customerId,vehicleId,number,totalCents,validUntil,notes:optional(formData.get("notes")),items}}]);
+  revalidatePath("/quotes"); redirect(`/quotes/${id}`);
 }
 export async function approveQuote(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"quotes"); const quoteId=text(formData.get("quoteId"));
-  const q=await db.quote.findFirst({where:{id:quoteId,organizationId:s.organizationId},include:{items:true}});
+  const q=await db.quote.findFirst({where:{id:quoteId,organizationId:s.organizationId},include:{items:true,vehicle:true}});
   if(!q||!approvableQuoteStatuses.includes(q.status)) throw userError("Orçamento não pode ser aprovado.");
   const number=await nextNumber(s.organizationId,"order");
-  await db.$transaction(async tx=>{
-    await tx.quote.update({where:{id:q.id},data:{status:QuoteStatus.APPROVED,approvedVersion:q.currentVersion,approvedAt:new Date(),approvalChannel:"INTERNO"}});
-    const wo=await tx.workOrder.create({data:{organizationId:s.organizationId,customerId:q.customerId,vehicleId:q.vehicleId,quoteId:q.id,number,status:WorkOrderStatus.APPROVED,entryKm:await currentKm(tx,q.vehicleId),total:q.total,items:{create:q.items.filter(i=>i.version===q.currentVersion).map(i=>({type:i.type,description:i.description,productId:i.productId,quantity:i.quantity,unitPrice:i.unitPrice,unitCost:i.unitCost}))},statusHistory:{create:{toStatus:WorkOrderStatus.APPROVED,userId:s.userId,note:"OS criada a partir de orçamento aprovado"}}}});
-    for(const i of q.items.filter(i=>i.version===q.currentVersion&&i.type===ItemType.PART&&i.productId)){
-      await tx.stockReservation.create({data:{organizationId:s.organizationId,productId:i.productId!,quoteId:q.id,quantity:i.quantity}});
-    }
-    await tx.financialAccount.create({data:{organizationId:s.organizationId,customerId:q.customerId,type:AccountType.RECEIVABLE,description:`${number}`,amount:q.total,dueDate:new Date(),originType:"WORK_ORDER",originId:wo.id}});
-  });
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"quote.approve",entity:"Quote",entityId:q.id,after:{approvedVersion:q.currentVersion}}).catch(()=>undefined);
+  const workOrderId=crypto.randomUUID();
+  const reservations=q.items.filter(i=>i.version===q.currentVersion&&i.type===ItemType.PART&&i.productId).map(i=>({id:crypto.randomUUID(),productId:i.productId!,quantityThousandths:toThousandths(i.quantity)}));
+  await applyWebEvents(s,[{eventType:"QuoteApproved",entityType:"Quote",entityId:q.id,operation:"EVENT",payload:{
+    approvedVersion:q.currentVersion,channel:"INTERNO",approvedAt:new Date().toISOString(),
+    workOrder:{id:workOrderId,number,historyId:crypto.randomUUID(),entryKm:q.vehicle.currentKm},
+    reservations,receivable:{id:crypto.randomUUID(),amountCents:toCents(q.total)},
+  }}]);
   revalidatePath("/quotes"); revalidatePath("/orders"); redirect("/orders");
 }
-async function currentKm(tx: Prisma.TransactionClient, vehicleId:string){ const v=await tx.vehicle.findUnique({where:{id:vehicleId}}); return v?.currentKm??0; }
 
 export async function transitionOrder(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders"); const id=text(formData.get("id")), to=text(formData.get("to")) as WorkOrderStatus;
   const wo=await db.workOrder.findFirst({where:{id,organizationId:s.organizationId}}); if(!wo) throw userError("OS não encontrada.");
   if(!canTransition(wo.status,to)) throw userError(`Não é possível passar a OS de ${statusLabel(wo.status)} para ${statusLabel(to)}.`);
-  await db.$transaction([
-    db.workOrder.update({where:{id},data:{status:to,completedAt:to===WorkOrderStatus.COMPLETED?new Date():wo.completedAt,deliveredAt:to===WorkOrderStatus.DELIVERED?new Date():wo.deliveredAt}}),
-    db.workOrderStatusHistory.create({data:{workOrderId:id,fromStatus:wo.status,toStatus:to,userId:s.userId}})
-  ]);
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"work_order.transition",entity:"WorkOrder",entityId:id,before:{status:wo.status},after:{status:to}}).catch(()=>undefined);
+  // compare-and-set no handler: se um PC mexeu na OS nesse meio-tempo, a troca é recusada (não sobrescreve)
+  await applyWebEvents(s,[{eventType:"WorkOrderStatusChanged",entityType:"WorkOrder",entityId:id,operation:"EVENT",payload:{from:wo.status,to,historyId:crypto.randomUUID()}}]).catch((e:unknown)=>{
+    if(e instanceof UserError&&e.message.startsWith("Conflito")) throw userError("A OS foi alterada em outro lugar enquanto você mexia. Recarregue a página e tente de novo.");
+    throw e;
+  });
   revalidatePath(`/orders/${id}`); revalidatePath("/orders");
 }
 export async function saveChecklist(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders"); const workOrderId=text(formData.get("workOrderId"));
-  const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}); if(!wo) throw userError("OS inválida.");
   const keys=["combustivel","quilometragem","chave","retrovisores","manetes","carenagem","banco","farol","setas","lanterna","pneus","rodas","escapamento","placa","riscos","trincas"];
   const payload=Object.fromEntries(keys.map(k=>[k,text(formData.get(k))||"NA"]));
-  await db.checklistEntry.create({data:{organizationId:s.organizationId,workOrderId,userId:s.userId,payload,signedName:optional(formData.get("signedName"))}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"checklist.create",entity:"WorkOrder",entityId:workOrderId}).catch(()=>undefined);
+  const id=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"ChecklistCompleted",entityType:"ChecklistEntry",entityId:id,operation:"CREATE",payload:{id,workOrderId,payload,signedName:optional(formData.get("signedName"))}}]);
   revalidatePath(`/orders/${workOrderId}`);
 }
 export async function consumePart(formData: FormData) {
@@ -187,52 +179,47 @@ export async function consumePart(formData: FormData) {
   const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}), p=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}});
   if(!wo||!p||quantity<=0) throw userError("Dados inválidos.");
   if(!consumingWorkOrderStatuses.includes(wo.status)) throw userError(`OS em ${statusLabel(wo.status)} não aceita consumo de peça.`);
-  await db.$transaction(async tx=>{
-    // O saldo era somado FORA da transação e sem lock: duas baixas da última peça passavam juntas e o
-    // estoque ficava negativo. Agora trava o produto (mesmo lock do push do sync) e soma o ledger dentro da tx.
-    await lockProducts(tx,s.organizationId,[productId]);
-    if(await stockBalance(tx,s.organizationId,productId)<quantity) throw userError("Estoque insuficiente.");
-    await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,workOrderId,type:StockMovementType.WORK_ORDER_CONSUMPTION,quantity:-quantity,unitCost:p.cost,userId:s.userId,reference:wo.number}});
-    if(wo.quoteId) {
-      const res=await tx.stockReservation.findFirst({where:{organizationId:s.organizationId,quoteId:wo.quoteId,productId,active:true}});
-      if(res) await tx.stockReservation.update({where:{id:res.id},data:{active:false,releasedAt:new Date()}});
-    }
-  });
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"stock.consume",entity:"WorkOrder",entityId:workOrderId,after:{productId,quantity}}).catch(()=>undefined);
+  // o handler trava o produto (mesmo lock do push), confere o saldo do ledger e libera a reserva do orçamento
+  const id=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"StockMovementCreated",entityType:"StockMovement",entityId:id,operation:"CREATE",payload:{id,productId,workOrderId,type:"WORK_ORDER_CONSUMPTION",quantityThousandths:-toThousandths(quantity),unitCostCents:toCents(p.cost),reference:wo.number}}]);
   revalidatePath(`/orders/${workOrderId}`); revalidatePath("/inventory");
 }
 export async function createFinancialAccount(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"finance");
-  const type=text(formData.get("type")) as AccountType, amount=num(formData.get("amount")); if(!Object.values(AccountType).includes(type)||amount<=0) throw userError("Conta inválida.");
-  const row=await db.financialAccount.create({data:{organizationId:s.organizationId,type,description:text(formData.get("description")),amount,dueDate:new Date(text(formData.get("dueDate"))+"T12:00:00Z"),customerId:optional(formData.get("customerId"))}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.create",entity:"FinancialAccount",entityId:row.id,after:{type,amount}}).catch(()=>undefined);
+  const type=text(formData.get("type")) as AccountType, amount=num(formData.get("amount")), description=text(formData.get("description")), dueDate=text(formData.get("dueDate"));
+  if(!Object.values(AccountType).includes(type)||amount<=0||!description) throw userError("Conta inválida.");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) throw userError("Informe o vencimento.");
+  const id=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"FinancialAccountCreated",entityType:"FinancialAccount",entityId:id,operation:"CREATE",payload:{id,type,description,amountCents:toCents(amount),dueDate,customerId:optional(formData.get("customerId"))}}]);
   revalidatePath("/finance");
 }
 export async function markAccountPaid(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"finance"); const id=text(formData.get("id"));
+  const method=text(formData.get("method"))||"DINHEIRO"; if(method==="FIADO"||!Object.hasOwn(paymentMethodLabels,method)) throw userError("Forma de pagamento inválida.");
   const row=await db.financialAccount.findFirst({where:{id,organizationId:s.organizationId}}); if(!row||row.status!=="OPEN") throw userError("Conta inválida.");
-  await db.financialAccount.update({where:{id},data:{status:"PAID",paidAt:new Date()}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"finance.account.paid",entity:"FinancialAccount",entityId:id}).catch(()=>undefined);
+  // baixa = pagamento do valor da conta (antes só marcava PAID, sem Payment: o recebimento no PC era recusado)
+  const paymentId=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"PaymentReceived",entityType:"Payment",entityId:paymentId,operation:"EVENT",payload:{id:paymentId,accountId:id,amountCents:toCents(row.amount),method,receivedAt:new Date().toISOString()}}]);
   revalidatePath("/finance");
 }
 export async function openCash(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash");
-  const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(active) throw userError("Já existe caixa aberto.");
-  const row=await db.cashSession.create({data:{organizationId:s.organizationId,openedById:s.userId,openingAmount:num(formData.get("openingAmount"))}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.open",entity:"CashSession",entityId:row.id}).catch(()=>undefined);
+  const openingAmount=num(formData.get("openingAmount")); if(openingAmount<0) throw userError("Saldo inicial inválido.");
+  const id=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"CashOpened",entityType:"CashSession",entityId:id,operation:"CREATE",payload:{id,openingAmountCents:toCents(openingAmount),openedAt:new Date().toISOString()}}]);
   revalidatePath("/cash");
 }
 export async function cashMovement(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw userError("Abra o caixa primeiro.");
-  const type=text(formData.get("type")) as CashMovementType, amount=num(formData.get("amount")); if(!Object.values(CashMovementType).includes(type)||amount===0) throw userError("Movimento inválido.");
-  await db.cashMovement.create({data:{cashSessionId:active.id,type,description:text(formData.get("description")),amount,userId:s.userId}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.movement",entity:"CashSession",entityId:active.id,after:{type,amount}}).catch(()=>undefined);
+  const type=text(formData.get("type")) as CashMovementType, amount=num(formData.get("amount")), description=text(formData.get("description")); if(!Object.values(CashMovementType).includes(type)||amount===0||!description) throw userError("Movimento inválido.");
+  const id=crypto.randomUUID();
+  await applyWebEvents(s,[{eventType:"CashMovementCreated",entityType:"CashMovement",entityId:id,operation:"CREATE",payload:{id,cashSessionId:active.id,type,description,amountCents:toCents(amount)}}]);
   revalidatePath("/cash");
 }
 export async function closeCash(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw userError("Sem caixa aberto.");
-  await db.cashSession.update({where:{id:active.id},data:{closedAt:new Date(),closedById:s.userId,closingCounted:num(formData.get("closingCounted"))}});
-  void audit({organizationId:s.organizationId,userId:s.userId,action:"cash.close",entity:"CashSession",entityId:active.id}).catch(()=>undefined);
+  const counted=num(formData.get("closingCounted")); if(counted<0) throw userError("Valor contado inválido.");
+  await applyWebEvents(s,[{eventType:"CashClosed",entityType:"CashSession",entityId:active.id,operation:"EVENT",payload:{closedAt:new Date().toISOString(),closingCountedCents:toCents(counted)}}]);
   revalidatePath("/cash");
 }
 

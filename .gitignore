@@ -5,10 +5,7 @@ node_modules
 *.log
 tsconfig.tsbuildinfo
 .DS_Store
-public/uploads/*
-!public/uploads/.gitkeep
 .worktrees/
-.superpowers/
 
 # uploads privados (fora de public/)
 .data/

@@ -21,3 +21,4 @@ export * from "./backup";
 export * from "./reports";
 export * from "./sales";
 export * from "./dashboard";
+export * from "./snapshot";

@@ -8,7 +8,7 @@ import { aplicarEventoCobranca, getSubscription } from "@/lib/billing";
 import { appUrl, cancelarPreapproval, criarPreapproval, criarPreferenceAnual, mpConfigurado } from "@/lib/mercadopago";
 import { PLANS, type PlanCode } from "@/packages/domain/src/plans";
 import { CUPOM_VOLTA, valorComCupomCents } from "@/packages/domain/src/cupom";
-import { oficinaElegivelAoCupom, reservarCupom } from "@/lib/cupom";
+import { oficinaElegivelAoCupom, reservarCupom, vincularAssinaturaAoCupom } from "@/lib/cupom";
 
 const volta = (q: string) => redirect(`/settings/assinatura?${q}`);
 const erro = (msg: string) => volta(`error=${encodeURIComponent(msg)}`);
@@ -45,6 +45,8 @@ export async function assinarMensal(formData: FormData) {
   } catch { return erro("Não foi possível iniciar a assinatura agora. Tente de novo em instantes."); }
 
   await db.organization.update({ where: { id: s.organizationId }, data: { mpPreapprovalId: checkout.id, mpPayerEmail: email, plan: plano, billingCycle: "MENSAL" } });
+  // Sempre: sem cupom a reserva fica sem assinatura e um pagamento com desconto não vale.
+  await vincularAssinaturaAoCupom(s.organizationId, valorCents ? checkout.id : null);
   await audit({ organizationId: s.organizationId, userId: s.userId, action: "billing.checkout", entity: "Organization", entityId: s.organizationId, after: { plano, ciclo: "MENSAL", preapprovalId: checkout.id, ...(valorCents ? { cupom: CUPOM_VOLTA.codigo, valorCents } : {}) } });
   redirect(checkout.init_point);
 }

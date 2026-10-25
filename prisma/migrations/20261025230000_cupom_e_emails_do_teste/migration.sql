@@ -16,8 +16,10 @@ CREATE TABLE "CouponRedemption" (
     "documentHash" TEXT NOT NULL,
     "code" TEXT NOT NULL,
     "organizationId" TEXT NOT NULL,
+    "preapprovalId" TEXT,
     "reservedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "confirmedAt" TIMESTAMP(3),
+    "fullPriceAt" TIMESTAMP(3),
 
     CONSTRAINT "CouponRedemption_pkey" PRIMARY KEY ("documentHash")
 );
@@ -30,3 +32,4 @@ CREATE INDEX "CouponRedemption_organizationId_idx" ON "CouponRedemption"("organi
 
 -- AddForeignKey
 ALTER TABLE "OrganizationEmail" ADD CONSTRAINT "OrganizationEmail_organizationId_fkey" FOREIGN KEY ("organizationId") REFERENCES "Organization"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+

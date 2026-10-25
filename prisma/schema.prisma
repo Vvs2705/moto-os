@@ -4,8 +4,8 @@ generator client {
 
 datasource db {
   provider  = "postgresql"
-  url       = env("DATABASE_URL") // Neon: URL com pooler (runtime serverless)
-  directUrl = env("DIRECT_URL") // Neon: URL direta (migrações). Local: igual à DATABASE_URL
+  url       = env("DATABASE_URL")   // Neon: URL com pooler (runtime serverless)
+  directUrl = env("DIRECT_URL")     // Neon: URL direta (migrações). Local: igual à DATABASE_URL
 }
 
 enum Role {
@@ -82,92 +82,92 @@ enum CashMovementType {
 }
 
 model Organization {
-  id                    String              @id @default(cuid())
-  name                  String
-  legalName             String?
-  taxId                 String?
-  phone                 String?
-  whatsapp              String?
-  address               String?
-  timezone              String              @default("America/Sao_Paulo")
-  quoteValidityDays     Int                 @default(7)
+  id              String   @id @default(cuid())
+  name            String
+  legalName       String?
+  taxId           String?
+  phone           String?
+  whatsapp        String?
+  address         String?
+  timezone        String   @default("America/Sao_Paulo")
+  quoteValidityDays Int    @default(7)
   // Perfil público / portal (landing page da oficina). slug = link personalizado (moto-os.com/<slug>).
-  slug                  String?             @unique
-  publicEnabled         Boolean             @default(false)
-  logoPath              String?
-  about                 String?
-  instagram             String?
-  facebook              String?
-  mapsUrl               String?
-  // Assinatura SaaS (Mercado Pago). Regras em docs/saas-multitenant-roadmap.md: teste 14 dias sem cartão;
+  slug            String?  @unique
+  publicEnabled   Boolean  @default(false)
+  logoPath        String?
+  about           String?
+  instagram       String?
+  facebook        String?
+  mapsUrl         String?
+  // Assinatura SaaS (Mercado Pago). Regras em docs/cobranca.md: teste 14 dias sem cartão;
   // vencida -> 7 dias de tolerância -> SOMENTE LEITURA (nunca apaga); cancelada -> dados guardados 90 dias.
-  plan                  Plan                @default(ESSENCIAL)
-  subscriptionStatus    SubscriptionStatus  @default(TRIALING)
-  trialEndsAt           DateTime?
-  currentPeriodEnd      DateTime?
-  canceledAt            DateTime?
-  purgeAfter            DateTime?
-  mpPreapprovalId       String?             @unique
-  mpPayerEmail          String?
-  billingCycle          String? // MENSAL | ANUAL
+  plan                 Plan               @default(ESSENCIAL)
+  subscriptionStatus   SubscriptionStatus @default(TRIALING)
+  trialEndsAt          DateTime?
+  currentPeriodEnd     DateTime?
+  canceledAt           DateTime?
+  purgeAfter           DateTime?
+  mpPreapprovalId      String?   @unique
+  mpPayerEmail         String?
+  billingCycle         String?   // MENSAL | ANUAL
   // Aceite dos termos/políticas (registro de que o contratante foi comunicado) + e-mail enviado.
-  termsVersion          String?
-  termsAcceptedAt       DateTime?
+  termsVersion         String?
+  termsAcceptedAt      DateTime?
   termsAcceptedByUserId String?
-  policiesEmailSentAt   DateTime?
+  policiesEmailSentAt  DateTime?
   // Saiu dos e-mails de oferta (link do rodapé). Avisos de cobrança e de exclusão continuam.
-  marketingOptOutAt     DateTime?
-  createdAt             DateTime            @default(now())
-  updatedAt             DateTime            @updatedAt
-  memberships           OrganizationUser[]
-  billingEvents         BillingEvent[]
-  lifecycleEmails       OrganizationEmail[]
-  customers             Customer[]
-  vehicles              Vehicle[]
-  products              Product[]
-  quotes                Quote[]
-  workOrders            WorkOrder[]
-  partSales             PartSale[]
-  stockMovements        StockMovement[]
-  stockReservations     StockReservation[]
-  financialAccounts     FinancialAccount[]
-  cashSessions          CashSession[]
-  auditLogs             AuditLog[]
-  checklistEntries      ChecklistEntry[]
-  media                 Media[]
-  devices               Device[]
-  syncEvents            SyncEvent[]
-  payments              Payment[]
+  marketingOptOutAt    DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  memberships     OrganizationUser[]
+  billingEvents   BillingEvent[]
+  lifecycleEmails OrganizationEmail[]
+  customers       Customer[]
+  vehicles        Vehicle[]
+  products        Product[]
+  quotes          Quote[]
+  workOrders      WorkOrder[]
+  partSales       PartSale[]
+  stockMovements  StockMovement[]
+  stockReservations StockReservation[]
+  financialAccounts FinancialAccount[]
+  cashSessions    CashSession[]
+  auditLogs       AuditLog[]
+  checklistEntries ChecklistEntry[]
+  media           Media[]
+  devices         Device[]
+  syncEvents      SyncEvent[]
+  payments        Payment[]
 }
 
 model User {
-  id                   String             @id @default(cuid())
-  name                 String
-  email                String             @unique
-  passwordHash         String
-  active               Boolean            @default(true)
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  active       Boolean  @default(true)
   // 2FA (TOTP, RFC 6238). totpSecret fica em base32 EM CLARO nesta fase: quem le o banco le o segredo.
   // Upgrade previsto: cifrar em repouso (AES-256-GCM com chave fora do banco). recoveryCodes guarda so hashes.
-  twoFactorEnabled     Boolean            @default(false)
-  totpSecret           String?
-  totpLastStep         Int?
-  recoveryCodes        String[]           @default([])
+  twoFactorEnabled Boolean  @default(false)
+  totpSecret       String?
+  totpLastStep     Int?
+  recoveryCodes    String[] @default([])
   // Bloqueio por conta (independe de IP/instância): login e 2FA.
-  failedLoginCount     Int                @default(0)
+  failedLoginCount     Int       @default(0)
   lockedUntil          DateTime?
-  twoFactorFailedCount Int                @default(0)
+  twoFactorFailedCount Int       @default(0)
   twoFactorLockedUntil DateTime?
   // Incrementa ao trocar senha / desligar 2FA: invalida todo JWT (web e dispositivo) emitido antes.
-  sessionVersion       Int                @default(0)
+  sessionVersion       Int       @default(0)
   // Confirmação de e-mail no cadastro (anti-robô). Token guardado como hash sha256.
   emailVerifiedAt      DateTime?
-  emailVerifyTokenHash String?            @unique
+  emailVerifyTokenHash String?   @unique
   emailVerifyExpiresAt DateTime?
-  createdAt            DateTime           @default(now())
-  updatedAt            DateTime           @updatedAt
-  memberships          OrganizationUser[]
-  auditLogs            AuditLog[]
-  checklistEntries     ChecklistEntry[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  memberships  OrganizationUser[]
+  auditLogs    AuditLog[]
+  checklistEntries ChecklistEntry[]
 }
 
 model OrganizationUser {
@@ -177,109 +177,105 @@ model OrganizationUser {
   role           Role
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-
   @@unique([organizationId, userId])
   @@index([organizationId, role])
 }
 
 model Customer {
-  id                String             @id @default(cuid())
-  organizationId    String
-  name              String
-  document          String?
-  phone             String?
-  whatsapp          String?
-  email             String?
-  birthDate         DateTime?
-  address           String?
-  city              String?
-  notes             String?
-  marketingConsent  Boolean            @default(false)
-  syncVersion       Int                @default(1)
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
-  deletedAt         DateTime?
-  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  vehicles          Vehicle[]
-  quotes            Quote[]
-  workOrders        WorkOrder[]
-  partSales         PartSale[]
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  document       String?
+  phone          String?
+  whatsapp       String?
+  email          String?
+  birthDate      DateTime?
+  address        String?
+  city           String?
+  notes          String?
+  marketingConsent Boolean @default(false)
+  syncVersion    Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  deletedAt      DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  vehicles       Vehicle[]
+  quotes         Quote[]
+  workOrders     WorkOrder[]
+  partSales      PartSale[]
   financialAccounts FinancialAccount[]
-
   @@index([organizationId, name])
   @@index([organizationId, document])
   @@index([organizationId, phone])
 }
 
 model Vehicle {
-  id              String       @id @default(cuid())
-  organizationId  String
-  customerId      String
-  plate           String?
-  chassis         String?
-  renavam         String?
-  engineNumber    String?
-  brand           String
-  model           String
-  version         String?
+  id             String       @id @default(cuid())
+  organizationId String
+  customerId     String
+  plate          String?
+  chassis        String?
+  renavam        String?
+  engineNumber   String?
+  brand          String
+  model          String
+  version        String?
   manufactureYear Int?
-  modelYear       Int?
-  color           String?
-  fuel            String?
-  displacementCc  Int?
-  currentKm       Int          @default(0)
-  type            String       @default("MOTO")
-  oilSpec         String?
-  oilVolume       String?
-  oilFilter       String?
-  sparkPlug       String?
-  battery         String?
-  frontTire       String?
-  rearTire        String?
-  chainKit        String?
-  notes           String?
-  syncVersion     Int          @default(1)
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
-  deletedAt       DateTime?
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  customer        Customer     @relation(fields: [customerId], references: [id])
-  quotes          Quote[]
-  workOrders      WorkOrder[]
-
+  modelYear      Int?
+  color          String?
+  fuel           String?
+  displacementCc Int?
+  currentKm      Int          @default(0)
+  type           String       @default("MOTO")
+  oilSpec        String?
+  oilVolume      String?
+  oilFilter      String?
+  sparkPlug      String?
+  battery        String?
+  frontTire      String?
+  rearTire       String?
+  chainKit       String?
+  notes          String?
+  syncVersion    Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  deletedAt      DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer @relation(fields: [customerId], references: [id])
+  quotes         Quote[]
+  workOrders     WorkOrder[]
   @@index([organizationId, plate])
   @@index([organizationId, chassis])
   @@index([organizationId, customerId])
 }
 
 model Product {
-  id                String             @id @default(cuid())
-  organizationId    String
-  sku               String
-  barcode           String?
-  oemCode           String?
-  manufacturerCode  String?
-  name              String
-  category          String?
-  brand             String?
-  unit              String             @default("UN")
-  location          String?
-  cost              Decimal            @db.Decimal(14, 2)
-  price             Decimal            @db.Decimal(14, 2)
-  minStock          Decimal            @default(0) @db.Decimal(14, 3)
-  maxStock          Decimal?           @db.Decimal(14, 3)
-  active            Boolean            @default(true)
-  defaultNature     String             @default("NOVA_ORIGINAL")
-  syncVersion       Int                @default(1)
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
-  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  stockMovements    StockMovement[]
+  id             String       @id @default(cuid())
+  organizationId String
+  sku            String
+  barcode        String?
+  oemCode        String?
+  manufacturerCode String?
+  name           String
+  category       String?
+  brand          String?
+  unit           String @default("UN")
+  location       String?
+  cost           Decimal @db.Decimal(14,2)
+  price          Decimal @db.Decimal(14,2)
+  minStock       Decimal @default(0) @db.Decimal(14,3)
+  maxStock       Decimal? @db.Decimal(14,3)
+  active         Boolean @default(true)
+  defaultNature  String @default("NOVA_ORIGINAL")
+  syncVersion    Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stockMovements StockMovement[]
   stockReservations StockReservation[]
-  quoteItems        QuoteItem[]
-  workOrderItems    WorkOrderItem[]
-  partSaleItems     PartSaleItem[]
-
+  quoteItems     QuoteItem[]
+  workOrderItems WorkOrderItem[]
+  partSaleItems  PartSaleItem[]
   @@unique([organizationId, sku])
   @@index([organizationId, barcode])
   @@index([organizationId, oemCode])
@@ -287,258 +283,245 @@ model Product {
 }
 
 model Quote {
-  id              String       @id @default(cuid())
-  organizationId  String
-  customerId      String
-  vehicleId       String
-  number          String
-  status          QuoteStatus  @default(DRAFT)
-  currentVersion  Int          @default(1)
+  id             String       @id @default(cuid())
+  organizationId String
+  customerId     String
+  vehicleId      String
+  number         String
+  status         QuoteStatus @default(DRAFT)
+  currentVersion Int @default(1)
   approvedVersion Int?
-  validUntil      DateTime?
-  expectedAt      DateTime?
-  notes           String?
-  total           Decimal      @default(0) @db.Decimal(14, 2)
-  discount        Decimal      @default(0) @db.Decimal(14, 2)
-  approvedAt      DateTime?
+  validUntil     DateTime?
+  expectedAt     DateTime?
+  notes          String?
+  total          Decimal @default(0) @db.Decimal(14,2)
+  discount       Decimal @default(0) @db.Decimal(14,2)
+  approvedAt     DateTime?
   approvalChannel String?
-  approvalIp      String?
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  customer        Customer     @relation(fields: [customerId], references: [id])
-  vehicle         Vehicle      @relation(fields: [vehicleId], references: [id])
-  items           QuoteItem[]
-  workOrder       WorkOrder?
-
+  approvalIp     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer @relation(fields: [customerId], references: [id])
+  vehicle        Vehicle @relation(fields: [vehicleId], references: [id])
+  items          QuoteItem[]
+  workOrder      WorkOrder?
   @@unique([organizationId, number])
   @@index([organizationId, status])
 }
 
 model QuoteItem {
-  id          String   @id @default(cuid())
-  quoteId     String
-  version     Int
-  type        ItemType
+  id        String @id @default(cuid())
+  quoteId   String
+  version   Int
+  type      ItemType
   description String
-  productId   String?
-  quantity    Decimal  @db.Decimal(14, 3)
-  unitPrice   Decimal  @db.Decimal(14, 2)
-  unitCost    Decimal  @default(0) @db.Decimal(14, 2)
-  discount    Decimal  @default(0) @db.Decimal(14, 2)
-  nature      String?
-  quote       Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
-  product     Product? @relation(fields: [productId], references: [id])
-
+  productId String?
+  quantity  Decimal @db.Decimal(14,3)
+  unitPrice Decimal @db.Decimal(14,2)
+  unitCost  Decimal @default(0) @db.Decimal(14,2)
+  discount  Decimal @default(0) @db.Decimal(14,2)
+  nature    String?
+  quote     Quote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  product   Product? @relation(fields: [productId], references: [id])
   @@index([quoteId, version])
 }
 
 model WorkOrder {
-  id                 String                   @id @default(cuid())
-  organizationId     String
-  customerId         String
-  vehicleId          String
-  quoteId            String?                  @unique
-  number             String
-  status             WorkOrderStatus          @default(OPEN)
-  entryKm            Int
-  exitKm             Int?
-  complaint          String?
-  diagnosis          String?
-  notes              String?
-  entryAt            DateTime                 @default(now())
-  expectedAt         DateTime?
-  completedAt        DateTime?
-  deliveredAt        DateTime?
-  mechanicNotes      String?
-  mechanicUserId     String?
-  mechanicName       String?
+  id             String @id @default(cuid())
+  organizationId String
+  customerId     String
+  vehicleId      String
+  quoteId        String? @unique
+  number         String
+  status         WorkOrderStatus @default(OPEN)
+  entryKm        Int
+  exitKm         Int?
+  complaint      String?
+  diagnosis      String?
+  notes          String?
+  entryAt        DateTime @default(now())
+  expectedAt     DateTime?
+  completedAt    DateTime?
+  deliveredAt    DateTime?
+  mechanicNotes  String?
+  mechanicUserId String?
+  mechanicName   String?
   partsAuthorization String?
-  total              Decimal                  @default(0) @db.Decimal(14, 2)
-  createdAt          DateTime                 @default(now())
-  updatedAt          DateTime                 @updatedAt
-  organization       Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  customer           Customer                 @relation(fields: [customerId], references: [id])
-  vehicle            Vehicle                  @relation(fields: [vehicleId], references: [id])
-  quote              Quote?                   @relation(fields: [quoteId], references: [id])
-  items              WorkOrderItem[]
-  statusHistory      WorkOrderStatusHistory[]
-  checklistEntries   ChecklistEntry[]
-  stockMovements     StockMovement[]
-
+  total          Decimal @default(0) @db.Decimal(14,2)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer @relation(fields: [customerId], references: [id])
+  vehicle        Vehicle @relation(fields: [vehicleId], references: [id])
+  quote          Quote? @relation(fields: [quoteId], references: [id])
+  items          WorkOrderItem[]
+  statusHistory  WorkOrderStatusHistory[]
+  checklistEntries ChecklistEntry[]
+  stockMovements StockMovement[]
   @@unique([organizationId, number])
   @@index([organizationId, status])
 }
 
 model WorkOrderItem {
-  id          String    @id @default(cuid())
+  id          String @id @default(cuid())
   workOrderId String
   type        ItemType
   description String
   productId   String?
-  quantity    Decimal   @db.Decimal(14, 3)
-  unitPrice   Decimal   @db.Decimal(14, 2)
-  unitCost    Decimal   @default(0) @db.Decimal(14, 2)
+  quantity    Decimal @db.Decimal(14,3)
+  unitPrice   Decimal @db.Decimal(14,2)
+  unitCost    Decimal @default(0) @db.Decimal(14,2)
   nature      String?
   workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
-  product     Product?  @relation(fields: [productId], references: [id])
-
+  product     Product? @relation(fields: [productId], references: [id])
   @@index([workOrderId])
 }
 
 model PartSale {
-  id                 String         @id @default(cuid())
+  id                 String   @id @default(cuid())
   organizationId     String
   customerId         String?
   number             String
-  status             String         @default("COMPLETED")
-  total              Decimal        @default(0) @db.Decimal(14, 2)
+  status             String   @default("COMPLETED")
+  total              Decimal  @default(0) @db.Decimal(14,2)
   paymentMethod      String
   note               String?
   userId             String
   partsAuthorization String?
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
-  organization       Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  customer           Customer?      @relation(fields: [customerId], references: [id])
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer           Customer? @relation(fields: [customerId], references: [id])
   items              PartSaleItem[]
-
   @@unique([organizationId, number])
   @@index([organizationId, createdAt])
 }
 
 model PartSaleItem {
-  id          String   @id @default(cuid())
+  id          String @id @default(cuid())
   partSaleId  String
   productId   String
   description String
-  quantity    Decimal  @db.Decimal(14, 3)
-  unitPrice   Decimal  @db.Decimal(14, 2)
-  unitCost    Decimal  @default(0) @db.Decimal(14, 2)
+  quantity    Decimal @db.Decimal(14,3)
+  unitPrice   Decimal @db.Decimal(14,2)
+  unitCost    Decimal @default(0) @db.Decimal(14,2)
   nature      String?
   partSale    PartSale @relation(fields: [partSaleId], references: [id], onDelete: Cascade)
-  product     Product  @relation(fields: [productId], references: [id])
-
+  product     Product @relation(fields: [productId], references: [id])
   @@index([partSaleId])
 }
 
 model WorkOrderStatusHistory {
-  id          String           @id @default(cuid())
+  id          String @id @default(cuid())
   workOrderId String
   fromStatus  WorkOrderStatus?
   toStatus    WorkOrderStatus
   userId      String
   note        String?
-  createdAt   DateTime         @default(now())
-  workOrder   WorkOrder        @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
-
+  createdAt   DateTime @default(now())
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
   @@index([workOrderId, createdAt])
 }
 
 model ChecklistEntry {
-  id             String       @id @default(cuid())
+  id             String @id @default(cuid())
   organizationId String
   workOrderId    String
   userId         String
-  templateName   String       @default("Entrada padrão")
+  templateName   String @default("Entrada padrão")
   payload        Json
   signedName     String?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  workOrder      WorkOrder    @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id])
-
+  workOrder      WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  user           User @relation(fields: [userId], references: [id])
   @@index([organizationId, workOrderId])
 }
 
 model StockMovement {
-  id             String            @id @default(cuid())
+  id             String @id @default(cuid())
   organizationId String
   productId      String
   workOrderId    String?
   type           StockMovementType
-  quantity       Decimal           @db.Decimal(14, 3)
-  unitCost       Decimal           @db.Decimal(14, 2)
+  quantity       Decimal @db.Decimal(14,3)
+  unitCost       Decimal @db.Decimal(14,2)
   reference      String?
   note           String?
   userId         String
-  createdAt      DateTime          @default(now())
-  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  product        Product           @relation(fields: [productId], references: [id])
-  workOrder      WorkOrder?        @relation(fields: [workOrderId], references: [id])
-
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  product        Product @relation(fields: [productId], references: [id])
+  workOrder      WorkOrder? @relation(fields: [workOrderId], references: [id])
   @@index([organizationId, productId, createdAt])
   @@index([organizationId, workOrderId])
 }
 
 model StockReservation {
-  id             String       @id @default(cuid())
+  id             String @id @default(cuid())
   organizationId String
   productId      String
   quoteId        String
-  quantity       Decimal      @db.Decimal(14, 3)
-  active         Boolean      @default(true)
-  createdAt      DateTime     @default(now())
+  quantity       Decimal @db.Decimal(14,3)
+  active         Boolean @default(true)
+  createdAt      DateTime @default(now())
   releasedAt     DateTime?
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  product        Product      @relation(fields: [productId], references: [id])
-
+  product        Product @relation(fields: [productId], references: [id])
   @@index([organizationId, productId, active])
   @@index([quoteId])
 }
 
 model FinancialAccount {
-  id             String        @id @default(cuid())
+  id             String @id @default(cuid())
   organizationId String
   customerId     String?
   type           AccountType
   description    String
-  amount         Decimal       @db.Decimal(14, 2)
+  amount         Decimal @db.Decimal(14,2)
   dueDate        DateTime
   paidAt         DateTime?
   status         AccountStatus @default(OPEN)
   originType     String?
   originId       String?
   category       String?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
-  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  customer       Customer?     @relation(fields: [customerId], references: [id])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer? @relation(fields: [customerId], references: [id])
   payments       Payment[]
-
   @@index([organizationId, type, status, dueDate])
 }
 
 model CashSession {
-  id             String         @id @default(cuid())
+  id             String @id @default(cuid())
   organizationId String
   openedById     String
   closedById     String?
-  openingAmount  Decimal        @db.Decimal(14, 2)
-  closingCounted Decimal?       @db.Decimal(14, 2)
-  openedAt       DateTime       @default(now())
+  openingAmount  Decimal @db.Decimal(14,2)
+  closingCounted Decimal? @db.Decimal(14,2)
+  openedAt       DateTime @default(now())
   closedAt       DateTime?
-  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   movements      CashMovement[]
-
   @@index([organizationId, openedAt])
 }
 
 model CashMovement {
-  id            String           @id @default(cuid())
+  id          String @id @default(cuid())
   cashSessionId String
-  type          CashMovementType
-  description   String
-  amount        Decimal          @db.Decimal(14, 2)
-  userId        String
-  createdAt     DateTime         @default(now())
-  cashSession   CashSession      @relation(fields: [cashSessionId], references: [id], onDelete: Cascade)
-
+  type        CashMovementType
+  description String
+  amount      Decimal @db.Decimal(14,2)
+  userId      String
+  createdAt   DateTime @default(now())
+  cashSession CashSession @relation(fields: [cashSessionId], references: [id], onDelete: Cascade)
   @@index([cashSessionId, createdAt])
 }
 
 model AuditLog {
-  id             String       @id @default(cuid())
+  id             String @id @default(cuid())
   organizationId String
   userId         String?
   action         String
@@ -547,29 +530,27 @@ model AuditLog {
   before         Json?
   after          Json?
   ip             String?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User?        @relation(fields: [userId], references: [id])
-
+  user           User? @relation(fields: [userId], references: [id])
   @@index([organizationId, createdAt])
   @@index([organizationId, entity, entityId])
 }
 
 model Media {
-  id                String       @id @default(cuid())
-  organizationId    String
-  entityType        String
-  entityId          String
-  category          String
-  url               String
-  mimeType          String
-  originalName      String
-  sizeBytes         Int
-  visibleToCustomer Boolean      @default(false)
-  uploadedById      String
-  createdAt         DateTime     @default(now())
-  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-
+  id             String @id @default(cuid())
+  organizationId String
+  entityType     String
+  entityId       String
+  category       String
+  url            String
+  mimeType       String
+  originalName   String
+  sizeBytes      Int
+  visibleToCustomer Boolean @default(false)
+  uploadedById   String
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   @@index([organizationId, entityType, entityId, createdAt])
 }
 
@@ -589,16 +570,16 @@ enum SubscriptionStatus {
 
 /// Todo evento recebido do gateway (webhook) ou gerado por nós. externalId único = idempotência do webhook.
 model BillingEvent {
-  id             String       @id @default(cuid())
+  id             String   @id @default(cuid())
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id])
-  provider       String       @default("mercadopago")
-  externalId     String       @unique
+  provider       String   @default("mercadopago")
+  externalId     String   @unique
   type           String
   status         String?
   amountCents    Int?
   raw            Json?
-  receivedAt     DateTime     @default(now())
+  receivedAt     DateTime @default(now())
 
   @@index([organizationId, receivedAt])
 }
@@ -621,8 +602,12 @@ model CouponRedemption {
   documentHash   String    @id
   code           String
   organizationId String
+  // Assinatura do MP criada com o desconto: só pagamento dela vale como mensalidade com cupom.
+  preapprovalId  String?
   reservedAt     DateTime  @default(now())
   confirmedAt    DateTime?
+  // A assinatura voltou ao preço cheio (PUT no MP). Nulo depois de pago = o cron tenta de novo.
+  fullPriceAt    DateTime?
 
   @@index([organizationId])
 }
@@ -640,27 +625,26 @@ enum SyncEventStatus {
 }
 
 model Device {
-  id             String       @id
+  id             String   @id
   organizationId String
   name           String
   platform       String
   appVersion     String
-  lastSeenAt     DateTime     @default(now())
+  lastSeenAt     DateTime @default(now())
   revokedAt      DateTime?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   syncEvents     SyncEvent[]
-
   @@index([organizationId])
 }
 
 model SyncEvent {
-  id             String          @id @default(cuid())
-  sequence       Int             @unique @default(autoincrement())
+  id             String   @id @default(cuid())
+  sequence       Int      @unique @default(autoincrement())
   organizationId String
   deviceId       String
   eventId        String
-  idempotencyKey String          @unique
+  idempotencyKey String   @unique
   eventType      String
   entityType     String
   entityId       String
@@ -669,26 +653,24 @@ model SyncEvent {
   status         SyncEventStatus
   error          String?
   createdAt      DateTime
-  receivedAt     DateTime        @default(now())
-  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  device         Device          @relation(fields: [deviceId], references: [id])
-
+  receivedAt     DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device         Device @relation(fields: [deviceId], references: [id])
   @@index([organizationId, sequence])
   @@index([organizationId, entityType, entityId])
 }
 
 model Payment {
-  id                 String           @id
+  id                 String   @id
   organizationId     String
   financialAccountId String
-  amount             Decimal          @db.Decimal(14, 2)
+  amount             Decimal  @db.Decimal(14,2)
   method             String
   reversesPaymentId  String?
   userId             String
   note               String?
-  createdAt          DateTime         @default(now())
-  organization       Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt          DateTime @default(now())
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   financialAccount   FinancialAccount @relation(fields: [financialAccountId], references: [id])
-
   @@index([organizationId, financialAccountId, createdAt])
 }

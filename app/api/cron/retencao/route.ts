@@ -1,11 +1,15 @@
 // Cron diário (vercel.json). Protegido por CRON_SECRET: a Vercel manda "Authorization: Bearer <CRON_SECRET>".
-// (a) Organizações canceladas com purgeAfter vencido → ANONIMIZA dados pessoais (LGPD, lib/lgpd.ts). OS,
+// (a) Organizações canceladas com purgeAfter vencido, ou teste vencido há 90 dias → ANONIMIZA dados pessoais (LGPD, lib/lgpd.ts). OS,
 //     estoque e financeiro ficam: é o histórico contábil da oficina. (b) Apaga SyncEvent velho SÓ de organização encerrada.
+// (c) E-mails do teste vencido (lib/lembretes.ts) e poda da guarda do cupom de volta.
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { anonimizarOrganizacao } from "@/lib/lgpd";
 import { deleteOrganizationMedia } from "@/lib/media-storage";
+import { enviarLembretesTeste, type ResultadoLembretes } from "@/lib/lembretes";
+import { restaurarPrecoCheio } from "@/lib/cupom";
 import { SUBSCRIPTION_RULES } from "@/packages/domain/src/plans";
+import { CUPOM_VOLTA } from "@/packages/domain/src/cupom";
 
 export const dynamic = "force-dynamic";
 const DAY = 86_400_000;
@@ -17,7 +21,15 @@ export async function GET(request: Request) {
   const now = new Date();
   const guarda = SUBSCRIPTION_RULES.retentionDays * DAY;
 
-  const orgs = await db.organization.findMany({ where: { subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, select: { id: true } });
+  // Cancelada com a guarda vencida, ou teste grátis que acabou há mais de 90 dias sem assinar (decisão do dono,
+  // 2026-10-25; privacidade, item 5). No dia 91 a oficina é anonimizada e o e-mail fica livre para um cadastro
+  // novo, que começa do zero. Assinar antes tira a oficina de TRIALING e ela sai deste filtro. Quem já iniciou
+  // assinatura (preapproval) ou tem qualquer evento de cobrança NUNCA entra aqui: um pagamento perdido ou com
+  // valor fora da tabela deixaria a oficina em TRIALING mesmo tendo pago. Esses casos são revisados à mão.
+  const orgs = await db.organization.findMany({
+    where: { OR: [{ subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, { subscriptionStatus: "TRIALING", trialEndsAt: { lt: new Date(now.getTime() - guarda) }, mpPreapprovalId: null, billingEvents: { none: {} } }] },
+    select: { id: true },
+  });
   let clientes = 0, usuarios = 0, arquivos = 0;
   for (const { id } of orgs) {
     // Arquivos ANTES do banco: a anonimização zera purgeAfter e a oficina não volta ao cron. Se o Blob falhar,
@@ -48,5 +60,20 @@ export async function GET(request: Request) {
     },
   });
 
-  return Response.json({ ok: true, organizacoesAnonimizadas: orgs.length, arquivosApagados: arquivos, clientesAnonimizados: clientes, usuariosAnonimizados: usuarios, syncEventsApagados: sync.count, assinaturasEncerradas: viradas.count, limitesPodados: limites.count });
+  // Guarda do HMAC do cupom (privacidade): usado → 5 anos do uso; reserva que nunca virou pagamento → 30 dias.
+  const cupons = await db.couponRedemption.deleteMany({
+    where: { OR: [
+      { confirmedAt: { lt: new Date(now.getTime() - CUPOM_VOLTA.retencaoAnos * 365 * DAY) } },
+      { confirmedAt: null, reservedAt: { lt: new Date(now.getTime() - 30 * DAY) } },
+    ] },
+  });
+  // Por último e isolado: falha no MP ou no envio de e-mail não pode impedir a anonimização acima.
+  let precoCheio: Awaited<ReturnType<typeof restaurarPrecoCheio>> | { erro: true } = { erro: true };
+  try { precoCheio = await restaurarPrecoCheio(); }
+  catch (err) { console.error("retenção: falha ao voltar cupons ao preço cheio", err instanceof Error ? err.message : err); }
+  let emails: ResultadoLembretes | { erro: true } = { erro: true };
+  try { emails = await enviarLembretesTeste(now); }
+  catch (err) { console.error("retenção: falha nos e-mails do teste vencido", err instanceof Error ? err.message : err); }
+
+  return Response.json({ ok: true, cuponsPodados: cupons.count, precoCheio, emails, organizacoesAnonimizadas: orgs.length, arquivosApagados: arquivos, clientesAnonimizados: clientes, usuariosAnonimizados: usuarios, syncEventsApagados: sync.count, assinaturasEncerradas: viradas.count, limitesPodados: limites.count });
 }

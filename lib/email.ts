@@ -77,7 +77,7 @@ export function regrasAssinatura(): string[] {
     `Teste grátis de ${R.trialDays} dias, sem cartão, com tudo do plano ${PLANS.OFICINA.name}.`,
     `Assinatura vencida: ${R.graceDays} dias de tolerância com tudo funcionando e aviso na tela. Depois disso o sistema fica somente leitura. Nada é apagado.`,
     `O aplicativo da oficina (Windows) funciona até ${R.offlineDays} dias sem internet.`,
-    `Se cancelar, seus dados ficam guardados por ${R.retentionDays} dias e podem ser exportados. Depois são anonimizados.`,
+    `Se cancelar, ou se o teste acabar sem assinatura, seus dados ficam guardados por ${R.retentionDays} dias e podem ser exportados. Depois são anonimizados.`,
     `Preço travado por ${R.priceLockMonths} meses: reajuste vale só para novos assinantes nesse período.`,
     `Cancelamento a qualquer momento, sem multa.`,
   ];

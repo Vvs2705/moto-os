@@ -6,6 +6,7 @@ import { aplicarEventoCobranca } from "@/lib/billing";
 import { audit } from "@/lib/audit";
 import { atualizarValorPreapproval, mpConfigurado, obterPagamento, type MpPagamento, obterPreapproval, planoDoValor, validarAssinaturaWebhook } from "@/lib/mercadopago";
 import { planoDoValorComCupom } from "@/packages/domain/src/cupom";
+import { registrarPagadorDoCupom } from "@/lib/cupom";
 import { PLANS } from "@/packages/domain/src/plans";
 
 const MAX_IDADE_SEG = 300;
@@ -43,23 +44,25 @@ export async function POST(request: Request) {
       // Só libera acesso o pagamento em reais com o valor exato de um plano (achado MÉDIO 3 de 2026-10-23):
       // preço antigo, pagamento parcial ou outra cobrança da mesma conta MP com o id da org fica só registrado.
       let plano = p.currency_id === "BRL" ? planoDoValor(amountCents) : null;
-      // Primeira mensalidade com o cupom de volta: só vale para a oficina que reservou o cupom no checkout.
-      // Aprovado → a assinatura volta ao preço cheio e a reserva vira "usada". Se o MP recusar a troca de valor,
-      // o cliente que pagou NÃO fica sem acesso: o pagamento entra, a falha fica auditada e a próxima cobrança
-      // com desconto (reserva já usada) tenta de novo. Sem reserva, o valor é divergente como sempre.
-      let cupom: string | null = null;
+      // Mensalidade com o cupom de volta. Só vale se: a oficina tem reserva, o pagamento vem da assinatura criada
+      // com o desconto (subscription_id do MP; sem ele, a assinatura atual da oficina) e, se aprovado, a assinatura
+      // ainda não voltou ao preço cheio. Aprovado → PUT para o preço cheio e a reserva vira "usada". Se o MP recusar
+      // o PUT, quem pagou não fica sem acesso: a falha é auditada e o cron tenta de novo todo dia. Fora disso o
+      // valor é divergente, como sempre (assinatura velha aberta com desconto nunca libera acesso sozinha).
+      let reservaPaga: { documentHash: string; confirmedAt: Date | null; restaurado: boolean } | null = null;
       let falhaPrecoCheio = false;
       const planoCupom = !plano && p.currency_id === "BRL" ? planoDoValorComCupom(amountCents) : null;
       if (planoCupom) {
-        const reserva = await db.couponRedemption.findFirst({ where: { organizationId: org.id }, orderBy: { reservedAt: "desc" }, select: { documentHash: true, confirmedAt: true } });
-        if (reserva) {
+        const reserva = await db.couponRedemption.findFirst({ where: { organizationId: org.id, preapprovalId: { not: null } }, orderBy: { reservedAt: "desc" }, select: { documentHash: true, confirmedAt: true, fullPriceAt: true, preapprovalId: true } });
+        const assinaturaDoPagamento = p.point_of_interaction?.transaction_data?.subscription_id ?? null;
+        const daReserva = Boolean(reserva) && (assinaturaDoPagamento ? assinaturaDoPagamento === reserva!.preapprovalId : org.mpPreapprovalId === reserva!.preapprovalId);
+        if (reserva && daReserva && (p.status !== "approved" || !reserva.fullPriceAt)) {
           plano = { plan: planoCupom, billingCycle: "MENSAL" };
           if (p.status === "approved") {
-            if (org.mpPreapprovalId) {
-              try { await atualizarValorPreapproval(org.mpPreapprovalId, PLANS[planoCupom].monthlyCents); }
-              catch (err) { falhaPrecoCheio = true; console.error("webhook MP: falha ao voltar a assinatura ao preço cheio", org.id, err instanceof Error ? err.message : err); }
-            }
-            if (!reserva.confirmedAt) cupom = reserva.documentHash;
+            let restaurado = false;
+            try { await atualizarValorPreapproval(reserva.preapprovalId!, PLANS[planoCupom].monthlyCents); restaurado = true; }
+            catch (err) { falhaPrecoCheio = true; console.error("webhook MP: falha ao voltar a assinatura ao preço cheio", org.id, err instanceof Error ? err.message : err); }
+            reservaPaga = { documentHash: reserva.documentHash, confirmedAt: reserva.confirmedAt, restaurado };
           }
         }
       }
@@ -67,8 +70,11 @@ export async function POST(request: Request) {
         externalId: `payment:${p.id}:${p.status}`, type: "payment", status: p.status, organizationId: org.id, amountCents, paidAt,
         ...plano, valorDivergente: !plano, raw: resumoPagamento(p),
       });
-      if (cupom) await db.couponRedemption.update({ where: { documentHash: cupom }, data: { confirmedAt: paidAt } });
-      if (falhaPrecoCheio && !r.duplicado) await audit({ organizationId: org.id, action: "billing.cupom.falha_preco_cheio", entity: "Organization", entityId: org.id, after: { paymentId: String(p.id), preapprovalId: org.mpPreapprovalId } });
+      if (reservaPaga) {
+        await db.couponRedemption.update({ where: { documentHash: reservaPaga.documentHash }, data: { confirmedAt: reservaPaga.confirmedAt ?? paidAt, ...(reservaPaga.restaurado ? { fullPriceAt: new Date() } : {}) } });
+        await registrarPagadorDoCupom(org.id, p.payer?.identification?.number, paidAt);
+      }
+      if (falhaPrecoCheio && !r.duplicado) await audit({ organizationId: org.id, action: "billing.cupom.falha_preco_cheio", entity: "Organization", entityId: org.id, after: { paymentId: String(p.id) } });
       return Response.json({ ok: true, ...r });
     }
     if (tipo === "subscription_preapproval" || tipo === "preapproval") {

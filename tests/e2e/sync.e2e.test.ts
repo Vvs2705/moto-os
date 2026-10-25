@@ -1,5 +1,5 @@
 /**
- * Acceptance scenario (CHATGPT_OFFLINE_FIRST_PROMPT.md "Teste de aceite obrigatório"), automated:
+ * Offline-first acceptance scenario, automated:
  * offline writes in SQLite -> restart -> push to the real API -> Postgres state, no duplicates, audit, stock, finance.
  *
  * Requires: Postgres (DATABASE_URL) migrated + seeded, and the Next app running at E2E_BASE_URL (default http://localhost:3000).

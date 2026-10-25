@@ -2,7 +2,7 @@
 // ponytail: sem API. O sistema monta a mensagem e abre o WhatsApp da própria oficina com o texto
 // pronto; quem aperta "enviar" é o mecânico. Custo zero, sem risco de bloqueio, funciona offline
 // (abre o WhatsApp Desktop/Web da máquina). Envio automático via Cloud API oficial da Meta fica
-// como fase futura — ver docs/saas-multitenant-roadmap.md ("WhatsApp").
+// como fase futura — ver docs/cobranca.md ("WhatsApp").
 
 /** Normaliza telefone brasileiro para o formato do wa.me (só dígitos, com DDI 55). Null se inválido. */
 export function whatsappNumber(raw: string | null | undefined): string | null {
