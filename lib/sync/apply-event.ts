@@ -17,7 +17,11 @@ export type IncomingSyncEvent = {
   createdAt: string;
 };
 
-export type ApplyContext = { organizationId: string; deviceId: string; userId: string };
+export type ApplyContext = {
+  organizationId: string; deviceId: string; userId: string;
+  // Efeitos fora do banco (apagar arquivo no Blob): quem chama roda DEPOIS do commit, nunca dentro da transação.
+  afterCommit?: Array<() => Promise<void>>;
+};
 
 const cents = (value: number) => (value / 100).toFixed(2);
 const thousandths = (value: number) => (value / 1000).toFixed(3);
@@ -59,11 +63,11 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   // Pedido de eliminação do titular (LGPD art. 18 IV/VI). Não é otimista: anonimizar vence qualquer versão,
-  // e repetir não muda nada. Os arquivos saem depois de o banco gravar (best-effort, ver lib/lgpd.ts).
+  // e repetir não muda nada. Os arquivos saem depois do commit (ctx.afterCommit), ver lib/lgpd.ts.
   async CustomerAnonymized(tx, event, ctx) {
     z.object({ id: z.string().min(1) }).parse(event.payload);
     const { arquivos } = await anonimizarCliente(tx, ctx.organizationId, event.entityId);
-    await deleteMedia(ctx.organizationId, arquivos).catch((err) => console.error("anonimizar cliente: falha ao apagar mídia", err instanceof Error ? err.message : err));
+    ctx.afterCommit?.push(() => deleteMedia(ctx.organizationId, arquivos));
   },
 
   async VehicleUpdated(tx, event, ctx) {

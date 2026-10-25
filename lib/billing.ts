@@ -52,7 +52,8 @@ export async function aplicarEventoCobranca(e: EventoCobranca): Promise<{ duplic
     await db.$transaction(async (tx) => {
       await tx.billingEvent.create({ data: { organizationId: e.organizationId, externalId: e.externalId, type: e.type, status: e.status, amountCents: e.amountCents ?? null, raw: (e.raw ?? undefined) as Prisma.InputJsonValue | undefined } });
       const org = await tx.organization.findUniqueOrThrow({ where: { id: e.organizationId }, select: SUB_FIELDS });
-      const divergente = e.valorDivergente && e.type === "payment" && e.status.toLowerCase() === "approved";
+      // Qualquer status: o estorno de um pagamento fora da tabela também não mexe numa assinatura em dia.
+      const divergente = Boolean(e.valorDivergente) && e.type === "payment";
       const data = divergente ? null : mudanca(e, org, now);
       if (data) await tx.organization.update({ where: { id: e.organizationId }, data });
       await audit({ organizationId: e.organizationId, action: divergente ? "billing.payment.valor_divergente" : `billing.${e.type}`, entity: "Organization", entityId: e.organizationId, before: { subscriptionStatus: org.subscriptionStatus, currentPeriodEnd: org.currentPeriodEnd }, after: { externalId: e.externalId, status: e.status, ...(divergente ? { amountCents: e.amountCents ?? null } : data) } });

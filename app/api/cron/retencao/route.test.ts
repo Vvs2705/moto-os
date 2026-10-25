@@ -34,7 +34,7 @@ describe("GET /api/cron/retencao", () => {
     expect(where.purgeAfter.lt).toBeInstanceOf(Date);
   });
 
-  it("anonimiza tudo que a auditoria apontou e apaga a mídia DEPOIS do banco (achado MÉDIO 4)", async () => {
+  it("apaga a mídia e anonimiza tudo que a auditoria apontou (achado MÉDIO 4)", async () => {
     answers["organization.findMany"] = [{ id: "org-1" }];
     answers["customer.updateMany"] = { count: 2 };
     answers["organizationUser.findMany"] = [{ userId: "u1" }];
@@ -67,13 +67,14 @@ describe("GET /api/cron/retencao", () => {
     expect(find("user.update").map((c) => c.arg.where.id)).toEqual(["u1"]);
   });
 
-  it("falha ao apagar a mídia não derruba o cron nem desfaz o banco", async () => {
+  it("Blob fora: não derruba o cron e deixa a oficina para amanhã (purgeAfter intacto, fotos não ficam órfãs)", async () => {
     answers["organization.findMany"] = [{ id: "org-1" }];
     deleteOrganizationMedia.mockRejectedValueOnce(new Error("blob fora"));
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const res = await run();
     expect(res.status).toBe(200);
-    expect(find("auditLog.create").some((c) => c.arg.data.action === "billing.purge")).toBe(true);
+    expect(find("organization.update")).toEqual([]);
+    expect(find("customer.updateMany")).toEqual([]);
     err.mockRestore();
   });
 });

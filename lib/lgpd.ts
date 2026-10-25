@@ -1,7 +1,7 @@
 // Anonimização (LGPD). Duas portas: a organização inteira depois do prazo de guarda (cron de retenção) e um
 // cliente só, a pedido do titular (art. 18 IV/VI), pelo evento de sync CustomerAnonymized.
 // O que fica: OS, itens, estoque, financeiro e caixa (histórico contábil e prova de serviço, art. 16 II).
-// Quem chama apaga os arquivos DEPOIS do commit (Blob não volta atrás com rollback).
+// Arquivos: o push apaga DEPOIS do commit (ctx.afterCommit); o cron apaga ANTES e só anonimiza se deu certo.
 import type { Prisma } from "@prisma/client";
 import { extByMime, storedFileName } from "./media-storage";
 

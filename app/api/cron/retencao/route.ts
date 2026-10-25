@@ -20,9 +20,12 @@ export async function GET(request: Request) {
   const orgs = await db.organization.findMany({ where: { subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, select: { id: true } });
   let clientes = 0, usuarios = 0, arquivos = 0;
   for (const { id } of orgs) {
+    // Arquivos ANTES do banco: a anonimização zera purgeAfter e a oficina não volta ao cron. Se o Blob falhar,
+    // pula a oficina e tenta de novo amanhã; se o banco falhar depois, as fotos (já devidas) saíram e o resto
+    // entra na próxima rodada.
+    try { arquivos += await deleteOrganizationMedia(id); }
+    catch (err) { console.error("retenção: falha ao apagar mídia; tenta amanhã", id, err instanceof Error ? err.message : err); continue; }
     const r = await db.$transaction((tx) => anonimizarOrganizacao(tx, id), { timeout: 60_000 });
-    // Depois do commit: Blob não volta atrás. Falha aqui não desfaz a anonimização do banco; fica no log.
-    arquivos += await deleteOrganizationMedia(id).catch((err) => { console.error("retenção: falha ao apagar mídia", id, err instanceof Error ? err.message : err); return 0; });
     await audit({ organizationId: id, action: "billing.purge", entity: "Organization", entityId: id, after: { clientes: r.clientes, usuarios: r.usuarios, syncEvents: r.syncEvents } });
     clientes += r.clientes; usuarios += r.usuarios;
   }
