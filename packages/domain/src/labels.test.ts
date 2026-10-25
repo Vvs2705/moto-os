@@ -33,6 +33,9 @@ describe("rótulos de auditoria e sincronização", () => {
     expect(auditActionLabel("customer.create")).toBe("Cliente cadastrado");
     expect(auditActionLabel("portal.consulta")).toBe("Consulta no portal do cliente");
     expect(auditActionLabel("algo.novo_x")).toBe("Algo novo x");
+    // escrita pelo sync (desktop ou web) usa o rótulo do evento
+    expect(auditActionLabel("sync.CustomerCreated")).toBe("Cliente cadastrado");
+    expect(auditActionLabel("sync.EventoFuturo")).toBe("Sync EventoFuturo");
     expect(entityLabel("WorkOrder")).toBe("OS");
     expect(mediaCategoryLabel("DIAGNOSTICO")).toBe("Diagnóstico");
   });

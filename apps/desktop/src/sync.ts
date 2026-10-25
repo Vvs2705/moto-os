@@ -1,5 +1,5 @@
-import { getLocalSyncSummary, listLocalOutboxErrors, listLocalSyncConflicts, pullRemoteChanges, pushLocalOutbox, resolveLocalSyncConflict, type LocalDbExecutor, type PendingOutboxEvent, type RemoteChange, type SyncPushAck } from "../../../packages/database-local/src";
-import { formatSyncIndicator, type SyncSummary } from "../../../packages/sync/src";
+import { bootstrapFromSnapshot, getLocalSyncSummary, listLocalOutboxErrors, listLocalSyncConflicts, pullRemoteChanges, pushLocalOutbox, resolveLocalSyncConflict, type LocalDbExecutor, type PendingOutboxEvent, type RemoteChange, type SyncPushAck } from "../../../packages/database-local/src";
+import { formatSyncIndicator, type SyncSnapshot, type SyncSummary } from "../../../packages/sync/src";
 import { getDeviceToken } from "./auth";
 import { uploadPendingMedia } from "./files";
 
@@ -54,6 +54,24 @@ export function httpPullTransport(apiBaseUrl: string) {
   };
 }
 
+// Carga inicial de PC novo (GET /api/v1/sync/snapshot). 404 = servidor ainda sem a rota; 413 = oficina grande
+// demais para uma resposta só: nos dois casos segue só com o pull desde o início do log (comportamento antigo).
+// Erro passageiro (rede, 5xx) tenta de novo no próximo ciclo; a carga é atômica, então nada fica pela metade.
+export function httpSnapshotTransport(apiBaseUrl: string) {
+  return {
+    async snapshot(): Promise<SyncSnapshot | null> {
+      const token = await getDeviceToken();
+      if (!token) throw new Error("Este computador ainda não tem acesso ao servidor. Entre uma vez com internet para sincronizar.");
+      const res = await request(`${apiBaseUrl}/api/v1/sync/snapshot`, { headers: { authorization: `Bearer ${token}` } });
+      if (res.status === 404 || res.status === 413) return null;
+      if (!res.ok) {
+        throw await apiError(res, "baixar os dados da oficina");
+      }
+      return res.json();
+    },
+  };
+}
+
 export type SyncState = SyncSummary & { indicator: string; lastError: string | null; lastRunAt: string | null };
 
 export async function readSyncState(db: LocalDbExecutor, organizationId: string, extra: { online: boolean; lastError: string | null; lastRunAt: string | null; batchTotal?: number }): Promise<SyncState> {
@@ -62,7 +80,7 @@ export async function readSyncState(db: LocalDbExecutor, organizationId: string,
   return { ...full, indicator: formatSyncIndicator(full), lastError: extra.lastError, lastRunAt: extra.lastRunAt };
 }
 
-// One sync pass: push (drain the outbox) then pull other devices' changes after the cursor.
+// One sync pass: push (drain the outbox), first-run snapshot if needed, then pull other devices' changes after the cursor.
 export async function syncNow(db: LocalDbExecutor, organizationId: string, deviceId: string, apiBaseUrl: string) {
   const transport = httpPushTransport(apiBaseUrl);
   let acked = 0;
@@ -75,6 +93,9 @@ export async function syncNow(db: LocalDbExecutor, organizationId: string, devic
     if (result.pushed === 0 || result.acked === 0) break;
   }
   try {
+    // PC novo: baixa o estado atual da oficina uma vez e só então segue pelo cursor (antes ele refazia o
+    // log inteiro e travava quando faltava um evento antigo).
+    await bootstrapFromSnapshot(db, organizationId, httpSnapshotTransport(apiBaseUrl));
     const pulled = await pullRemoteChanges(db, organizationId, httpPullTransport(apiBaseUrl));
     const files = await uploadPendingMedia(db, organizationId, deviceId, apiBaseUrl);
     return { acked, rejected, pulled: pulled.applied, conflicts: pulled.conflicts, uploaded: files.uploaded, error: null as string | null };

@@ -17,11 +17,24 @@ jobs:
     name: Testes, tipos e build
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Postgres descartável só para as suítes *.pg.server.test.ts (concorrência do sync, baixa de estoque e
+    # sync web → desktop): deadlock, lock e compare-and-set só aparecem em banco de verdade (auditoria R3).
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       NEXT_TELEMETRY_DISABLED: "1"
-      # Fictícios: o build e os testes unitários não conectam no banco.
+      # Banco descartável do service acima. O build não conecta; os testes unitários comuns também não.
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
       DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+      SYNC_TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
       - uses: actions/checkout@v4
 
@@ -46,7 +59,10 @@ jobs:
       - name: Cliente Prisma
         run: npx prisma generate
 
-      - name: Testes unitários
+      - name: Migrações no banco de teste
+        run: npx prisma migrate deploy
+
+      - name: Testes (unitários + Postgres real)
         run: npx vitest --run
 
       - name: Tipos (raiz)

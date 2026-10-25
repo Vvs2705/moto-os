@@ -60,7 +60,8 @@ describe.skipIf(!url)("baixa de estoque pela web em Postgres real", () => {
     for (let round = 0; round < 5; round++) {
       if (round > 0) await db.stockMovement.create({ data: { organizationId: org, productId, type: "PURCHASE", quantity: "1.000", unitCost: "10.00", userId } });
       const r = await Promise.allSettled([consumePart(form({ workOrderId: a, productId, quantity: "1" })), consumePart(form({ workOrderId: b, productId, quantity: "1" }))]);
-      expect(motivos(r)).toEqual(["Estoque insuficiente."]);
+      // a guarda agora é a do handler do sync (a web passa pelo mesmo applySyncEvent do desktop)
+      expect(motivos(r)).toEqual(["Estoque insuficiente: o movimento deixaria o saldo negativo."]);
       expect(await saldo(productId)).toBe(0);
     }
   }, 30_000);

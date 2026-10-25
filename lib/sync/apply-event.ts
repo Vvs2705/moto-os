@@ -102,9 +102,9 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   },
 
   async VehicleCreated(tx, event, ctx) {
-    const p = z.object({ id: uuid, customerId: z.string(), brand: z.string().min(1), model: z.string().min(1), plate: optionalText, chassis: optionalText, modelYear: int.nullish(), color: optionalText, currentKm: int.default(0), notes: optionalText }).parse(event.payload);
+    const p = z.object({ id: uuid, customerId: z.string(), brand: z.string().min(1), model: z.string().min(1), plate: optionalText, chassis: optionalText, modelYear: int.nullish(), color: optionalText, displacementCc: int.positive().nullish(), currentKm: int.default(0), notes: optionalText }).parse(event.payload);
     await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
-    await tx.vehicle.create({ data: { id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, brand: p.brand, model: p.model, plate: p.plate, chassis: p.chassis, modelYear: p.modelYear, color: p.color, currentKm: p.currentKm, notes: p.notes, createdAt: new Date(event.createdAt) } });
+    await tx.vehicle.create({ data: { id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, brand: p.brand, model: p.model, plate: p.plate, chassis: p.chassis, modelYear: p.modelYear, color: p.color, displacementCc: p.displacementCc, currentKm: p.currentKm, notes: p.notes, createdAt: new Date(event.createdAt) } });
   },
 
   async ProductCreated(tx, event, ctx) {
