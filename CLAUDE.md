@@ -26,3 +26,24 @@
   Docker é só dev — o cliente instala o `.exe` com SQLite embutido; o Postgres de produção fica na nuvem/Fly.io).
 - `next dev` precisa do `DATABASE_URL` **inline** (senão conecta no Postgres errado da 5432).
 - Validar: `npx vitest --run` (unit) · `npx tsc --noEmit` (raiz e `apps/desktop`) · e2e precisa do Postgres 5433 + `next dev -p 3000`.
+
+## Contas e CLIs compartilhadas da Vstack (levantado em 2026-10-25, sem segredos)
+As contas abaixo foram criadas para o FiscWise e o dono autorizou reutilizá-las nos outros projetos.
+**Nunca** gravar senha, token, chave ou connection string aqui nem no chat: segredos vão direto para o
+Secret Manager / segredos do GitHub por pipe (ou ficam em `%USERPROFILE%\.<projeto>\` no PC).
+- **PC do dono:** Windows 10, pasta `C:\Users\VINICIUS\Videos\MEUS PROJETOS\` (Moto-OS em
+  `caio-motos-mvp-offline-first`, FiscWise em `FiscWise`). CLIs já logadas: `gcloud`, `npx supabase`,
+  `npx wrangler`, `gh` (sem escopo `workflow`: para mexer em `.github/workflows` pelo gh, o dono roda
+  `gh auth refresh -s workflow`), Docker, Node 24. Faltam `age`, `psql`, `pg_dump`.
+- **Google Cloud:** login `vinicius@vstack-solutions.com.br`; uma conta de faturamento para todos os
+  projetos; projeto do FiscWise `fiscwise-prod-da9a` (Cloud Run, Scheduler, Secret Manager, Artifact
+  Registry e Workload Identity em `southamerica-east1`). Cada produto tem projeto GCP próprio na mesma
+  conta de faturamento (Moto-OS: `moto-os-prod`, a criar). A cota grátis do Cloud Run e os 3 jobs grátis do
+  Scheduler são **por conta de faturamento**, divididos entre os produtos.
+- **Supabase:** organização "Vvs2705's Org" (login pelo GitHub Vvs2705). Free = 2 projetos **ativos** por
+  organização; hoje o `fiscwise` ocupa um (sa-east-1). Projetos novos sempre em São Paulo (sa-east-1).
+- **Cloudflare:** conta pessoal `vsouz009@gmail.com` (não é o e-mail da Vstack); domínios fiscwise.com.br e
+  contabilidadeflow.com.br; R2 com os backups do FiscWise.
+- **GitHub:** `Vvs2705`. Deploy por Workload Identity (sem chave JSON) e backup diário criptografado com
+  `age`; modelo pronto em `Vvs2705/FiscWise` (`DEPLOY.md`, `.github/workflows/`).
+- Guia do Moto-OS na nova stack: `docs/DEPLOY.md`.
