@@ -1,5 +1,5 @@
 // Cron diário (vercel.json). Protegido por CRON_SECRET: a Vercel manda "Authorization: Bearer <CRON_SECRET>".
-// (a) Organizações canceladas com purgeAfter vencido → ANONIMIZA dados pessoais (LGPD, lib/lgpd.ts). OS,
+// (a) Organizações canceladas com purgeAfter vencido, ou teste vencido há 90 dias → ANONIMIZA dados pessoais (LGPD, lib/lgpd.ts). OS,
 //     estoque e financeiro ficam: é o histórico contábil da oficina. (b) Apaga SyncEvent velho SÓ de organização encerrada.
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -17,7 +17,13 @@ export async function GET(request: Request) {
   const now = new Date();
   const guarda = SUBSCRIPTION_RULES.retentionDays * DAY;
 
-  const orgs = await db.organization.findMany({ where: { subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, select: { id: true } });
+  // Cancelada com a guarda vencida, ou teste grátis que acabou há mais de 90 dias sem assinar (decisão do dono,
+  // 2026-10-25; privacidade, item 5). No dia 91 a oficina é anonimizada e o e-mail fica livre para um cadastro
+  // novo, que começa do zero. Assinar antes tira a oficina de TRIALING e ela sai deste filtro.
+  const orgs = await db.organization.findMany({
+    where: { OR: [{ subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, { subscriptionStatus: "TRIALING", trialEndsAt: { lt: new Date(now.getTime() - guarda) } }] },
+    select: { id: true },
+  });
   let clientes = 0, usuarios = 0, arquivos = 0;
   for (const { id } of orgs) {
     // Arquivos ANTES do banco: a anonimização zera purgeAfter e a oficina não volta ao cron. Se o Blob falhar,
