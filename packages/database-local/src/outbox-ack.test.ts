@@ -13,7 +13,7 @@ import { makeNodeExecutor } from "../test/executor";
 import { ensureDeviceId, initializeLocalDatabase } from "./bootstrap";
 import { closeLocalCash, createLocalCashMovement, openLocalCash } from "./cash";
 import { createLocalChecklistEntry } from "./checklists";
-import { createLocalCustomer, updateLocalCustomer } from "./customers";
+import { anonymizeLocalCustomer, createLocalCustomer, updateLocalCustomer } from "./customers";
 import { bindDeviceToOrganization } from "./devices";
 import { createLocalFinancialAccount, receiveLocalPayment, reverseLocalPayment } from "./finance";
 import { registerLocalMedia } from "./media";
@@ -76,6 +76,10 @@ async function oficinaCompleta() {
   await openLocalCash(executor, { organizationId: ORG, openingAmountCents: 10_000, userId }, ctx);
   await createLocalCashMovement(executor, { organizationId: ORG, type: "RECEIPT", description: "Recebimento", amountCents: 3_900, userId }, ctx);
   await closeLocalCash(executor, { organizationId: ORG, closingCountedCents: 13_900, userId }, ctx);
+
+  const outro = await createLocalCustomer(executor, { organizationId: ORG, name: "Bruno", document: "12345678909" }, ctx);
+  await createLocalVehicle(executor, { organizationId: ORG, customerId: outro.customerId, brand: "Yamaha", model: "Fazer", plate: "ABC1D23" }, ctx);
+  await anonymizeLocalCustomer(executor, { organizationId: ORG, customerId: outro.customerId }, ctx);
 
   await registerLocalMedia(executor, { organizationId: ORG, entityType: "WorkOrder", entityId: approval.workOrderId, category: "ENTRADA", localPath: "files/foto.jpg", mimeType: "image/jpeg", originalName: "foto.jpg", sizeBytes: 10, userId }, ctx);
 

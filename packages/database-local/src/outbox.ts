@@ -92,6 +92,8 @@ function derivedEntities(event: PendingOutboxEvent): AckTarget[] {
     case "PaymentReceived":
     case "PaymentReversed":
       return byId("financial_accounts", p.accountId);
+    case "CustomerAnonymized":
+      return byParent("vehicles", "customer_id", event.entityId);
     case "CashClosed":
       return [{ table: "cash_sessions", column: "id", id: event.entityId }];
     default:
