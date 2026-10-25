@@ -4,6 +4,7 @@ import { canTransitionWorkOrder, hasPermission, partNatures, reopenableWorkOrder
 import { mediaMimeTypes } from "@/packages/sync/src";
 import { anonimizarCliente } from "@/lib/lgpd";
 import { deleteMedia } from "@/lib/media-storage";
+import { consumingWorkOrderStatuses, lockProducts } from "@/lib/stock-guard";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -379,21 +380,6 @@ async function assertOwned<T>(query: Promise<T | null>, message: string): Promis
   const row = await query;
   if (!row) throw new Error(message);
   return row;
-}
-
-// OS "em execução": só nesses status a peça sai da prateleira para a bancada. PAUSED entra porque a
-// execução só está suspensa; a baixa automática ao concluir chega em QUALITY_CHECK ou já em COMPLETED.
-const consumingWorkOrderStatuses: string[] = ["APPROVED", "IN_PROGRESS", "PAUSED", "QUALITY_CHECK", "COMPLETED"];
-
-/**
- * Trava produtos para a guarda de saldo, numa instrução só e em ordem fixa (ORDER BY id): duas transações
- * com produtos em comum nunca se travam em ordem cruzada. FOR NO KEY UPDATE serializa as saídas entre si,
- * mas é compatível com o FOR KEY SHARE que a FK de StockMovement/PartSaleItem/StockReservation pega no
- * Product — com FOR UPDATE, esse KEY SHARE de outra transação fechava o ciclo do deadlock.
- */
-function lockProducts(tx: Tx, organizationId: string, productIds: string[]) {
-  const ids = [...new Set(productIds)];
-  return tx.$executeRaw`SELECT 1 FROM "Product" WHERE "organizationId" = ${organizationId} AND id = ANY(${ids}::text[]) ORDER BY id FOR NO KEY UPDATE`;
 }
 
 /**
