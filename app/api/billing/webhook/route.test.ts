@@ -8,7 +8,7 @@ const fake = {
   billingEvent: { create: (...a: unknown[]) => billingEventCreate(...a) },
   organization: { findUnique: (...a: unknown[]) => orgFindUnique(...a), findFirst: (...a: unknown[]) => orgFindFirst(...a), findUniqueOrThrow: (...a: unknown[]) => orgFindOrThrow(...a), update: (...a: unknown[]) => orgUpdate(...a) },
   auditLog: { create: (...a: unknown[]) => auditCreate(...a) },
-  couponRedemption: { findFirst: (...a: unknown[]) => couponFindFirst(...a), update: (...a: unknown[]) => couponUpdate(...a), upsert: (...a: unknown[]) => couponUpsert(...a) },
+  couponRedemption: { findFirst: (...a: unknown[]) => couponFindFirst(...a), update: (...a: unknown[]) => couponUpdate(...a), upsert: (...a: unknown[]) => couponUpsert(...a), updateMany: async () => ({ count: 0 }) },
   $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(fake),
 };
 vi.mock("@/lib/db", () => ({ db: fake }));

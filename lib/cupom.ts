@@ -79,6 +79,8 @@ export async function registrarPagadorDoCupom(organizationId: string, documentoP
     create: { documentHash, organizationId, code: CUPOM_VOLTA.codigo, reservedAt: usadoEm, confirmedAt: usadoEm, fullPriceAt: usadoEm },
     update: {},
   });
+  // Já havia reserva não paga desse documento (em outra conta): passa a contar como usada.
+  await db.couponRedemption.updateMany({ where: { documentHash, confirmedAt: null }, data: { confirmedAt: usadoEm } });
 }
 
 /**
