@@ -60,7 +60,7 @@ export default function Privacidade() {
         <h2 style={h2}>5. Por quanto tempo guardamos</h2>
         <ul>
           <li><strong>Enquanto a assinatura estiver ativa:</strong> tudo fica disponível para a oficina.</li>
-          <li><strong>Após cancelamento ou fim do teste:</strong> os dados ficam guardados por <strong>{R.retentionDays} dias</strong> e podem ser exportados. Depois são anonimizados de forma irreversível, e o e-mail fica livre para um novo cadastro, que começa do zero.</li>
+          <li><strong>Após cancelamento ou fim do teste:</strong> os dados ficam guardados por <strong>{R.retentionDays} dias</strong> e podem ser exportados. Depois são anonimizados de forma irreversível, e o e-mail de quem só usava essa oficina fica livre para um novo cadastro, que começa do zero.</li>
           <li><strong>Log de sincronização e auditoria técnica:</strong> {R.retentionDays} dias.</li>
           <li><strong>Registros fiscais da cobrança:</strong> pelo prazo que a lei exige (em geral 5 anos).</li>
           <li><strong>Backups:</strong> diários, guardados por até 30 dias e depois descartados.</li>

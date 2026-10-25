@@ -19,9 +19,11 @@ export async function GET(request: Request) {
 
   // Cancelada com a guarda vencida, ou teste grátis que acabou há mais de 90 dias sem assinar (decisão do dono,
   // 2026-10-25; privacidade, item 5). No dia 91 a oficina é anonimizada e o e-mail fica livre para um cadastro
-  // novo, que começa do zero. Assinar antes tira a oficina de TRIALING e ela sai deste filtro.
+  // novo, que começa do zero. Assinar antes tira a oficina de TRIALING e ela sai deste filtro. Quem já iniciou
+  // assinatura (preapproval) ou tem qualquer evento de cobrança NUNCA entra aqui: um pagamento perdido ou com
+  // valor fora da tabela deixaria a oficina em TRIALING mesmo tendo pago. Esses casos são revisados à mão.
   const orgs = await db.organization.findMany({
-    where: { OR: [{ subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, { subscriptionStatus: "TRIALING", trialEndsAt: { lt: new Date(now.getTime() - guarda) } }] },
+    where: { OR: [{ subscriptionStatus: "CANCELED", purgeAfter: { lt: now } }, { subscriptionStatus: "TRIALING", trialEndsAt: { lt: new Date(now.getTime() - guarda) }, mpPreapprovalId: null, billingEvents: { none: {} } }] },
     select: { id: true },
   });
   let clientes = 0, usuarios = 0, arquivos = 0;

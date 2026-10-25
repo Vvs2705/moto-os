@@ -34,6 +34,9 @@ describe("GET /api/cron/retencao", () => {
     expect(cancelada.subscriptionStatus).toBe("CANCELED");
     expect(cancelada.purgeAfter.lt).toBeInstanceOf(Date);
     expect(teste.subscriptionStatus).toBe("TRIALING");
+    // pagou (ou tentou) e o evento se perdeu/divergiu: fica para revisão manual, nunca é apagada pelo cron
+    expect(teste.mpPreapprovalId).toBeNull();
+    expect(teste.billingEvents).toEqual({ none: {} });
     const corte = teste.trialEndsAt.lt.getTime();
     expect(corte).toBeLessThanOrEqual(antes - 90 * 86_400_000 + 5_000);
     expect(corte).toBeGreaterThan(antes - 91 * 86_400_000);
