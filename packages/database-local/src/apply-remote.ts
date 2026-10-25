@@ -93,7 +93,7 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
     return applyRemotePatch(db, "products", productPatchColumns(p.patch ?? {}), p, ctx);
   },
   async VehicleCreated(_db, p, ctx) {
-    return { statements: [entityRow("vehicles", p.id, { customer_id: p.customerId, brand: p.brand, model: p.model, plate: p.plate ?? null, chassis: p.chassis ?? null, model_year: p.modelYear ?? null, color: p.color ?? null, current_km: p.currentKm ?? 0, notes: p.notes ?? null }, ctx)] };
+    return { statements: [entityRow("vehicles", p.id, { customer_id: p.customerId, brand: p.brand, model: p.model, plate: p.plate ?? null, chassis: p.chassis ?? null, model_year: p.modelYear ?? null, color: p.color ?? null, displacement_cc: p.displacementCc ?? null, current_km: p.currentKm ?? 0, notes: p.notes ?? null }, ctx)] };
   },
   async ProductCreated(_db, p, ctx) {
     return { statements: [entityRow("products", p.id, { sku: p.sku, barcode: p.barcode ?? null, oem_code: p.oemCode ?? null, name: p.name, category: p.category ?? null, brand: p.brand ?? null, unit: p.unit ?? "UN", location: p.location ?? null, cost_cents: p.costCents, price_cents: p.priceCents, min_stock_thousandths: p.minStockThousandths ?? 0, active: 1, default_nature: p.defaultNature ?? "NOVA_ORIGINAL" }, ctx)] };

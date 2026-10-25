@@ -137,8 +137,9 @@ export const auditActionLabels: Record<string, string> = {
   "cash.close": "Caixa fechado",
   "portal.consulta": "Consulta no portal do cliente",
 };
+// Ações gravadas pelo sync (desktop e web) chegam como "sync.<Evento>": o rótulo é o do evento.
 export const auditActionLabel = (action: string): string =>
-  auditActionLabels[action] ?? action.replace(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase());
+  auditActionLabels[action] ?? (action.startsWith("sync.") ? syncEventTypeLabels[action.slice(5)] : undefined) ?? action.replace(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 // Entidades (AuditLog.entity e entity_type do sync), compartilhado com a tela de Sincronização do desktop.
 export const entityLabels: Record<string, string> = {

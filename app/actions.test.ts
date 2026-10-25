@@ -14,14 +14,18 @@ vi.mock("@/lib/session", () => ({
   assertPermission: () => {},
 }));
 
-const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn();
+const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn();
 vi.mock("@/lib/db", () => ({ db: {
-  financialAccount: { create: (...a: unknown[]) => accountCreate(...a) },
+  financialAccount: { findFirst: (...a: unknown[]) => accountFind(...a) },
+  workOrder: { findFirst: (...a: unknown[]) => orderFind(...a) },
   user: { findUnique: (...a: unknown[]) => userFindUnique(...a), create: (...a: unknown[]) => userCreate(...a) },
   organizationUser: { upsert: (...a: unknown[]) => membershipUpsert(...a) },
 } }));
 
-const { createOrganizationUser, createFinancialAccount } = await import("./actions");
+// Escrita operacional da web vai pelo sync (lib/sync/web-events.ts); aqui só interessa o evento montado.
+vi.mock("@/lib/sync/web-events", async (orig) => ({ ...(await orig<typeof import("@/lib/sync/web-events")>()), applyWebEvents: (...a: unknown[]) => accountCreate(...a) }));
+
+const { createOrganizationUser, createFinancialAccount, createCustomer, markAccountPaid, transitionOrder } = await import("./actions");
 const { userErrorMessage } = await import("@/packages/domain/src");
 
 const form = (over: Record<string, string> = {}) => {
@@ -30,7 +34,7 @@ const form = (over: Record<string, string> = {}) => {
   return fd;
 };
 
-beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate]) m.mockReset(); });
+beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind]) m.mockReset(); });
 
 // A assinatura nao entra nestes testes: as acoes de escrita chamam assertWritable antes de tudo.
 vi.mock("@/lib/billing", () => ({ assertWritable: vi.fn(async () => undefined) }));
@@ -74,14 +78,49 @@ describe("valor em reais digitado em pt-BR", () => {
   };
 
   it.each([["1.500", 1500], ["1.234,56", 1234.56], ["150", 150], ["89,90", 89.9]])("%s grava %d", async (digitado, esperado) => {
-    accountCreate.mockResolvedValue({ id: "c1" });
+    accountCreate.mockResolvedValue(undefined);
     await createFinancialAccount(conta(digitado));
-    expect(accountCreate.mock.calls[0][0].data.amount).toBe(esperado);
+    expect(accountCreate.mock.calls[0][1][0].payload.amountCents).toBe(Math.round(esperado * 100));
   });
 
   it("valor que não é número é recusado com mensagem que chega à tela em produção", async () => {
     const err = await createFinancialAccount(conta("12,34,5")).catch((e) => e);
     expect(userErrorMessage(err.digest)).toMatch(/Valor inválido/);
     expect(accountCreate).not.toHaveBeenCalled();
+  });
+});
+
+/** ALTO A1 de 2026-10-23: o que se grava na web vira evento de sync, com o payload que o desktop entende. */
+describe("escrita da web vira evento de sync", () => {
+  const fd = (v: Record<string, string>) => { const f = new FormData(); for (const [k, x] of Object.entries(v)) f.set(k, x); return f; };
+
+  it("cliente cadastrado na web sai como CustomerCreated da oficina da sessão", async () => {
+    await createCustomer(fd({ name: "Maria", phone: "11999990000" }));
+    const [actor, [event]] = accountCreate.mock.calls[0];
+    expect(actor).toMatchObject({ organizationId: "org1", userId: "owner" });
+    expect(event).toMatchObject({ eventType: "CustomerCreated", entityType: "Customer", operation: "CREATE", payload: { name: "Maria", phone: "11999990000" } });
+    expect(event.payload.id).toBe(event.entityId);
+  });
+
+  it("baixar conta na web registra o pagamento do valor da conta (antes só marcava PAID, sem Payment)", async () => {
+    accountFind.mockResolvedValue({ id: "acc-1", status: "OPEN", amount: "350.50" });
+    await markAccountPaid(fd({ id: "acc-1", method: "PIX" }));
+    const [, [event]] = accountCreate.mock.calls[0];
+    expect(event).toMatchObject({ eventType: "PaymentReceived", payload: { accountId: "acc-1", amountCents: 35050, method: "PIX" } });
+  });
+
+  it("forma de pagamento fora da lista é recusada", async () => {
+    const err = await markAccountPaid(fd({ id: "acc-1", method: "BITCOIN" })).catch((e) => e);
+    expect(userErrorMessage(err.digest)).toMatch(/Forma de pagamento/);
+    expect(accountCreate).not.toHaveBeenCalled();
+  });
+
+  it("OS mexida em outro PC no meio-tempo: a web avisa em português em vez de sobrescrever", async () => {
+    orderFind.mockResolvedValue({ id: "wo-1", status: "IN_PROGRESS" });
+    const { userError } = await import("@/packages/domain/src");
+    accountCreate.mockRejectedValue(userError("Conflito: a OS saiu de IN_PROGRESS enquanto o evento era aplicado."));
+    const err = await transitionOrder(fd({ id: "wo-1", to: "PAUSED" })).catch((e) => e);
+    expect(userErrorMessage(err.digest)).toMatch(/alterada em outro lugar/);
+    expect(accountCreate.mock.calls[0][1][0]).toMatchObject({ eventType: "WorkOrderStatusChanged", payload: { from: "IN_PROGRESS", to: "PAUSED" } });
   });
 });

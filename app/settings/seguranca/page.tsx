@@ -28,7 +28,7 @@ export default async function Seguranca({ searchParams }: { searchParams: Promis
   const u = await db.user.findUniqueOrThrow({ where: { id: s.userId }, select: { email: true, twoFactorEnabled: true, totpSecret: true, recoveryCodes: true } });
   const setupPending = !u.twoFactorEnabled && !!u.totpSecret;
   const manages = s.role === "OWNER" || s.role === "MANAGER";
-  const devices = manages ? await db.device.findMany({ where: { organizationId: s.organizationId }, orderBy: { lastSeenAt: "desc" } }) : [];
+  const devices = manages ? await db.device.findMany({ where: { organizationId: s.organizationId, platform: { not: "web" } }, orderBy: { lastSeenAt: "desc" } }) : [];
 
   return <AppShell title="Segurança da conta">
     <div className="grid">
