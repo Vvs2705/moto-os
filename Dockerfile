@@ -1,6 +1,6 @@
 # Servidor Moto-OS (Next.js + Prisma/Postgres). Imagem para o Google Cloud Run (ver docs/DEPLOY.md).
 # A mesma imagem roda o serviço e o job de migração (`npx prisma migrate deploy`).
-# Não inclui apps/desktop (é o cliente, fora do build do servidor — ver .dockerignore).
+# Não inclui apps/desktop (é o cliente), só o tauri.conf.json de onde o login lê a versão do instalador.
 FROM node:24-slim AS base
 WORKDIR /app
 # openssl é exigido pelo engine do Prisma em runtime.
