@@ -56,4 +56,15 @@ describe("armazenamento de objetos", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
     expect(await getObject("logos/x.png")).toBeNull();
   });
+
+  it("recusa caminho que sairia do bucket (.., ., segmento vazio)", async () => {
+    stubSupabase();
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array([1]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    for (const key of ["../outro-bucket/x.png", "logos/../../x", "logos//x.png", "./x"]) {
+      expect(await getObject(key)).toBeNull();
+      await expect(putObject(key, Buffer.from([1]), "image/png")).rejects.toThrow("inválido");
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

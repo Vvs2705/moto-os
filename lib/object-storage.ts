@@ -18,10 +18,15 @@ export function objectBackend(): ObjectBackend {
 
 const bucket = () => process.env.SUPABASE_STORAGE_BUCKET || "moto-os";
 
-/** URL do objeto no Storage. `key` já vem sanitizado de quem chama; cada segmento é codificado mesmo assim. */
+/**
+ * URL do objeto no Storage. `key` já vem sanitizado de quem chama, mas a URL normaliza `..`: um caminho
+ * adulterado no banco (logoPath) sairia do bucket. Segmento vazio, `.` ou `..` é recusado aqui.
+ */
 function supabaseObjectUrl(scope: "write" | "read", key: string) {
+  const segments = key.split("/");
+  if (segments.some((s) => s === "" || s === "." || s === "..")) throw new Error("Caminho de arquivo inválido.");
   const base = process.env.SUPABASE_URL!.replace(/\/+$/, "");
-  const encoded = key.split("/").map(encodeURIComponent).join("/");
+  const encoded = segments.map(encodeURIComponent).join("/");
   const prefix = scope === "read" ? "object/authenticated" : "object";
   return `${base}/storage/v1/${prefix}/${encodeURIComponent(bucket())}/${encoded}`;
 }
