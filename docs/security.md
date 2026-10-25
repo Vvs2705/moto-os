@@ -8,5 +8,6 @@
 - CORS: apenas origens do app desktop (`http://tauri.localhost` etc. + `API_CORS_ORIGINS`), somente em `/api/v1/*`.
 - Idempotência em toda operação crítica (`device_id:event_id`); pagamentos/estoque/caixa imutáveis com compensação; auditoria gravada na mesma transação da ação (local) e por evento aplicado (nuvem).
 - Uploads: allowlist de mime, limite de tamanho, tamanho conferido contra a fila.
-- Rate limiting em `/api/v1/*`: 300 req/min por IP (10/min no login), em memória por instância (mover para store compartilhado ao escalar horizontalmente).
-- Roadmap: assinatura de binário do instalador, object storage na nuvem.
+- Rate limiting: 300 req/min por IP em `/api/v1/*` e 10/min no login e no portal, em memória por instância (`middleware.ts`), mais limites compartilhados na tabela `RateLimit` (`lib/rate-limit-db.ts`): bloqueio do login por conta + IP após falhas seguidas e consulta do portal por IP e por CPF.
+- Fotos das OS são privadas: nunca ficam em `public/`, saem só por `GET /api/v1/media/:id` com sessão + tenant; armazenamento privado na nuvem (`lib/media-storage.ts`).
+- Pendente por decisão do dono: assinatura do binário do instalador e criptografia do SQLite local.

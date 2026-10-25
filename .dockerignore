@@ -6,7 +6,6 @@ apps
 .preview
 .worktrees
 .claude
-.superpowers
 *.log
 tsconfig.tsbuildinfo
 npm-debug.log*

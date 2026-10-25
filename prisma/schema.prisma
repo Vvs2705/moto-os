@@ -99,7 +99,7 @@ model Organization {
   instagram       String?
   facebook        String?
   mapsUrl         String?
-  // Assinatura SaaS (Mercado Pago). Regras em docs/saas-multitenant-roadmap.md: teste 14 dias sem cartão;
+  // Assinatura SaaS (Mercado Pago). Regras em docs/cobranca.md: teste 14 dias sem cartão;
   // vencida -> 7 dias de tolerância -> SOMENTE LEITURA (nunca apaga); cancelada -> dados guardados 90 dias.
   plan                 Plan               @default(ESSENCIAL)
   subscriptionStatus   SubscriptionStatus @default(TRIALING)

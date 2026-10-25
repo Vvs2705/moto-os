@@ -6,8 +6,8 @@ import { ensureDeviceId, initializeLocalDatabase, type LocalDbExecutor } from ".
 export const LOCAL_DB_URL = "sqlite:oficina.db";
 export const APP_VERSION = "0.1.0";
 // Build-time default for the login screen. IMPORTANT: the CSP connect-src in src-tauri/tauri.conf.json
-// only allows loopback and *.vercel.app, so pointing a build at another server means changing both
-// (VITE_API_BASE_URL and that connect-src) — see docs/distribuicao-assinatura-e-autoupdate.md.
+// only allows https://moto-os.vercel.app (plus loopback in devCsp), so pointing a build at another server
+// means changing both (VITE_API_BASE_URL and that connect-src) — see docs/desktop.md.
 export const DEFAULT_API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000";
 
 export type LocalBoot = { db: LocalDbExecutor; deviceId: string };
