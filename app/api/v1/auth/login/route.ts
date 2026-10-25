@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     const ip = clientIp(request.headers);
     const user = await db.user.findUnique({ where: { email }, include: { memberships: { orderBy: { id: "asc" }, include: { organization: { select: { name: true } } } } } });
     const membership = user?.memberships[0];
-    const passwordOk = await checkPassword(user, body.password); // sempre roda o bcrypt, mesmo sem usuário
+    const passwordOk = await checkPassword(user, body.password, ip); // sempre roda o bcrypt, mesmo sem usuário
     if (!user || !membership || !passwordOk) {
       if (user && membership) await audit({ organizationId: membership.organizationId, userId: user.id, action: "auth.login.failed", entity: "User", entityId: user.id, ip });
       return invalid();

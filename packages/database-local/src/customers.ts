@@ -1,5 +1,5 @@
 import type { LocalDbExecutor } from "./bootstrap";
-import { insertWithOutbox, updateWithOutbox, type LocalWriteContext } from "./entity-write";
+import { buildOutboxEvent, insertWithOutbox, outboxInsert, runStatements, updateWithOutbox, type LocalWriteContext, type SqlStatement } from "./entity-write";
 
 export type LocalCustomerInput = {
   organizationId: string;
@@ -89,4 +89,40 @@ export async function updateLocalCustomer(
     { table: "customers", entityType: "Customer", eventType: "CustomerUpdated", organizationId: input.organizationId, id: input.customerId, baseVersion: input.baseVersion, columns, patch: p },
     ctx,
   );
+}
+
+export const ANONYMIZED_CUSTOMER_NAME = "Cliente anonimizado";
+
+/**
+ * Mesmas colunas que o servidor zera em lib/lgpd.ts (anonimizarCliente): cliente, motos dele, nome de quem
+ * assinou o checklist e fotos do cliente/motos (a linha sai da tela e da fila de upload). Idempotente.
+ * Usado pela ação local e pelo pull (CustomerAnonymized vindo de outro computador).
+ */
+export function anonymizeCustomerStatements(organizationId: string, customerId: string, now: string, sync: { status: "PENDING" | "SYNCED"; syncedAt?: string }): SqlStatement[] {
+  const syncSet = sync.status === "SYNCED" ? "sync_status = 'SYNCED', synced_at = ?" : "sync_status = 'PENDING'";
+  const syncParams = sync.status === "SYNCED" ? [sync.syncedAt ?? now] : [];
+  const vehicles = "SELECT id FROM vehicles WHERE organization_id = ? AND customer_id = ?";
+  return [
+    { sql: `UPDATE customers SET name = ?, document = NULL, phone = NULL, whatsapp = NULL, email = NULL, address = NULL, city = NULL, notes = NULL, marketing_consent = 0, version = version + 1, ${syncSet}, updated_at = ? WHERE id = ? AND organization_id = ?`,
+      params: [ANONYMIZED_CUSTOMER_NAME, ...syncParams, now, customerId, organizationId] },
+    { sql: `UPDATE vehicles SET plate = NULL, chassis = NULL, renavam = NULL, engine_number = NULL, notes = NULL, version = version + 1, ${syncSet}, updated_at = ? WHERE organization_id = ? AND customer_id = ?`,
+      params: [...syncParams, now, organizationId, customerId] },
+    { sql: "UPDATE checklist_entries SET signed_name = NULL WHERE organization_id = ? AND work_order_id IN (SELECT id FROM work_orders WHERE organization_id = ? AND customer_id = ?)",
+      params: [organizationId, organizationId, customerId] },
+    { sql: `UPDATE media SET original_name = 'removido', deleted_at = ?, updated_at = ? WHERE organization_id = ? AND deleted_at IS NULL AND ((entity_type = 'Customer' AND entity_id = ?) OR (entity_type = 'Vehicle' AND entity_id IN (${vehicles})))`,
+      params: [now, now, organizationId, customerId, organizationId, customerId] },
+  ];
+}
+
+/** Pedido de eliminação do titular (LGPD art. 18). Irreversível; o servidor confere a permissão "privacy". */
+export async function anonymizeLocalCustomer(db: LocalDbExecutor, input: { organizationId: string; customerId: string }, ctx: LocalWriteContext) {
+  const [row] = await db.select<{ id: string }>("SELECT id FROM customers WHERE id = ? AND organization_id = ? AND deleted_at IS NULL", [input.customerId, input.organizationId]);
+  if (!row) throw new Error("Cliente não encontrado.");
+  const now = ctx.now ?? new Date();
+  const event = buildOutboxEvent(
+    { organizationId: input.organizationId, entityType: "Customer", entityId: input.customerId, eventType: "CustomerAnonymized", operation: "UPDATE", payload: { id: input.customerId } },
+    { ...ctx, now },
+  );
+  await runStatements(db, [...anonymizeCustomerStatements(input.organizationId, input.customerId, now.toISOString(), { status: "PENDING" }), outboxInsert(event)]);
+  return { outboxEventId: event.id };
 }
