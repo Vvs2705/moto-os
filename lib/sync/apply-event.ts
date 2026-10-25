@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { canTransitionWorkOrder, hasPermission, partNatures, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue, type RoleValue } from "@/packages/domain/src";
-import { mediaMimeTypes } from "@/packages/sync/src";
+import { mediaMimeTypes, partSaleItemId, quoteItemId, workOrderItemId } from "@/packages/sync/src";
 import { anonimizarCliente } from "@/lib/lgpd";
 import { deleteMedia } from "@/lib/media-storage";
 import { consumingWorkOrderStatuses, lockProducts } from "@/lib/stock-guard";
@@ -156,13 +156,14 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const p = z.object({ id: uuid, customerId: z.string(), vehicleId: z.string(), number: z.string().min(1), totalCents: int.nonnegative(), validUntil: z.string(), notes: optionalText, items: z.array(quoteItem).min(1).max(200) }).parse(event.payload);
     await assertOwned(tx.vehicle.findFirst({ where: { id: p.vehicleId, customerId: p.customerId, organizationId: ctx.organizationId } }), "Cliente/moto inválido.");
     const items: Prisma.QuoteItemCreateWithoutQuoteInput[] = [];
-    for (const i of p.items) {
+    for (const [index, i] of p.items.entries()) {
       let unitCost = "0.00";
       if (i.productId) {
         const product = await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
         unitCost = product.cost.toString();
       }
-      items.push({ version: 1, type: i.type, description: i.description, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), nature: i.nature ?? undefined, product: i.productId ? { connect: { id: i.productId } } : undefined });
+      // id derivado (packages/sync/src/ids.ts): o mesmo que o PC de origem e os outros PCs gravaram
+      items.push({ id: quoteItemId(p.id, 1, index), version: 1, type: i.type, description: i.description, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), nature: i.nature ?? undefined, product: i.productId ? { connect: { id: i.productId } } : undefined });
     }
     await tx.quote.create({ data: { id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, vehicleId: p.vehicleId, number: p.number, total: cents(p.totalCents), validUntil: new Date(p.validUntil), notes: p.notes, createdAt: new Date(event.createdAt), items: { create: items } } });
   },
@@ -174,13 +175,13 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     if (p.quoteVersion !== quote.currentVersion + 1) throw new Error(`Conflito: versão de orçamento ${p.quoteVersion} não sucede a atual ${quote.currentVersion}.`);
     // avança a versão ANTES dos itens: duas versões "N+1" concorrentes não gravam itens em dobro na mesma versão
     await compareAndSet(tx.quote.updateMany({ where: { id: quote.id, organizationId: ctx.organizationId, currentVersion: quote.currentVersion, status: { in: ["DRAFT", "SENT"] } }, data: { currentVersion: p.quoteVersion, total: cents(p.totalCents) } }), `Conflito: o orçamento mudou de versão enquanto a versão ${p.quoteVersion} era aplicada.`);
-    for (const i of p.items) {
+    for (const [index, i] of p.items.entries()) {
       let unitCost = "0.00";
       if (i.productId) {
         const product = await assertOwned(tx.product.findFirst({ where: { id: i.productId, organizationId: ctx.organizationId } }), "Produto inválido.");
         unitCost = product.cost.toString();
       }
-      await tx.quoteItem.create({ data: { quoteId: quote.id, version: p.quoteVersion, type: i.type, description: i.description, productId: i.productId ?? undefined, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), nature: i.nature ?? undefined } });
+      await tx.quoteItem.create({ data: { id: quoteItemId(quote.id, p.quoteVersion, index), quoteId: quote.id, version: p.quoteVersion, type: i.type, description: i.description, productId: i.productId ?? undefined, quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost, discount: cents(i.discountCents), nature: i.nature ?? undefined } });
     }
   },
 
@@ -199,7 +200,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     await tx.workOrder.create({
       data: {
         id: p.workOrder.id, organizationId: ctx.organizationId, customerId: quote.customerId, vehicleId: quote.vehicleId, quoteId: quote.id, number: p.workOrder.number, status: "APPROVED", entryKm: p.workOrder.entryKm, total: quote.total, partsAuthorization: p.partsAuthorization ?? undefined, entryAt: when, createdAt: when,
-        items: { create: quote.items.filter((i) => i.version === p.approvedVersion).map((i) => ({ type: i.type, description: i.description, productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice, unitCost: i.unitCost, nature: i.nature })) },
+        items: { create: quote.items.filter((i) => i.version === p.approvedVersion).map((i) => ({ id: workOrderItemId(p.workOrder.id, i.id), type: i.type, description: i.description, productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice, unitCost: i.unitCost, nature: i.nature })) },
         statusHistory: { create: { id: p.workOrder.historyId, toStatus: "APPROVED", userId: ctx.userId, note: "OS criada a partir de orçamento aprovado", createdAt: when } },
       },
     });
@@ -240,7 +241,7 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       data: {
         id: p.id, organizationId: ctx.organizationId, customerId: p.customerId ?? undefined, number: p.number, total: cents(p.totalCents),
         paymentMethod: p.paymentMethod, note: p.note, userId: ctx.userId, partsAuthorization: p.partsAuthorization ?? undefined, createdAt: when,
-        items: { create: p.items.map((i) => ({ productId: i.productId, description: i.description ?? "", quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost: cents(i.unitCostCents), nature: i.nature ?? undefined })) },
+        items: { create: p.items.map((i, index) => ({ id: partSaleItemId(p.id, index), productId: i.productId, description: i.description ?? "", quantity: thousandths(i.quantityThousandths), unitPrice: cents(i.unitPriceCents), unitCost: cents(i.unitCostCents), nature: i.nature ?? undefined })) },
       },
     });
 
@@ -320,16 +321,26 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
   async WorkOrderNotesUpdated(tx, event, ctx) {
     // Observação do mecânico: dado interno da oficina. Sobe para a nuvem para não se perder
     // na troca de máquina, mas NUNCA é exposto pelo portal do cliente (ver app/api/portal).
-    const p = z.object({ ...versioned, mechanicNotes: optionalText, mechanicName: optionalText }).parse(event.payload);
+    const notesFields = { mechanicNotes: optionalText, mechanicName: optionalText };
+    const p = z.object({ ...versioned, ...notesFields, previous: z.object(notesFields).optional() }).parse(event.payload);
     const row = await assertOwned(tx.workOrder.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "OS não encontrada.");
-    // ponytail: WorkOrder não tem coluna de versão no servidor — os outros handlers de OS
-    // guardam pelo status. O guard otimista de versão roda no dispositivo (work_orders.version).
-    // Se um dia duas bancadas editarem a MESMA observação em paralelo, aí sim vale a coluna syncVersion.
     // O responsável pela observação é quem está autenticado (mechanicUserId do payload é descartado).
-    await tx.workOrder.update({
-      where: { id: row.id },
-      data: { mechanicNotes: p.mechanicNotes ?? null, mechanicUserId: p.mechanicNotes ? ctx.userId : null, mechanicName: p.mechanicNotes ? (p.mechanicName ?? null) : null },
-    });
+    const data = { mechanicNotes: p.mechanicNotes ?? null, mechanicUserId: p.mechanicNotes ? ctx.userId : null, mechanicName: p.mechanicNotes ? (p.mechanicName ?? null) : null };
+    // Antes era a última gravação que valia: duas bancadas editando a mesma observação, a que sincronizava
+    // depois apagava a outra sem ninguém saber. Agora o dispositivo manda o texto de onde partiu (`previous`)
+    // e a gravação é compare-and-set sobre ELE: só conflita quem mexeu na MESMA observação. Uma troca de
+    // status feita no balcão enquanto o mecânico escreve não derruba a observação (a versão da OS mudou,
+    // o texto não). Escrever o mesmo texto que já está lá também não é conflito.
+    // Dispositivo antigo (sem `previous`) continua como antes.
+    const alreadyThere = (row.mechanicNotes ?? null) === data.mechanicNotes && (row.mechanicName ?? null) === data.mechanicName;
+    if (!p.previous || alreadyThere) {
+      await tx.workOrder.update({ where: { id: row.id }, data });
+      return;
+    }
+    await compareAndSet(
+      tx.workOrder.updateMany({ where: { id: row.id, organizationId: ctx.organizationId, mechanicNotes: p.previous.mechanicNotes ?? null, mechanicName: p.previous.mechanicName ?? null }, data }),
+      "Conflito: a observação desta OS foi alterada em outro computador. Abra a OS, confira o texto atual e escreva de novo.",
+    );
   },
 
   async CashOpened(tx, event, ctx) {

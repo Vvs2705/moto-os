@@ -1,5 +1,5 @@
-import { bootstrapFromSnapshot, getLocalSyncSummary, listLocalOutboxErrors, listLocalSyncConflicts, pullRemoteChanges, pushLocalOutbox, resolveLocalSyncConflict, type LocalDbExecutor, type PendingOutboxEvent, type RemoteChange, type SyncPushAck } from "../../../packages/database-local/src";
-import { formatSyncIndicator, type SyncSnapshot, type SyncSummary } from "../../../packages/sync/src";
+import { bootstrapFromSnapshot, getLocalSyncSummary, readSnapshotParts, listLocalOutboxErrors, listLocalSyncConflicts, pullRemoteChanges, pushLocalOutbox, resolveLocalSyncConflict, type LocalDbExecutor, type PendingOutboxEvent, type RemoteChange, type SyncPushAck } from "../../../packages/database-local/src";
+import { formatSyncIndicator, SNAPSHOT_NDJSON, type SnapshotPart, type SyncSnapshot, type SyncSummary } from "../../../packages/sync/src";
 import { getDeviceToken } from "./auth";
 import { uploadPendingMedia } from "./files";
 
@@ -54,19 +54,22 @@ export function httpPullTransport(apiBaseUrl: string) {
   };
 }
 
-// Carga inicial de PC novo (GET /api/v1/sync/snapshot). 404 = servidor ainda sem a rota; 413 = oficina grande
-// demais para uma resposta só: nos dois casos segue só com o pull desde o início do log (comportamento antigo).
-// Erro passageiro (rede, 5xx) tenta de novo no próximo ciclo; a carga é atômica, então nada fica pela metade.
+// Carga inicial de PC novo (GET /api/v1/sync/snapshot). Pede o formato em lotes (NDJSON): o servidor manda a
+// oficina aos pedaços e cada lote é gravado ao chegar, sem limite de tamanho. Servidor antigo responde JSON
+// inteiro. 404 = servidor ainda sem a rota; 413 = servidor antigo com oficina grande demais para uma resposta
+// só: nos dois casos segue só com o pull desde o início do log. Erro passageiro (rede, 5xx, carga cortada no
+// meio) tenta de novo no próximo ciclo, e a carga só é marcada como feita quando chega inteira.
 export function httpSnapshotTransport(apiBaseUrl: string) {
   return {
-    async snapshot(): Promise<SyncSnapshot | null> {
+    async snapshot(): Promise<SyncSnapshot | AsyncIterable<SnapshotPart> | null> {
       const token = await getDeviceToken();
       if (!token) throw new Error("Este computador ainda não tem acesso ao servidor. Entre uma vez com internet para sincronizar.");
-      const res = await request(`${apiBaseUrl}/api/v1/sync/snapshot`, { headers: { authorization: `Bearer ${token}` } });
+      const res = await request(`${apiBaseUrl}/api/v1/sync/snapshot`, { headers: { authorization: `Bearer ${token}`, accept: `${SNAPSHOT_NDJSON}, application/json` } });
       if (res.status === 404 || res.status === 413) return null;
       if (!res.ok) {
         throw await apiError(res, "baixar os dados da oficina");
       }
+      if ((res.headers.get("content-type") ?? "").includes(SNAPSHOT_NDJSON) && res.body) return readSnapshotParts(res.body);
       return res.json();
     },
   };

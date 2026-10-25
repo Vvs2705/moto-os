@@ -1,5 +1,6 @@
 import { guardChanged } from "./transaction";
 import { assertPartNatureAuthorization, assertWorkOrderReopen, assertWorkOrderTransition, type PartNature, type WorkOrderStatusValue } from "../../domain/src";
+import { workOrderItemId } from "../../sync/src/ids";
 import type { LocalDbExecutor } from "./bootstrap";
 import { auditInsert } from "./audit";
 import { buildWorkOrderStockConsumption, getLocalStockAvailability } from "./stock";
@@ -79,6 +80,8 @@ export type WorkOrderItemInput = {
   unitPriceCents: number;
   unitCostCents: number;
   nature?: PartNature | null;
+  /** Chave do id derivado (packages/sync/src/ids.ts): o id do item de orçamento de origem, se houver. */
+  sourceKey?: string;
 };
 
 async function assertVehicleBelongsToCustomer(db: LocalDbExecutor, organizationId: string, customerId: string, vehicleId: string) {
@@ -127,11 +130,11 @@ export async function buildWorkOrderCreateStatements(db: LocalDbExecutor, input:
       params: [workOrderId, input.organizationId, input.customerId, input.vehicleId, input.quoteId ?? null, number, status, input.entryKm, input.complaint ?? null,
         nowIso, input.expectedAt ?? null, input.totalCents ?? 0, input.partsAuthorization ?? null, ctx.deviceId, ctx.deviceId, nowIso, nowIso],
     },
-    ...items.map((item) => ({
+    ...items.map((item, index) => ({
       sql: `INSERT INTO work_order_items (id, organization_id, work_order_id, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, nature,
               version, sync_status, device_id, created_by_device_id, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
-      params: [globalThis.crypto.randomUUID(), input.organizationId, workOrderId, item.type, item.description, item.productId ?? null, item.quantityThousandths,
+      params: [workOrderItemId(workOrderId, item.sourceKey ?? String(index)), input.organizationId, workOrderId, item.type, item.description, item.productId ?? null, item.quantityThousandths,
         item.unitPriceCents, item.unitCostCents, item.nature ?? null, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
     })),
     historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId, from: null, to: status, userId: input.userId, note: input.historyNote ?? null, deviceId: ctx.deviceId, now: nowIso }),
@@ -317,6 +320,17 @@ export async function updateLocalWorkOrderNotes(db: LocalDbExecutor, input: Upda
   if (input.mechanicName !== undefined) columns.mechanic_name = input.mechanicName ?? null;
   if (Object.keys(columns).length === 0) throw new Error("Nenhum campo para atualizar.");
 
+  // Texto de onde a edição partiu: o servidor e os outros PCs só aceitam se a observação ainda for esta
+  // (compare-and-set do conteúdo — ver WorkOrderNotesUpdated em lib/sync/apply-event.ts).
+  const [current] = await db.select<{ mechanic_notes: string | null; mechanic_name: string | null }>(
+    "SELECT mechanic_notes, mechanic_name FROM work_orders WHERE id = ? AND organization_id = ? AND version = ?", [input.workOrderId, input.organizationId, input.baseVersion]);
+  if (!current) throw new Error("Esta OS foi alterada em outro balcão ao mesmo tempo. Recarregue e tente de novo.");
+  // campo não informado = não muda (antes ia null no evento e o servidor apagava o que estava lá)
+  const next = {
+    mechanicNotes: input.mechanicNotes !== undefined ? (input.mechanicNotes ?? null) : current.mechanic_notes,
+    mechanicName: input.mechanicName !== undefined ? (input.mechanicName ?? null) : current.mechanic_name,
+  };
+
   const now = (ctx.now ?? new Date()).toISOString();
   const keys = Object.keys(columns);
   const event = buildOutboxEvent(
@@ -324,7 +338,10 @@ export async function updateLocalWorkOrderNotes(db: LocalDbExecutor, input: Upda
       organizationId: input.organizationId, entityType: "WorkOrder", entityId: input.workOrderId,
       eventType: "WorkOrderNotesUpdated", operation: "UPDATE",
       // a observação viaja para o servidor (é dado da oficina), mas nunca para o portal
-      payload: { mechanicNotes: input.mechanicNotes ?? null, mechanicUserId: input.mechanicUserId ?? null, mechanicName: input.mechanicName ?? null, baseVersion: input.baseVersion, resultVersion: input.baseVersion + 1, userId: input.userId },
+      payload: {
+        ...next, mechanicUserId: input.mechanicUserId ?? null, baseVersion: input.baseVersion, resultVersion: input.baseVersion + 1, userId: input.userId,
+        previous: { mechanicNotes: current.mechanic_notes, mechanicName: current.mechanic_name },
+      },
     },
     { ...ctx, now: new Date(now) },
   );
