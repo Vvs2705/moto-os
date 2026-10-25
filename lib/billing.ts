@@ -38,6 +38,8 @@ export type EventoCobranca = {
   plan?: PlanCode; // deduzido do valor pago; default: plano já gravado na org
   billingCycle?: BillingCycle;
   periodEnd?: Date; // se ausente: paidAt + 1 mês (MENSAL) ou + 12 meses (ANUAL)
+  // Valor ou moeda que não batem com nenhum plano: o evento é gravado e auditado, a organização não muda.
+  valorDivergente?: boolean;
 };
 
 /**
@@ -50,9 +52,11 @@ export async function aplicarEventoCobranca(e: EventoCobranca): Promise<{ duplic
     await db.$transaction(async (tx) => {
       await tx.billingEvent.create({ data: { organizationId: e.organizationId, externalId: e.externalId, type: e.type, status: e.status, amountCents: e.amountCents ?? null, raw: (e.raw ?? undefined) as Prisma.InputJsonValue | undefined } });
       const org = await tx.organization.findUniqueOrThrow({ where: { id: e.organizationId }, select: SUB_FIELDS });
-      const data = mudanca(e, org, now);
+      // Qualquer status: o estorno de um pagamento fora da tabela também não mexe numa assinatura em dia.
+      const divergente = Boolean(e.valorDivergente) && e.type === "payment";
+      const data = divergente ? null : mudanca(e, org, now);
       if (data) await tx.organization.update({ where: { id: e.organizationId }, data });
-      await audit({ organizationId: e.organizationId, action: `billing.${e.type}`, entity: "Organization", entityId: e.organizationId, before: { subscriptionStatus: org.subscriptionStatus, currentPeriodEnd: org.currentPeriodEnd }, after: { externalId: e.externalId, status: e.status, ...data } });
+      await audit({ organizationId: e.organizationId, action: divergente ? "billing.payment.valor_divergente" : `billing.${e.type}`, entity: "Organization", entityId: e.organizationId, before: { subscriptionStatus: org.subscriptionStatus, currentPeriodEnd: org.currentPeriodEnd }, after: { externalId: e.externalId, status: e.status, ...(divergente ? { amountCents: e.amountCents ?? null } : data) } });
     });
     return { duplicado: false };
   } catch (err) {

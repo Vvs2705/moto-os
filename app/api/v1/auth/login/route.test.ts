@@ -23,7 +23,9 @@ const userUpdateManyAndReturn = vi.fn(async ({ data }: { data: Record<string, un
   counters[field] += 1;
   return [{ [field]: counters[field] }];
 });
+vi.mock("@/lib/rate-limit-db", () => ({ hitRateLimit: async () => true })); // limite por IP: lib/session.test.ts
 vi.mock("@/lib/db", () => ({ db: {
+  rateLimit: { deleteMany: async () => ({ count: 0 }) },
   user: {
     findUnique: (...a: unknown[]) => userFindUnique(...a), update: (...a: unknown[]) => userUpdate(...a),
     updateMany: (...a: unknown[]) => userUpdateMany(...a), updateManyAndReturn: (a: { data: Record<string, unknown> }) => userUpdateManyAndReturn(a),
@@ -92,9 +94,9 @@ describe("POST /api/v1/auth/login", () => {
     expect((await login()).status).toBe(200);
   });
 
-  it("5ª senha errada bloqueia a conta 15 min; bloqueada, a senha certa recebe o mesmo 401", async () => {
+  it("20ª senha errada (teto da conta) bloqueia a conta 15 min; bloqueada, a senha certa recebe o mesmo 401", async () => {
     userFindUnique.mockResolvedValue(user());
-    counters.failedLoginCount = 4;
+    counters.failedLoginCount = 19;
     const res = await login({ password: "errada" });
     expect(res.status).toBe(401);
     expect((await res.json()).error).toBe("Credenciais inválidas.");

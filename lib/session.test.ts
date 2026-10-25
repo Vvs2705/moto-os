@@ -51,8 +51,16 @@ const userUpdateMany = vi.fn(async ({ where, data }: { where: Where; data: Recor
   apply(data); return { count: 1 };
 });
 
+// Limite por conta + IP (tabela RateLimit): contador em memória, atômico como o INSERT ... ON CONFLICT.
+const limits = new Map<string, number>();
+vi.mock("./rate-limit-db", () => ({
+  hitRateLimit: async (key: string, limit: number) => { await tick(); const n = (limits.get(key) ?? 0) + 1; limits.set(key, n); return n <= limit; },
+}));
+const rateLimitDeleteMany = vi.fn(async ({ where }: { where: { key: string } }) => { limits.delete(where.key); return { count: 1 }; });
+
 const membershipFindUnique = vi.fn(), userUpdate = vi.fn(), deviceFindUnique = vi.fn(), deviceUpdate = vi.fn();
 vi.mock("@/lib/db", () => ({ db: {
+  rateLimit: { deleteMany: (a: Parameters<typeof rateLimitDeleteMany>[0]) => rateLimitDeleteMany(a) },
   organizationUser: { findUnique: (...a: unknown[]) => membershipFindUnique(...a) },
   user: {
     update: (...a: unknown[]) => userUpdate(...a),
@@ -72,7 +80,7 @@ const membership = (over: Partial<{ active: boolean; sessionVersion: number; rol
 const bearer = (token: string) => new Request("http://localhost/api/v1/sync/pull", { headers: { authorization: `Bearer ${token}` } });
 
 beforeEach(() => {
-  jar.clear();
+  jar.clear(); limits.clear();
   for (const m of [membershipFindUnique, userUpdate, deviceFindUnique, deviceUpdate, userUpdateMany, userUpdateManyAndReturn]) m.mockClear();
   for (const m of [membershipFindUnique, userUpdate, deviceFindUnique, deviceUpdate]) m.mockReset();
   deviceFindUnique.mockResolvedValue({ id: "dev1", organizationId: "org1", revokedAt: null });
@@ -138,12 +146,20 @@ describe("bloqueio por conta (senha)", () => {
     expect(await session.checkPassword(null, "Senha@123")).toBe(false);
     expect(userUpdateManyAndReturn).not.toHaveBeenCalled();
   });
-  it("senha errada conta; a 5ª bloqueia por 15 min e zera o contador", async () => {
-    expect(await session.checkPassword(user(), "errada")).toBe(false);
+  it("5 erros do mesmo IP travam só aquele IP: o dono entra de outro (achado MÉDIO 7)", async () => {
+    expect(await session.checkPassword(user(), "errada", "6.6.6.6")).toBe(false);
     expect(row.failedLoginCount).toBe(1);
-    for (let i = 0; i < 4; i++) await session.checkPassword(user(), "errada");
+    for (let i = 0; i < 4; i++) await session.checkPassword(user(), "errada", "6.6.6.6");
+    expect(await session.checkPassword(user(), "Senha@123", "6.6.6.6")).toBe(false);
+    expect(row.lockedUntil).toBeNull();
+    expect(await session.checkPassword(user(), "Senha@123", "1.2.3.4")).toBe(true);
+    expect(row.failedLoginCount).toBe(0);
+  });
+  it("20 erros espalhados por IPs travam a conta inteira por 15 min e zeram o contador", async () => {
+    for (let i = 0; i < 20; i++) await session.checkPassword(user(), "errada", `10.0.0.${i}`);
     expect(row.failedLoginCount).toBe(0);
     expect(lockedFor15(row.lockedUntil)).toBe(true);
+    expect(await session.checkPassword(user(), "Senha@123", "1.2.3.4")).toBe(false);
   });
   it("conta bloqueada recusa até a senha certa, sem mexer no contador", async () => {
     row.lockedUntil = new Date(Date.now() + 60_000);
@@ -159,13 +175,13 @@ describe("bloqueio por conta (senha)", () => {
     expect(await session.checkPassword(user(), "Senha@123")).toBe(true);
     expect(row.failedLoginCount).toBe(0);
   });
-  it("20 senhas erradas em paralelo terminam com a conta bloqueada", async () => {
-    const results = await Promise.all(Array.from({ length: 20 }, () => session.checkPassword(user(), "errada")));
+  it("20 senhas erradas em paralelo, de IPs diferentes, terminam com a conta bloqueada", async () => {
+    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => session.checkPassword(user(), "errada", `10.0.1.${i}`)));
     expect(results.every((r) => r === false)).toBe(true);
     expect(lockedFor15(row.lockedUntil)).toBe(true);
     expect(await session.checkPassword(user(), "Senha@123")).toBe(false);
   });
-  it("em rajada paralela só as 5 primeiras tentativas valem: a senha certa na 6ª não entra", async () => {
+  it("em rajada paralela do mesmo IP só as 5 primeiras tentativas valem: a senha certa na 6ª não entra", async () => {
     const guesses = [...Array.from({ length: 5 }, () => "errada"), "Senha@123", ...Array.from({ length: 14 }, () => "errada")];
     const results = await Promise.all(guesses.map((g) => session.checkPassword(user(), g)));
     expect(results.every((r) => r === false)).toBe(true);

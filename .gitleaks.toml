@@ -1,0 +1,8 @@
+# Regras padrão do gitleaks + exceções revisadas à mão.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Falsos positivos revisados"
+# Vetor público da RFC 6238 (Apêndice B) usado nos testes de TOTP: não é segredo.
+regexes = ['''GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ''']

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { createLocalCustomer, listLocalCustomers, recoverStuckOutbox, updateLocalCustomer, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
+import { anonymizeLocalCustomer, createLocalCustomer, listLocalCustomers, recoverStuckOutbox, updateLocalCustomer, type LocalCustomerRow, type LocalDbExecutor } from "../../../packages/database-local/src";
 import { loadStoredAuth, loginOffline, loginOnline, TwoFactorRequiredError, type StoredAuth } from "./auth";
 import { runDailyBackup } from "./backup";
 import {
@@ -17,7 +17,7 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
-import { documentLabel, entityLabel, roleLabel, syncEventTypeLabel } from "../../../packages/domain/src";
+import { documentLabel, entityLabel, hasPermission, roleLabel, syncEventTypeLabel, type RoleValue } from "../../../packages/domain/src";
 import { EmptyState, ErrorLine, PageHead, SyncBadge, cleanText, documentMask, errorMessage, onlyDigits, parseDocument, parseEmail, type PageContext } from "./ui";
 
 type Theme = "dark" | "light";
@@ -302,7 +302,7 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
           <div key={page} className="anim-page">
             {page === "dashboard" && <DashboardPage db={db} ctx={ctx} version={dataVersion} userName={auth.session.name} portalUrl={portalUrl} onNavigate={setPage} />}
             {page === "pos" && <PosPage db={db} ctx={ctx} version={dataVersion} onChanged={onChanged} />}
-            {page === "customers" && <Customers db={db} ctx={ctx} onChanged={onChanged} />}
+            {page === "customers" && <Customers db={db} ctx={ctx} canAnonymize={hasPermission(auth.session.role as RoleValue, "privacy")} onChanged={onChanged} />}
             {page === "vehicles" && <VehiclesPage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "inventory" && <InventoryPage db={db} ctx={ctx} onChanged={onChanged} />}
             {page === "quotes" && <QuotesPage db={db} ctx={ctx} onChanged={onChanged} />}
@@ -344,12 +344,14 @@ function CustomerInputs({ draft, onChange, autoFocus }: { draft: CustomerDraft; 
   );
 }
 
-function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageContext; onChanged: () => void }) {
+function Customers({ db, ctx, canAnonymize, onChanged }: { db: LocalDbExecutor; ctx: PageContext; canAnonymize: boolean; onChanged: () => void }) {
   const [customers, setCustomers] = useState<LocalCustomerRow[]>([]);
   const [draft, setDraft] = useState<CustomerDraft>(emptyCustomer);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<({ id: string; baseVersion: number } & CustomerDraft) | null>(null);
+  // Anonimizar é irreversível: o primeiro clique só pede a confirmação na própria linha.
+  const [anonymizing, setAnonymizing] = useState<string | null>(null);
   const refresh = useCallback(() => listLocalCustomers(db, ctx.organizationId).then(setCustomers).catch((e: unknown) => setError(errorMessage(e))), [db, ctx.organizationId]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -371,6 +373,17 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
     try {
       await updateLocalCustomer(db, { organizationId: ctx.organizationId, customerId: editing.id, baseVersion: editing.baseVersion, patch: customerFields(editing) }, { deviceId: ctx.deviceId });
       setEditing(null); setError(null);
+      await refresh();
+      onChanged();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  async function anonymize(customerId: string) {
+    try {
+      await anonymizeLocalCustomer(db, { organizationId: ctx.organizationId, customerId }, { deviceId: ctx.deviceId });
+      setAnonymizing(null); setError(null);
       await refresh();
       onChanged();
     } catch (e) {
@@ -433,6 +446,14 @@ function Customers({ db, ctx, onChanged }: { db: LocalDbExecutor; ctx: PageConte
                         <td>
                           <div className="cell-actions">
                             <button className="btn btn-quiet btn-sm" onClick={() => setEditing({ id: c.id, baseVersion: c.version, name: c.name, document: c.document ? documentMask(c.document) : "", phone: c.phone ?? "", whatsapp: c.whatsapp ?? "", email: c.email ?? "" })}><IconEdit size={13} /> Editar</button>
+                            {canAnonymize && (anonymizing === c.id ? (
+                              <>
+                                <button className="btn btn-danger btn-sm" onClick={() => void anonymize(c.id)} title="Apaga nome, CPF, contatos, placas e fotos deste cliente. Não dá para desfazer.">Confirmar: anonimizar (não dá para desfazer)</button>
+                                <button className="btn btn-quiet btn-sm" aria-label="Cancelar anonimização" title="Cancelar" onClick={() => setAnonymizing(null)}><IconX size={13} /></button>
+                              </>
+                            ) : (
+                              <button className="btn btn-quiet btn-sm" onClick={() => setAnonymizing(c.id)} title="Pedido do cliente para apagar os dados dele (LGPD)">Anonimizar</button>
+                            ))}
                           </div>
                         </td>
                       </>
