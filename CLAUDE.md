@@ -23,7 +23,7 @@
 
 ## Ambiente (dev local nesta máquina)
 - Postgres do projeto: container Docker `caio-motos-db-1` na porta **5433** (o cliente NÃO usa Docker;
-  Docker é só dev — o cliente instala o `.exe` com SQLite embutido; o Postgres de produção fica na nuvem/Fly.io).
+  Docker é só dev — o cliente instala o `.exe` com SQLite embutido; o Postgres de produção fica na nuvem: hoje Neon, destino Supabase SP — ver `docs/architecture.md`).
 - `next dev` precisa do `DATABASE_URL` **inline** (senão conecta no Postgres errado da 5432).
 - Validar: `npx vitest --run` (unit) · `npx tsc --noEmit` (raiz e `apps/desktop`) · e2e precisa do Postgres 5433 + `next dev -p 3000`.
 

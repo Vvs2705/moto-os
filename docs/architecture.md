@@ -42,7 +42,7 @@ packages/domain, sync, device                     packages/domain (mesmas regras
 | Instalador desktop | `public/Moto-OS-setup.exe`, servido pela Vercel | mesmo arquivo, novo build apontando para o domínio próprio |
 
 Motivo da troca: o plano Hobby da Vercel proíbe uso comercial e o Neon gratuito não comporta o pull a cada
-30 s de mais de uma oficina. O guia da nova stack fica em `docs/DEPLOY.md`. Até o corte, a produção segue
+30 s de mais de uma oficina. O guia da nova stack fica em [DEPLOY.md](DEPLOY.md). Até o corte, a produção segue
 na coluna "Hoje".
 
 ## Desenvolvimento local

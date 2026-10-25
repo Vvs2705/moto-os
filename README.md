@@ -40,7 +40,7 @@ página de login (`public/Moto-OS-setup.exe`) e aponta para `https://moto-os.ver
 
 **Destino (em preparação):** Google Cloud Run em São Paulo + Supabase em São Paulo (banco e fotos), com
 domínio próprio na Cloudflare. A troca exige um instalador novo do desktop, porque a URL do servidor fica
-gravada no app. O passo a passo da nova stack fica em `docs/DEPLOY.md`.
+gravada no app. O passo a passo da nova stack fica em [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Rodar localmente
 
@@ -82,6 +82,7 @@ O CI (`.github/workflows/ci.yml`) roda vitest, tsc (raiz e desktop) e os dois bu
 ## Documentação
 
 - [`docs/architecture.md`](docs/architecture.md): visão geral e princípios.
+- [`docs/DEPLOY.md`](docs/DEPLOY.md): implantação na nova stack (Cloud Run + Supabase).
 - [`docs/offline-first.md`](docs/offline-first.md), [`docs/sync.md`](docs/sync.md),
   [`docs/conflicts.md`](docs/conflicts.md): como o desktop trabalha sem internet e sincroniza.
 - [`docs/database.md`](docs/database.md): SQLite local e Postgres da nuvem.
