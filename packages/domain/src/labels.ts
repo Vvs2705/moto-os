@@ -115,6 +115,9 @@ export const auditActionLabels: Record<string, string> = {
   "email.falha": "Falha ao enviar e-mail",
   "billing.checkout": "Iniciou pagamento da assinatura",
   "billing.purge": "Dados apagados após fim da assinatura",
+  "billing.payment.valor_divergente": "Pagamento com valor fora dos planos (assinatura não alterada)",
+  "auth.login.blocked": "Entrada bloqueada por tentativas erradas",
+  "customer.anonymized": "Cliente anonimizado a pedido (LGPD)",
   "organization.signup": "Oficina cadastrada",
   "organization.update": "Dados da empresa alterados",
   "organization.portal.update": "Perfil público alterado",
@@ -152,7 +155,7 @@ export const entityLabel = (entity: string): string => entityLabels[entity] ?? e
 
 // Eventos do sync (packages/sync syncEventTypes) para a fila e os conflitos na tela de Sincronização.
 export const syncEventTypeLabels: Record<string, string> = {
-  CustomerCreated: "Cliente cadastrado", CustomerUpdated: "Cliente alterado",
+  CustomerCreated: "Cliente cadastrado", CustomerUpdated: "Cliente alterado", CustomerAnonymized: "Cliente anonimizado (LGPD)",
   VehicleCreated: "Moto cadastrada", VehicleUpdated: "Moto alterada",
   ProductCreated: "Produto cadastrado", ProductUpdated: "Produto alterado",
   ChecklistCompleted: "Checklist registrado",

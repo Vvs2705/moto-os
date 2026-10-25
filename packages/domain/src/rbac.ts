@@ -1,12 +1,13 @@
 export const roles = ["OWNER", "MANAGER", "ATTENDANT", "MECHANIC", "STOCK", "FINANCE", "ACCOUNTANT"] as const;
-export const permissions = ["customers", "vehicles", "quotes", "orders", "inventory", "finance", "cash", "reports", "audit"] as const;
+export const permissions = ["customers", "vehicles", "quotes", "orders", "inventory", "finance", "cash", "reports", "audit", "privacy"] as const;
 
 export type RoleValue = (typeof roles)[number];
 export type PermissionValue = (typeof permissions)[number];
 
 const rolePermissions: Record<RoleValue, Array<PermissionValue | "*">> = {
   OWNER: ["*"],
-  MANAGER: ["customers", "vehicles", "quotes", "orders", "inventory", "finance", "cash", "reports", "audit"],
+  // privacy = anonimizar cliente a pedido (LGPD): irreversível, só dono e gerente.
+  MANAGER: ["customers", "vehicles", "quotes", "orders", "inventory", "finance", "cash", "reports", "audit", "privacy"],
   ATTENDANT: ["customers", "vehicles", "quotes", "orders"],
   MECHANIC: ["orders"],
   STOCK: ["inventory"],

@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { assertWritable } from "@/lib/billing";
 import { createSession, destroySession, requireSession, assertPermission, createPendingTwoFactor, getPendingTwoFactor, destroyPendingTwoFactor, checkPassword, verifySecondFactor, clientIp } from "@/lib/session";
 import { audit } from "@/lib/audit";
+import { consumingWorkOrderStatuses, lockProducts, stockBalance } from "@/lib/stock-guard";
 import { parseBRNumber, passwordRejectionReason, statusLabel, userError } from "@/packages/domain/src";
 import { canTransition } from "@/lib/workflow";
 import { AccountType, CashMovementType, ItemType, QuoteStatus, StockMovementType, WorkOrderStatus, Role, Prisma } from "@prisma/client";
@@ -36,7 +37,7 @@ export async function loginAction(formData: FormData) {
   const ip = clientIp(await headers());
   const user = await db.user.findUnique({ where:{email}, include:{memberships:{orderBy:{id:"asc"}}} });
   const m = user?.memberships[0];
-  const ok = await checkPassword(user, password); // sempre roda o bcrypt (sem enumeração por tempo); bloqueio por conta dentro
+  const ok = await checkPassword(user, password, ip); // sempre roda o bcrypt (sem enumeração por tempo); bloqueio por conta dentro
   if (!user || !m || !ok) {
     if (user && m) void audit({ organizationId:m.organizationId, userId:user.id, action:"auth.login.failed", entity:"User", entityId:user.id, ip }).catch(()=>undefined);
     redirect("/login?error=1");
@@ -102,6 +103,8 @@ export async function addStock(formData: FormData) {
   if(quantity===0) throw userError("Quantidade inválida.");
   const product=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}}); if(!product) throw userError("Produto inválido.");
   await db.$transaction(async tx=>{
+    // ajuste negativo é saída: mesma guarda da baixa na OS (lock por produto + saldo do ledger)
+    if(quantity<0){ await lockProducts(tx,s.organizationId,[productId]); if(await stockBalance(tx,s.organizationId,productId)< -quantity) throw userError("Estoque insuficiente para essa saída."); }
     await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,type:quantity>0?StockMovementType.PURCHASE:StockMovementType.ADJUSTMENT,quantity,unitCost:unitCost||product.cost,reference:optional(formData.get("reference")),userId:s.userId}});
     if(unitCost>0) await tx.product.update({where:{id:productId},data:{cost:unitCost}});
   });
@@ -183,8 +186,12 @@ export async function consumePart(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders"); const workOrderId=text(formData.get("workOrderId")), productId=text(formData.get("productId")), quantity=num(formData.get("quantity"));
   const wo=await db.workOrder.findFirst({where:{id:workOrderId,organizationId:s.organizationId}}), p=await db.product.findFirst({where:{id:productId,organizationId:s.organizationId}});
   if(!wo||!p||quantity<=0) throw userError("Dados inválidos.");
-  const sum=await db.stockMovement.aggregate({where:{organizationId:s.organizationId,productId},_sum:{quantity:true}}); if(Number(sum._sum.quantity??0)<quantity) throw userError("Estoque insuficiente.");
+  if(!consumingWorkOrderStatuses.includes(wo.status)) throw userError(`OS em ${statusLabel(wo.status)} não aceita consumo de peça.`);
   await db.$transaction(async tx=>{
+    // O saldo era somado FORA da transação e sem lock: duas baixas da última peça passavam juntas e o
+    // estoque ficava negativo. Agora trava o produto (mesmo lock do push do sync) e soma o ledger dentro da tx.
+    await lockProducts(tx,s.organizationId,[productId]);
+    if(await stockBalance(tx,s.organizationId,productId)<quantity) throw userError("Estoque insuficiente.");
     await tx.stockMovement.create({data:{organizationId:s.organizationId,productId,workOrderId,type:StockMovementType.WORK_ORDER_CONSUMPTION,quantity:-quantity,unitCost:p.cost,userId:s.userId,reference:wo.number}});
     if(wo.quoteId) {
       const res=await tx.stockReservation.findFirst({where:{organizationId:s.organizationId,quoteId:wo.quoteId,productId,active:true}});

@@ -1,4 +1,4 @@
-import { get, put } from "@vercel/blob";
+import { del, get, list, put } from "@vercel/blob";
 
 /**
  * Armazenamento de objetos do servidor (fotos das OS e logos). Três destinos, escolhidos pelas variáveis:
@@ -22,10 +22,17 @@ const bucket = () => process.env.SUPABASE_STORAGE_BUCKET || "moto-os";
  * URL do objeto no Storage. `key` já vem sanitizado de quem chama, mas a URL normaliza `..`: um caminho
  * adulterado no banco (logoPath) sairia do bucket. Segmento vazio, `.` ou `..` é recusado aqui.
  */
-function supabaseObjectUrl(scope: "write" | "read", key: string) {
+function checkKey(key: string) {
   const segments = key.split("/");
   if (segments.some((s) => s === "" || s === "." || s === "..")) throw new Error("Caminho de arquivo inválido.");
-  const base = process.env.SUPABASE_URL!.replace(/\/+$/, "");
+  return segments;
+}
+
+const supabaseBase = () => process.env.SUPABASE_URL!.replace(/\/+$/, "");
+
+function supabaseObjectUrl(scope: "write" | "read", key: string) {
+  const segments = checkKey(key);
+  const base = supabaseBase();
   const encoded = segments.map(encodeURIComponent).join("/");
   const prefix = scope === "read" ? "object/authenticated" : "object";
   return `${base}/storage/v1/${prefix}/${encodeURIComponent(bucket())}/${encoded}`;
@@ -64,4 +71,50 @@ export async function getObject(key: string): Promise<Buffer | null> {
   } catch {
     return null;
   }
+}
+
+/** Apaga objetos pela chave (LGPD). Chave que não existe é ignorada. */
+export async function deleteObjects(keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  if (objectBackend() === "supabase") {
+    keys.forEach(checkKey);
+    const res = await fetch(`${supabaseBase()}/storage/v1/object/${encodeURIComponent(bucket())}`, {
+      method: "DELETE",
+      headers: supabaseHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ prefixes: keys }),
+    });
+    if (!res.ok) throw new Error(`Falha ao apagar arquivos do armazenamento (HTTP ${res.status}).`);
+    return;
+  }
+  await del(keys);
+}
+
+/** Apaga tudo dentro de uma "pasta" (ex.: `media/<org>`). Devolve quantos objetos saíram. */
+export async function deleteObjectsByPrefix(folder: string): Promise<number> {
+  checkKey(folder);
+  let total = 0;
+  if (objectBackend() === "supabase") {
+    // Sempre offset 0: cada página listada é apagada antes de pedir a próxima.
+    for (;;) {
+      const res = await fetch(`${supabaseBase()}/storage/v1/object/list/${encodeURIComponent(bucket())}`, {
+        method: "POST",
+        headers: supabaseHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ prefix: folder, limit: 1000, offset: 0 }),
+      });
+      if (!res.ok) throw new Error(`Falha ao listar arquivos do armazenamento (HTTP ${res.status}).`);
+      // Itens sem `id` são subpastas; aqui só há arquivos.
+      const items = ((await res.json()) as { name: string; id: string | null }[]).filter((i) => i.id);
+      if (items.length === 0) return total;
+      await deleteObjects(items.map((i) => `${folder}/${i.name}`));
+      total += items.length;
+    }
+  }
+  let cursor: string | undefined;
+  do {
+    const page = await list({ prefix: `${folder}/`, cursor, limit: 1000 });
+    if (page.blobs.length > 0) await del(page.blobs.map((b) => b.url));
+    total += page.blobs.length;
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+  return total;
 }

@@ -63,7 +63,7 @@ export async function criarPreferenceAnual(p: { orgId: string; plano: PlanCode; 
   return { id: String(r.id), init_point: r.init_point };
 }
 
-export type MpPagamento = { id: number | string; status: string; transaction_amount: number; external_reference?: string | null; date_approved?: string | null; date_created?: string; metadata?: Record<string, unknown> };
+export type MpPagamento = { id: number | string; status: string; transaction_amount: number; currency_id?: string | null; external_reference?: string | null; date_approved?: string | null; date_created?: string; metadata?: Record<string, unknown> };
 export type MpPreapproval = { id: string; status: string; external_reference?: string | null; payer_email?: string; next_payment_date?: string | null };
 
 export const obterPagamento = (id: string) => mp<MpPagamento>(`/v1/payments/${encodeURIComponent(id)}`);

@@ -2,6 +2,9 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { canTransitionWorkOrder, hasPermission, partNatures, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue, type RoleValue } from "@/packages/domain/src";
 import { mediaMimeTypes } from "@/packages/sync/src";
+import { anonimizarCliente } from "@/lib/lgpd";
+import { deleteMedia } from "@/lib/media-storage";
+import { consumingWorkOrderStatuses, lockProducts } from "@/lib/stock-guard";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -15,7 +18,11 @@ export type IncomingSyncEvent = {
   createdAt: string;
 };
 
-export type ApplyContext = { organizationId: string; deviceId: string; userId: string };
+export type ApplyContext = {
+  organizationId: string; deviceId: string; userId: string;
+  // Efeitos fora do banco (apagar arquivo no Blob): quem chama roda DEPOIS do commit, nunca dentro da transação.
+  afterCommit?: Array<() => Promise<void>>;
+};
 
 const cents = (value: number) => (value / 100).toFixed(2);
 const thousandths = (value: number) => (value / 1000).toFixed(3);
@@ -54,6 +61,14 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const row = await assertOwned(tx.customer.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Cliente não encontrado.");
     if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: cliente está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
     await tx.customer.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: row.syncVersion + 1 } });
+  },
+
+  // Pedido de eliminação do titular (LGPD art. 18 IV/VI). Não é otimista: anonimizar vence qualquer versão,
+  // e repetir não muda nada. Os arquivos saem depois do commit (ctx.afterCommit), ver lib/lgpd.ts.
+  async CustomerAnonymized(tx, event, ctx) {
+    z.object({ id: z.string().min(1) }).parse(event.payload);
+    const { arquivos } = await anonimizarCliente(tx, ctx.organizationId, event.entityId);
+    ctx.afterCommit?.push(() => deleteMedia(ctx.organizationId, arquivos));
   },
 
   async VehicleUpdated(tx, event, ctx) {
@@ -367,21 +382,6 @@ async function assertOwned<T>(query: Promise<T | null>, message: string): Promis
   return row;
 }
 
-// OS "em execução": só nesses status a peça sai da prateleira para a bancada. PAUSED entra porque a
-// execução só está suspensa; a baixa automática ao concluir chega em QUALITY_CHECK ou já em COMPLETED.
-const consumingWorkOrderStatuses: string[] = ["APPROVED", "IN_PROGRESS", "PAUSED", "QUALITY_CHECK", "COMPLETED"];
-
-/**
- * Trava produtos para a guarda de saldo, numa instrução só e em ordem fixa (ORDER BY id): duas transações
- * com produtos em comum nunca se travam em ordem cruzada. FOR NO KEY UPDATE serializa as saídas entre si,
- * mas é compatível com o FOR KEY SHARE que a FK de StockMovement/PartSaleItem/StockReservation pega no
- * Product — com FOR UPDATE, esse KEY SHARE de outra transação fechava o ciclo do deadlock.
- */
-function lockProducts(tx: Tx, organizationId: string, productIds: string[]) {
-  const ids = [...new Set(productIds)];
-  return tx.$executeRaw`SELECT 1 FROM "Product" WHERE "organizationId" = ${organizationId} AND id = ANY(${ids}::text[]) ORDER BY id FOR NO KEY UPDATE`;
-}
-
 /**
  * Transição de estado com compare-and-set (achado MÉDIO M1 de 2026-10-23): ler o status e depois fazer
  * update({ where: { id } }) deixava dois eventos concorrentes partirem do MESMO estado e ambos levarem ACK.
@@ -414,7 +414,7 @@ async function assertNonNegativeStock(tx: Tx, organizationId: string, productId:
  * A matriz de permissões é a de packages/domain/src/rbac.ts — a mesma do web, não uma segunda cópia.
  */
 const eventPermissions: Record<string, PermissionValue> = {
-  CustomerCreated: "customers", CustomerUpdated: "customers",
+  CustomerCreated: "customers", CustomerUpdated: "customers", CustomerAnonymized: "privacy",
   VehicleCreated: "vehicles", VehicleUpdated: "vehicles",
   ProductCreated: "inventory", ProductUpdated: "inventory",
   WorkOrderCreated: "orders", WorkOrderStatusChanged: "orders", WorkOrderReopened: "orders", WorkOrderNotesUpdated: "orders",

@@ -57,13 +57,16 @@ export async function POST(request: Request) {
         organizationId: session.organizationId, deviceId: session.deviceId, eventId: event.id, idempotencyKey: event.idempotencyKey, eventType: event.eventType,
         entityType: event.entityType, entityId: event.entityId, operation: event.operation, payload: (event.payload ?? null) as Prisma.InputJsonValue, createdAt: new Date(event.createdAt),
       };
+      const afterCommit: Array<() => Promise<void>> = [];
       try {
         await db.$transaction(async (tx) => {
-          await applySyncEvent(tx, event, { organizationId: session.organizationId, deviceId: session.deviceId, userId: session.userId });
+          await applySyncEvent(tx, event, { organizationId: session.organizationId, deviceId: session.deviceId, userId: session.userId, afterCommit });
           await tx.syncEvent.create({ data: { ...record, status: "APPLIED" } });
           // Padrão do Prisma (maxWait 2s, timeout 5s) é curto para o Neon free acordando ou para uma linha
           // travada por outro push. Estourar ainda é transitório (P2028 → 503 e o dispositivo reenvia).
         }, { maxWait: 5_000, timeout: 10_000 });
+        // Só depois do commit (apagar foto no Blob não volta atrás num rollback). Falha não desfaz o ACK; fica no log.
+        for (const fn of afterCommit) await fn().catch((err) => console.error("[sync/push] pós-commit", event.eventType, event.id, err instanceof Error ? err.message : err));
         acks.push({ id: event.id, status: "ACK" });
       } catch (error) {
         // Unique-key race: another request applied it first — idempotent ACK.

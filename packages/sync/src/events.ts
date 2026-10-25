@@ -1,6 +1,7 @@
 export const syncEventTypes = [
   "CustomerCreated",
   "CustomerUpdated",
+  "CustomerAnonymized",
   "VehicleCreated",
   "VehicleUpdated",
   "ProductCreated",

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getObject, objectBackend, putObject } from "./object-storage";
+import { deleteObjects, deleteObjectsByPrefix, getObject, objectBackend, putObject } from "./object-storage";
 
 const ENV = { SUPABASE_URL: "https://ref.supabase.co/", SUPABASE_SECRET_KEY: "chave-de-teste", SUPABASE_STORAGE_BUCKET: "fotos" };
 
@@ -66,5 +66,22 @@ describe("armazenamento de objetos", () => {
       await expect(putObject(key, Buffer.from([1]), "image/png")).rejects.toThrow("inválido");
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("apaga por chave e por pasta no Supabase (LGPD)", async () => {
+    stubSupabase();
+    const lists = [[{ name: "a.jpg", id: "1" }, { name: "b.png", id: "2" }], []];
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      url.includes("/object/list/") ? Response.json(lists.shift()) : new Response("[]", { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await deleteObjectsByPrefix("media/org_1")).toBe(2);
+    const del = fetchMock.mock.calls.find(([, init]) => init?.method === "DELETE")!;
+    expect(del[0]).toBe("https://ref.supabase.co/storage/v1/object/fotos");
+    expect(JSON.parse(String(del[1]!.body))).toEqual({ prefixes: ["media/org_1/a.jpg", "media/org_1/b.png"] });
+
+    await expect(deleteObjects(["media/../x"])).rejects.toThrow("inválido");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
+    await expect(deleteObjects(["media/org_1/a.jpg"])).rejects.toThrow("HTTP 500");
   });
 });

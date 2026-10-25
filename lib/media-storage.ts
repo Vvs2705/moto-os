@@ -1,6 +1,6 @@
 import path from "node:path";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { getObject, objectBackend, putObject } from "./object-storage";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { deleteObjects, deleteObjectsByPrefix, getObject, objectBackend, putObject } from "./object-storage";
 import type { MediaMimeType } from "@/packages/sync/src";
 
 /**
@@ -72,4 +72,26 @@ export async function readMedia(organizationId: string, fileName: string): Promi
   const absolute = mediaFilePath(organizationId, fileName);
   if (!absolute.startsWith(MEDIA_ROOT + path.sep)) return null;
   return readFile(absolute).catch(() => null);
+}
+
+/** Apaga os arquivos de mídia (LGPD). Nome que não existe é ignorado. */
+export async function deleteMedia(organizationId: string, fileNames: string[]): Promise<void> {
+  if (fileNames.length === 0) return;
+  if (useObjectStore()) {
+    await deleteObjects(fileNames.map((f) => blobPathname(organizationId, f)));
+    return;
+  }
+  for (const f of fileNames) {
+    const absolute = mediaFilePath(organizationId, f);
+    if (absolute.startsWith(MEDIA_ROOT + path.sep)) await rm(absolute, { force: true });
+  }
+}
+
+/** Apaga TODA a mídia da organização (anonimização após o prazo de guarda). Devolve quantos arquivos saíram. */
+export async function deleteOrganizationMedia(organizationId: string): Promise<number> {
+  if (useObjectStore()) return deleteObjectsByPrefix(`media/${safeOrg(organizationId)}`);
+  const dir = path.join(MEDIA_ROOT, safeOrg(organizationId));
+  if (!dir.startsWith(MEDIA_ROOT + path.sep)) return 0;
+  await rm(dir, { recursive: true, force: true });
+  return 0;
 }

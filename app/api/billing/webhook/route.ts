@@ -3,10 +3,16 @@
 // Não faz console.log do corpo/headers (nada de token ou dado do pagador em log).
 import { db } from "@/lib/db";
 import { aplicarEventoCobranca } from "@/lib/billing";
-import { mpConfigurado, obterPagamento, obterPreapproval, planoDoValor, validarAssinaturaWebhook } from "@/lib/mercadopago";
+import { mpConfigurado, obterPagamento, type MpPagamento, obterPreapproval, planoDoValor, validarAssinaturaWebhook } from "@/lib/mercadopago";
 
 const MAX_IDADE_SEG = 300;
 const IGNORADOS = new Set(["subscription_authorized_payment", "merchant_order", "plan", "invoice", "point_integration_wh"]);
+
+/** O que fica guardado do pagamento: sem e-mail, documento ou nome do pagador (LGPD, achado MÉDIO 4). */
+const resumoPagamento = (p: MpPagamento) => ({
+  id: p.id, status: p.status, transaction_amount: p.transaction_amount, currency_id: p.currency_id ?? null,
+  date_created: p.date_created ?? null, date_approved: p.date_approved ?? null,
+});
 
 export async function POST(request: Request) {
   if (!mpConfigurado()) return Response.json({ error: "Pagamento não configurado" }, { status: 503 });
@@ -31,9 +37,12 @@ export async function POST(request: Request) {
       if (!org) return Response.json({ error: "Organização não encontrada." }, { status: 400 });
       const amountCents = Math.round(Number(p.transaction_amount) * 100);
       const paidAt = new Date(p.date_approved ?? p.date_created ?? Date.now());
+      // Só libera acesso o pagamento em reais com o valor exato de um plano (achado MÉDIO 3 de 2026-10-23):
+      // preço antigo, pagamento parcial ou outra cobrança da mesma conta MP com o id da org fica só registrado.
+      const plano = p.currency_id === "BRL" ? planoDoValor(amountCents) : null;
       const r = await aplicarEventoCobranca({
         externalId: `payment:${p.id}:${p.status}`, type: "payment", status: p.status, organizationId: org.id, amountCents, paidAt,
-        ...planoDoValor(amountCents), raw: p,
+        ...plano, valorDivergente: !plano, raw: resumoPagamento(p),
       });
       return Response.json({ ok: true, ...r });
     }
@@ -43,12 +52,14 @@ export async function POST(request: Request) {
         where: { OR: [{ mpPreapprovalId: pa.id }, ...(pa.external_reference ? [{ id: pa.external_reference }] : [])] }, select: { id: true },
       });
       if (!org) return Response.json({ error: "Organização não encontrada." }, { status: 400 });
-      const r = await aplicarEventoCobranca({ externalId: `preapproval:${pa.id}:${pa.status}`, type: "preapproval", status: pa.status, organizationId: org.id, raw: pa });
+      const r = await aplicarEventoCobranca({ externalId: `preapproval:${pa.id}:${pa.status}`, type: "preapproval", status: pa.status, organizationId: org.id, raw: { id: pa.id, status: pa.status, next_payment_date: pa.next_payment_date ?? null } });
       return Response.json({ ok: true, ...r });
     }
     return Response.json({ error: "Payload desconhecido." }, { status: 400 });
   } catch (err) {
-    // Falha ao consultar o MP ou gravar: 502 faz o MP reenviar mais tarde.
-    return Response.json({ error: err instanceof Error ? err.message : "Erro ao processar." }, { status: 502 });
+    // Falha ao consultar o MP ou gravar: 502 faz o MP reenviar mais tarde. A causa fica só no log do servidor
+    // (caminho da API do MP ou mensagem do Prisma não saem na resposta).
+    console.error("webhook MP:", err instanceof Error ? err.message : err);
+    return Response.json({ error: "Erro ao processar." }, { status: 502 });
   }
 }
