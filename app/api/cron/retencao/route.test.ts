@@ -27,11 +27,19 @@ describe("GET /api/cron/retencao", () => {
     expect(calls).toEqual([]);
   });
 
-  it("só organização CANCELED com prazo de guarda vencido entra na anonimização", async () => {
+  it("entra CANCELED com a guarda vencida e teste grátis vencido há mais de 90 dias; nada mais", async () => {
+    const antes = Date.now();
     await run();
-    const where = find("organization.findMany")[0].arg.where;
-    expect(where.subscriptionStatus).toBe("CANCELED");
-    expect(where.purgeAfter.lt).toBeInstanceOf(Date);
+    const [cancelada, teste] = find("organization.findMany")[0].arg.where.OR;
+    expect(cancelada.subscriptionStatus).toBe("CANCELED");
+    expect(cancelada.purgeAfter.lt).toBeInstanceOf(Date);
+    expect(teste.subscriptionStatus).toBe("TRIALING");
+    // pagou (ou tentou) e o evento se perdeu/divergiu: fica para revisão manual, nunca é apagada pelo cron
+    expect(teste.mpPreapprovalId).toBeNull();
+    expect(teste.billingEvents).toEqual({ none: {} });
+    const corte = teste.trialEndsAt.lt.getTime();
+    expect(corte).toBeLessThanOrEqual(antes - 90 * 86_400_000 + 5_000);
+    expect(corte).toBeGreaterThan(antes - 91 * 86_400_000);
   });
 
   it("apaga a mídia e anonimiza tudo que a auditoria apontou (achado MÉDIO 4)", async () => {
