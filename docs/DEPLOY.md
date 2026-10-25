@@ -47,13 +47,14 @@ gcloud iam service-accounts add-iam-policy-binding moto-os-run@$PROJECT_ID.iam.g
   --member="serviceAccount:moto-os-deployer@$PROJECT_ID.iam.gserviceaccount.com" \
   --role="roles/iam.serviceAccountUser"
 
-# Workload Identity: o GitHub entra sem chave JSON, restrito a este repositório
+# Workload Identity: o GitHub entra sem chave JSON, só deste repositório e só da branch main
+# (um workflow em outra branch não vira a conta de deploy nem lê os segredos)
 gcloud iam workload-identity-pools create github --location=global
 gcloud iam workload-identity-pools providers create-oidc github \
   --location=global --workload-identity-pool=github \
   --issuer-uri="https://token.actions.githubusercontent.com" \
-  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
-  --attribute-condition="assertion.repository=='Vvs2705/moto-os'"
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+  --attribute-condition="assertion.repository=='Vvs2705/moto-os' && assertion.ref=='refs/heads/main'"
 PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
 gcloud iam service-accounts add-iam-policy-binding moto-os-deployer@$PROJECT_ID.iam.gserviceaccount.com \
   --role="roles/iam.workloadIdentityUser" \
@@ -67,7 +68,12 @@ Criar também um alerta de orçamento de R$ 30 só para este projeto (Faturament
 1. Novo projeto `moto-os` em **South America (São Paulo)**. Senha do banco gerada pelo Supabase, guardada no cofre.
 2. Criar um usuário próprio da aplicação (não usar o `postgres` no app) com permissão no schema `public`.
 3. Storage: bucket `moto-os` **privado**.
-4. Copiar a URL do **Session pooler** (porta 5432, IPv4). O Cloud Run não tem saída IPv6, então a conexão
+4. Fechar a Data API para as tabelas do app: o Supabase expõe o schema `public` pela REST e as tabelas do
+   Prisma não têm RLS. Tirar `public` dos schemas expostos (Settings → API) e revogar `anon`/`authenticated`:
+   `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;` (idem SEQUENCES e
+   `ALTER DEFAULT PRIVILEGES FOR ROLE moto_os_app IN SCHEMA public REVOKE ALL ON TABLES/SEQUENCES ...`).
+   Conferir nos Security Advisors do projeto.
+5. Copiar a URL do **Session pooler** (porta 5432, IPv4). O Cloud Run não tem saída IPv6, então a conexão
    direta não funciona. Ela vai em `DATABASE_URL`, `DIRECT_URL` e `BACKUP_DATABASE_URL`.
 
 ## 3. Segredos (Secret Manager, por pipe, sem aparecer na tela)
@@ -100,7 +106,8 @@ Liberar o acesso da conta de serviço do servidor a cada segredo já vem do pape
 | `RESEND_FROM` | `Moto-OS <nao-responda@vstack-solutions.com.br>` |
 | `CLOUD_RUN_EXTRA_SECRETS` | opcional, ex.: `RESEND_API_KEY=RESEND_API_KEY:latest` |
 
-Criar o environment **production** (Settings → Environments), usado pelo deploy e pelo backup.
+Criar o environment **production** (Settings → Environments), usado pelo deploy e pelo backup, com
+"Deployment branches" restrito a `main`.
 
 ## 5. Primeiro deploy
 
@@ -121,12 +128,12 @@ gcloud scheduler jobs run moto-os-retencao --location=southamerica-east1   # tes
 
 São 3 jobs grátis por conta de faturamento, divididos com o FiscWise (que usa 1).
 
-## 7. Dados: copiar do Neon e do Vercel Blob
+## 7. Dados
 
-1. Janela curta sem uso: `pg_dump` do Neon (URL direta) e `pg_restore --no-owner --no-privileges` no Supabase.
-2. Fotos e logos: copiar os objetos `media/...` e `logos/...` do Blob para o bucket com as mesmas chaves
-   (o caminho guardado no banco não muda).
-3. Conferir contagens de linhas e abrir uma OS com foto pelo app.
+Em 2026-10-25 o dono confirmou que não há dados reais (só mockup fictício) e que o Neon sai da stack: o banco
+novo começa vazio, criado pelas migrações do passo 5. Se um dia houver dados a trazer, `pg_dump` da origem e
+`pg_restore --no-owner --no-privileges` **como `moto_os_app`** (assim as tabelas não ganham permissão para
+`anon`), e os objetos `media/...` e `logos/...` copiados para o bucket com as mesmas chaves.
 
 ## 8. Domínio e app da oficina
 
