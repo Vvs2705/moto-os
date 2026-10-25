@@ -37,7 +37,7 @@ export async function loginAction(formData: FormData) {
   const ip = clientIp(await headers());
   const user = await db.user.findUnique({ where:{email}, include:{memberships:{orderBy:{id:"asc"}}} });
   const m = user?.memberships[0];
-  const ok = await checkPassword(user, password); // sempre roda o bcrypt (sem enumeração por tempo); bloqueio por conta dentro
+  const ok = await checkPassword(user, password, ip); // sempre roda o bcrypt (sem enumeração por tempo); bloqueio por conta dentro
   if (!user || !m || !ok) {
     if (user && m) void audit({ organizationId:m.organizationId, userId:user.id, action:"auth.login.failed", entity:"User", entityId:user.id, ip }).catch(()=>undefined);
     redirect("/login?error=1");

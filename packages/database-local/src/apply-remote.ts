@@ -1,6 +1,7 @@
 import { canTransitionWorkOrder, reopenableWorkOrderStatuses, statusLabel, type WorkOrderStatusValue } from "../../domain/src";
 import type { LocalDbExecutor } from "./bootstrap";
 import { runStatements, type SqlStatement, type SqlValue } from "./entity-write";
+import { anonymizeCustomerStatements } from "./customers";
 
 export type RemoteChange = {
   sequence: number;
@@ -85,6 +86,9 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
   },
   async CustomerUpdated(db, p, ctx) {
     return applyRemotePatch(db, "customers", customerPatchColumns(p.patch ?? {}), p, ctx);
+  },
+  async CustomerAnonymized(_db, _p, ctx) {
+    return { statements: anonymizeCustomerStatements(ctx.organizationId, ctx.change.entityId, ctx.change.createdAt, { status: "SYNCED", syncedAt: ctx.now }) };
   },
   async VehicleUpdated(db, p, ctx) {
     return applyRemotePatch(db, "vehicles", vehiclePatchColumns(p.patch ?? {}), p, ctx);

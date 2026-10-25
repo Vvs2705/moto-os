@@ -3,6 +3,7 @@ import { compare } from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { notFound, redirect } from "next/navigation";
 import { db } from "./db";
+import { hitRateLimit } from "./rate-limit-db";
 import { loadSessionSecret } from "./session-secret";
 import { matchRecoveryCode, verifyTotp } from "./totp";
 import { userError } from "@/packages/domain/src";
@@ -78,6 +79,9 @@ export async function requireSession(): Promise<Session> {
 
 export const LOCK_MAX_FAILURES = 5;
 export const LOCK_MINUTES = 15;
+// Senha: 5 tentativas por conta + IP (quem erra trava a si mesmo) e um teto da conta inteira bem mais alto, só
+// para ataque distribuído. Antes, 5 erros de qualquer um com o e-mail do dono travavam o dono (achado MÉDIO 7).
+export const ACCOUNT_LOCK_MAX_FAILURES = 20;
 // bcrypt de uma string aleatória: e-mail inexistente paga o mesmo compare (sem enumeração por tempo)
 const DUMMY_HASH = "$2b$12$PdfN9zdpc5ukok74eHDvz..joTLBaNQRjTfUuugKpKv66xuFNvzZi";
 const lockUntil = () => new Date(Date.now() + LOCK_MINUTES * 60_000);
@@ -97,29 +101,35 @@ async function reserveAttempt(userId: string, kind: "password" | "2fa"): Promise
     : (await db.user.updateManyAndReturn({ where: { id: userId, ...notLocked("twoFactorLockedUntil") }, data: { twoFactorFailedCount: { increment: 1 } }, select: { twoFactorFailedCount: true } })).map((r) => r.twoFactorFailedCount);
   const n = rows[0];
   if (n === undefined) return null;
-  if (n > LOCK_MAX_FAILURES) { await lockAccount(userId, kind); return null; }
+  if (n > maxFailures(kind)) { await lockAccount(userId, kind); return null; }
   return n;
 }
+const maxFailures = (kind: "password" | "2fa") => (kind === "password" ? ACCOUNT_LOCK_MAX_FAILURES : LOCK_MAX_FAILURES);
+const ipKey = (userId: string, ip: string | undefined) => `login:senha:${userId}:${ip ?? "sem-ip"}`;
 async function lockAccount(userId: string, kind: "password" | "2fa") {
   await db.user.update({ where: { id: userId }, data: kind === "password" ? { failedLoginCount: 0, lockedUntil: lockUntil() } : { twoFactorFailedCount: 0, twoFactorLockedUntil: lockUntil() } });
 }
 
 type CredentialUser = { id: string; passwordHash: string; active: boolean };
 /**
- * Senha + bloqueio por conta (independe de IP/instância). false para e-mail inexistente, inativo, bloqueado ou
- * senha errada — o chamador responde sempre a mesma coisa. 5 erros → 15 min bloqueado e contador zerado.
- * O bloqueio é decidido no banco (reserveAttempt), não no `user` lido no começo da requisição.
+ * Senha + bloqueio. false para e-mail inexistente, inativo, bloqueado ou senha errada — o chamador responde
+ * sempre a mesma coisa. Duas barreiras, as duas atômicas no banco e reservadas ANTES de honrar o resultado:
+ *  - conta + IP (tabela RateLimit): 5 tentativas por 15 min. Quem chuta senha de outro IP só trava a si mesmo.
+ *  - conta inteira (User.failedLoginCount): 20 erros → 15 min bloqueado para todos. Só um ataque espalhado por
+ *    vários IPs chega aqui; é o preço de não deixar a força bruta distribuída livre.
  */
-export async function checkPassword(user: CredentialUser | null | undefined, password: string): Promise<boolean> {
+export async function checkPassword(user: CredentialUser | null | undefined, password: string, ip?: string): Promise<boolean> {
   const ok = await compare(password, user?.passwordHash ?? DUMMY_HASH);
   if (!user || !user.active) return false;
+  if (!(await hitRateLimit(ipKey(user.id, ip), LOCK_MAX_FAILURES, LOCK_MINUTES * 60))) return false;
   const attempt = await reserveAttempt(user.id, "password");
   if (attempt === null) return false;
   if (ok) {
     await db.user.update({ where: { id: user.id }, data: { failedLoginCount: 0 } });
+    await db.rateLimit.deleteMany({ where: { key: ipKey(user.id, ip) } });
     return true;
   }
-  if (attempt >= LOCK_MAX_FAILURES) await lockAccount(user.id, "password");
+  if (attempt >= ACCOUNT_LOCK_MAX_FAILURES) await lockAccount(user.id, "password");
   return false;
 }
 
@@ -162,7 +172,7 @@ export function clientIp(h: Headers): string | undefined {
 }
 
 const permissions: Record<string, string[]> = {
-  OWNER: ["*"], MANAGER: ["customers","vehicles","quotes","orders","inventory","finance","cash","reports","audit"],
+  OWNER: ["*"], MANAGER: ["customers","vehicles","quotes","orders","inventory","finance","cash","reports","audit","privacy"],
   ATTENDANT: ["customers","vehicles","quotes","orders"], MECHANIC: ["orders"], STOCK: ["inventory"],
   FINANCE: ["finance","cash","reports"], ACCOUNTANT: ["finance","reports","audit"]
 };
