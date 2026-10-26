@@ -82,6 +82,8 @@ export const LOCK_MINUTES = 15;
 // Senha: 5 tentativas por conta + IP (quem erra trava a si mesmo) e um teto da conta inteira bem mais alto, só
 // para ataque distribuído. Antes, 5 erros de qualquer um com o e-mail do dono travavam o dono (achado MÉDIO 7).
 export const ACCOUNT_LOCK_MAX_FAILURES = 20;
+/** Tentativas de senha por IP em LOCK_MINUTES, somando todas as contas (inclusive e-mail inexistente). */
+export const IP_LOGIN_MAX_ATTEMPTS = 30;
 // bcrypt de uma string aleatória: e-mail inexistente paga o mesmo compare (sem enumeração por tempo)
 const DUMMY_HASH = "$2b$12$PdfN9zdpc5ukok74eHDvz..joTLBaNQRjTfUuugKpKv66xuFNvzZi";
 const lockUntil = () => new Date(Date.now() + LOCK_MINUTES * 60_000);
@@ -113,13 +115,18 @@ async function lockAccount(userId: string, kind: "password" | "2fa") {
 type CredentialUser = { id: string; passwordHash: string; active: boolean };
 /**
  * Senha + bloqueio. false para e-mail inexistente, inativo, bloqueado ou senha errada — o chamador responde
- * sempre a mesma coisa. Duas barreiras, as duas atômicas no banco e reservadas ANTES de honrar o resultado:
+ * sempre a mesma coisa. Três barreiras, todas atômicas no banco e reservadas ANTES de honrar o resultado:
+ *  - IP (tabela RateLimit): 30 tentativas por 15 min somando todas as contas.
  *  - conta + IP (tabela RateLimit): 5 tentativas por 15 min. Quem chuta senha de outro IP só trava a si mesmo.
  *  - conta inteira (User.failedLoginCount): 20 erros → 15 min bloqueado para todos. Só um ataque espalhado por
  *    vários IPs chega aqui; é o preço de não deixar a força bruta distribuída livre.
  */
 export async function checkPassword(user: CredentialUser | null | undefined, password: string, ip?: string): Promise<boolean> {
   const ok = await compare(password, user?.passwordHash ?? DUMMY_HASH);
+  // IP inteiro, todas as contas: um IP testando UMA senha em mil contas passava pelas duas barreiras abaixo
+  // (cada conta via só 1 erro). O limite do middleware é por processo; este vale entre instâncias.
+  // Sem IP conhecido não há balde (um balde "sem-ip" compartilhado deixaria qualquer um travar o login de todos).
+  if (ip && !(await hitRateLimit(`login:ip:${ip}`, IP_LOGIN_MAX_ATTEMPTS, LOCK_MINUTES * 60))) return false;
   if (!user || !user.active) return false;
   if (!(await hitRateLimit(ipKey(user.id, ip), LOCK_MAX_FAILURES, LOCK_MINUTES * 60))) return false;
   const attempt = await reserveAttempt(user.id, "password");

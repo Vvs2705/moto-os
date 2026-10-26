@@ -114,7 +114,7 @@ Criar o environment **production** (Settings → Environments), usado pelo deplo
 
 Actions → **Deploy (Cloud Run)** → Run workflow: build da imagem, `prisma migrate deploy` no job, publicação
 com `min-instances=0`, `max-instances=1`, 1 vCPU, 1 GiB, e teste em `/login`. Depois disso, todo merge na
-`main` publica sozinho. Com 1 instância só, o rate limit em memória do `middleware.ts` vale para todos.
+`main` publica sozinho. Com 1 instância só, o rate limit em memória do `middleware.ts` vale para todos; os limites de login, cadastro e portal ficam no Postgres e continuam valendo se o máximo de instâncias subir.
 
 ## 6. Cloud Scheduler (rotina diária)
 

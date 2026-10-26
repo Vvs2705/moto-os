@@ -9,7 +9,9 @@ const allowedOrigins = new Set([
   ...(process.env.NODE_ENV !== "production" ? ["http://localhost:1420"] : []),
 ]);
 
-// ponytail: in-memory per-instance rate limit; move to Redis/edge KV when running more than one instance.
+// Primeira barreira, barata e por processo (o middleware roda sem banco). Os limites que importam com
+// várias instâncias ficam no Postgres (lib/rate-limit-db.ts): login por IP e por conta (lib/session.ts),
+// cadastro por IP (app/cadastro/actions.ts) e consulta do portal (app/api/portal/consulta).
 const buckets = new Map<string, { count: number; resetAt: number }>();
 const MAX_BUCKETS = 5_000;
 function rateLimited(key: string, limit: number, windowMs: number) {
