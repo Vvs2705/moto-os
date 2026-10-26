@@ -1,7 +1,7 @@
 /**
  * Cria a conta REAL de uma oficina no banco de produção (não é o seed de demo).
  *
- * Uso (aponte para o banco de produção — no Neon use a URL DIRETA, sem pooler):
+ * Uso (aponte para o banco de produção — no Supabase use a URL do session pooler):
  *   DATABASE_URL="postgresql://..." OFICINA_NOME="Caio Motos" OFICINA_SLUG="caio-motos" \
  *   DONO_NOME="Caio" DONO_EMAIL="caio@oficina.com.br" DONO_SENHA="uma-senha-forte" \
  *   npx tsx scripts/seed-oficina.ts

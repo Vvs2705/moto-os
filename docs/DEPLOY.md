@@ -132,8 +132,7 @@ São 3 jobs grátis por conta de faturamento, divididos com o FiscWise (que usa 
 
 ## 7. Dados
 
-Em 2026-10-25 o dono confirmou que não há dados reais (só mockup fictício) e que o Neon sai da stack: o banco
-novo começa vazio, criado pelas migrações do passo 5. Se um dia houver dados a trazer, `pg_dump` da origem e
+O banco foi criado vazio pelas migrações do passo 5. Para trazer dados de outro Postgres, `pg_dump` da origem e
 `pg_restore --no-owner --no-privileges` **como `moto_os_app`** (assim as tabelas não ganham permissão para
 `anon`), e os objetos `media/...` e `logos/...` copiados para o bucket com as mesmas chaves.
 

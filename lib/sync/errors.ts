@@ -16,7 +16,7 @@ const transientSqlStates = new Set(["40P01", "40001", "55P03"]);
 
 export function isTransientDbError(error: unknown) {
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    // P2028 = a transação interativa estourou maxWait/timeout (Neon acordando, linha travada por outro push).
+    // P2028 = a transação interativa estourou maxWait/timeout (banco acordando, linha travada por outro push).
     // Antes virava REJECTED definitivo e a retentativa repetia a recusa para sempre (achado ALTO A4 de 2026-10-23).
     if (error.code.startsWith("P1") || error.code === "P2024" || error.code === "P2028" || error.code === "P2034") return true;
     return error.code === "P2010" && transientSqlStates.has(String((error.meta as { code?: unknown } | undefined)?.code));

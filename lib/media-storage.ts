@@ -8,8 +8,7 @@ import type { MediaMimeType } from "@/packages/sync/src";
  * que valida sessão + tenant (achado MÉDIO da auditoria de 2026-08-23).
  *
  * Onde os bytes moram:
- *  - Produção (sem disco persistente): bucket privado do Supabase Storage ou, até o corte, Vercel Blob
- *    privado (ver lib/object-storage.ts). O arquivo exige a chave do servidor; a URL NUNCA chega ao
+ *  - Produção (sem disco persistente): bucket privado do Supabase Storage (ver lib/object-storage.ts). O arquivo exige a chave do servidor; a URL NUNCA chega ao
  *    cliente, só os bytes pela rota.
  *  - Dev/testes (sem chave de armazenamento): disco local em MEDIA_DIR (fallback .data/uploads).
  * A escolha é automática pelas variáveis — o resto do app não sabe onde está o arquivo.

@@ -1,7 +1,7 @@
 /**
  * IP do cliente para rate limit e auditoria. O PRIMEIRO elemento de X-Forwarded-For é escrito pelo cliente
  * (um XFF novo por requisição zerava qualquer contador); cada proxy confiável ANEXA um salto à direita.
- * Com TRUSTED_PROXY_HOPS=1 (padrão: só o Google Frontend do Cloud Run, ou a borda da Vercel) vale o último
+ * Com TRUSTED_PROXY_HOPS=1 (padrão: só o Google Frontend do Cloud Run) vale o último
  * elemento. Com o Worker da Cloudflare na frente do Cloud Run o último é o IP da Cloudflare, igual para
  * todos os clientes — os baldes por IP virariam um balde único e qualquer um travaria login e cadastro de
  * todas as oficinas. Aí TRUSTED_PROXY_HOPS=2 (ver docs/DEPLOY.md).

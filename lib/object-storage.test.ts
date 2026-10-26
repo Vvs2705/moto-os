@@ -10,17 +10,13 @@ afterEach(() => {
 
 function stubSupabase() {
   for (const [k, v] of Object.entries(ENV)) vi.stubEnv(k, v);
-  vi.stubEnv("BLOB_READ_WRITE_TOKEN", "");
 }
 
 describe("armazenamento de objetos", () => {
-  it("escolhe o destino pelas variáveis: Supabase > Blob > disco", () => {
+  it("escolhe o destino pelas variáveis: Supabase ou disco", () => {
     vi.stubEnv("SUPABASE_URL", "");
     vi.stubEnv("SUPABASE_SECRET_KEY", "");
-    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "");
     expect(objectBackend()).toBe("disk");
-    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "x");
-    expect(objectBackend()).toBe("blob");
     stubSupabase();
     expect(objectBackend()).toBe("supabase");
   });

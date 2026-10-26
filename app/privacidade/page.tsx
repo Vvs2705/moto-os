@@ -49,8 +49,9 @@ export default function Privacidade() {
         <h2 style={h2}>3. Com quem compartilhamos</h2>
         <p>Só com fornecedores necessários para o serviço funcionar, cada um recebendo apenas o que precisa:</p>
         <ul>
-          <li><strong>Vercel</strong> (hospedagem do sistema web) e <strong>Neon</strong> (banco de dados PostgreSQL), com servidores na região de São Paulo.</li>
-          <li><strong>Vercel Blob</strong>: armazenamento das fotos das OS (privadas) e das logos das oficinas (públicas).</li>
+          <li><strong>Google Cloud</strong> (hospedagem do sistema web, rotinas automáticas e guarda das chaves do sistema), com servidores em São Paulo.</li>
+          <li><strong>Supabase</strong>: banco de dados PostgreSQL e armazenamento das fotos das OS (privadas) e das logos das oficinas, com servidores em São Paulo.</li>
+          <li><strong>GitHub</strong> e <strong>Cloudflare</strong>: cópia de segurança diária do banco. Ela é gerada por uma rotina automática do GitHub, criptografada na hora com uma chave que só o Moto-OS tem, e guardada criptografada na Cloudflare por 30 dias. Esses dois serviços podem processar a cópia fora do Brasil.</li>
           <li><strong>Mercado Pago</strong>: processamento do pagamento da assinatura. Os dados do cartão vão direto para eles.</li>
           <li><strong>Resend</strong>: envio dos e-mails do sistema (confirmação de conta, avisos de assinatura e ofertas do Moto-OS).</li>
           <li><strong>WhatsApp</strong>: só quando a oficina clica em "Avisar no WhatsApp"; o recado abre no aparelho da oficina e é ela quem envia.</li>

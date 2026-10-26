@@ -43,8 +43,8 @@ assim, a falha é auditada (`billing.cupom.falha_preco_cheio`) e o cron tenta de
 
 ## Retenção diária (LGPD)
 
-`GET /api/cron/retencao`, protegido por `CRON_SECRET` (`Authorization: Bearer`). Hoje agendado pelo cron
-da Vercel às 04:00 UTC (`vercel.json`). Para cada oficina cancelada com `purgeAfter` vencido: apaga as
+`GET /api/cron/retencao`, protegido por `CRON_SECRET` (`Authorization: Bearer`). Agendado pelo Cloud Scheduler
+(`moto-os-retencao`) às 07:00 UTC. Para cada oficina cancelada com `purgeAfter` vencido: apaga as
 fotos, anonimiza clientes e usuários (`lib/lgpd.ts`) e mantém OS, estoque e financeiro como histórico
 contábil. Também vira para `CANCELED` os cancelamentos cujo período pago acabou e limpa a tabela de rate
 limit. O log de `SyncEvent` só é podado de oficina encerrada, porque um computador novo se reconstrói por

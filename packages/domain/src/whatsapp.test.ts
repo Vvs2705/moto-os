@@ -29,7 +29,7 @@ describe("whatsappLink", () => {
 });
 
 describe("whatsappMessageFor", () => {
-  const vars = { customerName: "João da Silva", shopName: "Caio Motos", orderNumber: "OS-0012", vehicle: "Honda CG 160 · ABC1D23", portalUrl: "https://moto-os.vercel.app/caio-motos" };
+  const vars = { customerName: "João da Silva", shopName: "Caio Motos", orderNumber: "OS-0012", vehicle: "Honda CG 160 · ABC1D23", portalUrl: "https://moto-os-mmi7aeuqoa-rj.a.run.app/caio-motos" };
   it("READY avisa que pode retirar, com primeiro nome, moto e portal", () => {
     const m = whatsappMessageFor("READY", vars)!;
     expect(m).toContain("Olá, João!");
@@ -37,7 +37,7 @@ describe("whatsappMessageFor", () => {
     expect(m).toContain("(Honda CG 160 · ABC1D23)");
     expect(m).toContain("pronta");
     expect(m).toContain("OS-0012");
-    expect(m).toContain("https://moto-os.vercel.app/caio-motos");
+    expect(m).toContain("https://moto-os-mmi7aeuqoa-rj.a.run.app/caio-motos");
   });
   it("sem moto e sem portal não deixa buraco no texto", () => {
     const m = whatsappMessageFor("WAITING_APPROVAL", { ...vars, vehicle: null, portalUrl: null })!;

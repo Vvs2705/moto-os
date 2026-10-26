@@ -9,7 +9,7 @@ import { makeNodeExecutor } from "@/packages/database-local/test/executor";
  *  1. o que a web grava vira SyncEvent e um PC aplica pelo /pull sem conflito;
  *  2. um PC novo faz a carga inicial (/snapshot) e o pull seguinte não reaplica nada nem dá conflito;
  *  3. o mecânico não recebe dinheiro nem documento do cliente na carga.
- * Mesmo esquema das outras suítes *.pg: só roda com SYNC_TEST_DATABASE_URL (banco descartável, nunca o Neon).
+ * Mesmo esquema das outras suítes *.pg: só roda com SYNC_TEST_DATABASE_URL (banco descartável, nunca o de produção).
  *   SYNC_TEST_DATABASE_URL=postgresql://postgres@localhost:5433/motoos_test npx vitest --run app/sync-web-desktop
  */
 const url = process.env.SYNC_TEST_DATABASE_URL;

@@ -4,8 +4,8 @@ generator client {
 
 datasource db {
   provider  = "postgresql"
-  url       = env("DATABASE_URL")   // Neon: URL com pooler (runtime serverless)
-  directUrl = env("DIRECT_URL")     // Neon: URL direta (migrações). Local: igual à DATABASE_URL
+  url       = env("DATABASE_URL")   // Supabase: session pooler (porta 5432, IPv4)
+  directUrl = env("DIRECT_URL")     // Migrações: no Supabase, a mesma do pooler. Local: igual à DATABASE_URL
 }
 
 enum Role {
@@ -615,7 +615,7 @@ model CouponRedemption {
   @@index([organizationId])
 }
 
-/// Limite compartilhado entre instâncias (Vercel não compartilha memória): chave livre (ip, cpf-hash, e-mail).
+/// Limite compartilhado entre instâncias (instâncias não compartilham memória): chave livre (ip, cpf-hash, e-mail).
 model RateLimit {
   key     String   @id
   count   Int      @default(0)
