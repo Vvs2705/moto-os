@@ -1,4 +1,5 @@
 import { canTransitionWorkOrder, reopenableWorkOrderStatuses, statusLabel, type WorkOrderStatusValue } from "../../domain/src";
+import { partSaleItemId, quoteItemId, workOrderItemId } from "../../sync/src/ids";
 import type { LocalDbExecutor } from "./bootstrap";
 import { runStatements, type SqlStatement, type SqlValue } from "./entity-write";
 import { anonymizeCustomerStatements } from "./customers";
@@ -136,20 +137,29 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
       if (p[key] !== undefined) columns[col] = p[key] ?? null;
     }
     if (Object.keys(columns).length === 0) return { statements: [] };
-    return applyRemotePatch(db, "work_orders", columns, p, ctx);
+    if (!p.previous) return applyRemotePatch(db, "work_orders", columns, p, ctx); // dispositivo antigo
+    // Mesma regra do servidor: conflito só se a observação AQUI não é mais a de onde a outra bancada partiu.
+    // Versão da OS diferente (uma troca de status chegou antes) não impede — o texto é o que importa.
+    const [wo] = await db.select<{ mechanic_notes: string | null; mechanic_name: string | null }>("SELECT mechanic_notes, mechanic_name FROM work_orders WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
+    if (!wo) return { conflict: { reason: "OS não existe localmente", localState: null } };
+    const same = (a: unknown, b: unknown) => (a ?? null) === (b ?? null);
+    const alreadyThere = same(wo.mechanic_notes, p.mechanicNotes) && same(wo.mechanic_name, p.mechanicName);
+    const unchangedHere = same(wo.mechanic_notes, p.previous.mechanicNotes) && same(wo.mechanic_name, p.previous.mechanicName);
+    if (!alreadyThere && !unchangedHere) return { conflict: { reason: "A observação desta OS foi alterada neste computador e em outro ao mesmo tempo", localState: wo } };
+    return { statements: [touched("work_orders", ctx.change.entityId, ctx, columns)] };
   },
   async ChecklistCompleted(_db, p, ctx) {
     return { statements: [eventRow("checklist_entries", p.id, { work_order_id: p.workOrderId, user_id: p.userId, template_name: p.templateName ?? "Entrada padrão", payload: JSON.stringify(p.payload ?? {}), signed_name: p.signedName ?? null }, ctx)] };
   },
   async QuoteCreated(db, p, ctx) {
     const statements: SqlStatement[] = [entityRow("quotes", p.id, { customer_id: p.customerId, vehicle_id: p.vehicleId, number: p.number, status: "DRAFT", current_version: 1, valid_until: p.validUntil ?? null, notes: p.notes ?? null, total_cents: p.totalCents ?? 0, discount_cents: 0 }, ctx)];
-    for (const item of (p.items ?? []) as P[]) {
+    for (const [index, item] of ((p.items ?? []) as P[]).entries()) {
       let unitCost = 0;
       if (item.productId) {
         const [product] = await db.select<{ cost_cents: number }>("SELECT cost_cents FROM products WHERE id = ? AND organization_id = ?", [item.productId, ctx.organizationId]);
         unitCost = product?.cost_cents ?? 0;
       }
-      statements.push(entityRow("quote_items", globalThis.crypto.randomUUID(), { quote_id: p.id, quote_version: 1, type: item.type, description: item.description, product_id: item.productId ?? null, quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: unitCost, discount_cents: item.discountCents ?? 0, nature: item.nature ?? null }, ctx));
+      statements.push(entityRow("quote_items", quoteItemId(p.id, 1, index), { quote_id: p.id, quote_version: 1, type: item.type, description: item.description, product_id: item.productId ?? null, quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: unitCost, discount_cents: item.discountCents ?? 0, nature: item.nature ?? null }, ctx));
     }
     return { statements };
   },
@@ -162,13 +172,13 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
       { sql: "UPDATE quotes SET current_version = ?, total_cents = ?, version = ?, sync_status = 'SYNCED', synced_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?",
         params: [p.quoteVersion, p.totalCents ?? 0, p.resultVersion, ctx.now, ctx.change.createdAt, ctx.change.entityId, ctx.organizationId] },
     ];
-    for (const item of (p.items ?? []) as P[]) {
+    for (const [index, item] of ((p.items ?? []) as P[]).entries()) {
       let unitCost = 0;
       if (item.productId) {
         const [product] = await db.select<{ cost_cents: number }>("SELECT cost_cents FROM products WHERE id = ? AND organization_id = ?", [item.productId, ctx.organizationId]);
         unitCost = product?.cost_cents ?? 0;
       }
-      statements.push(entityRow("quote_items", globalThis.crypto.randomUUID(), { quote_id: ctx.change.entityId, quote_version: p.quoteVersion, type: item.type, description: item.description, product_id: item.productId ?? null, quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: unitCost, discount_cents: item.discountCents ?? 0, nature: item.nature ?? null }, ctx));
+      statements.push(entityRow("quote_items", quoteItemId(ctx.change.entityId, p.quoteVersion, index), { quote_id: ctx.change.entityId, quote_version: p.quoteVersion, type: item.type, description: item.description, product_id: item.productId ?? null, quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: unitCost, discount_cents: item.discountCents ?? 0, nature: item.nature ?? null }, ctx));
     }
     return { statements };
   },
@@ -176,13 +186,13 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
     const [quote] = await db.select<{ status: string; customer_id: string; vehicle_id: string; total_cents: number; current_version: number }>("SELECT status, customer_id, vehicle_id, total_cents, current_version FROM quotes WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
     if (!quote) return { conflict: { reason: "Orçamento não existe localmente", localState: null } };
     if (quote.status !== "DRAFT" && quote.status !== "SENT") return { conflict: { reason: `Orçamento no computador já está ${statusLabel(quote.status, "quote")}`, localState: quote } };
-    const items = await db.select<{ type: string; description: string; product_id: string | null; quantity_thousandths: number; unit_price_cents: number; unit_cost_cents: number; nature: string | null }>(
-      "SELECT type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, nature FROM quote_items WHERE quote_id = ? AND quote_version = ? AND organization_id = ?", [ctx.change.entityId, p.approvedVersion, ctx.organizationId]);
+    const items = await db.select<{ id: string; type: string; description: string; product_id: string | null; quantity_thousandths: number; unit_price_cents: number; unit_cost_cents: number; nature: string | null }>(
+      "SELECT id, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, nature FROM quote_items WHERE quote_id = ? AND quote_version = ? AND organization_id = ?", [ctx.change.entityId, p.approvedVersion, ctx.organizationId]);
     const wo = p.workOrder as P;
     return { statements: [
       touched("quotes", ctx.change.entityId, ctx, { status: "APPROVED", approved_version: p.approvedVersion, approved_at: p.approvedAt, approval_channel: p.channel, approved_by_user_id: p.userId }),
       entityRow("work_orders", wo.id, { customer_id: quote.customer_id, vehicle_id: quote.vehicle_id, quote_id: ctx.change.entityId, number: wo.number, status: "APPROVED", entry_km: wo.entryKm, complaint: null, entry_at: p.approvedAt, expected_at: null, total_cents: quote.total_cents, parts_authorization: p.partsAuthorization ?? null }, ctx),
-      ...items.map((i) => entityRow("work_order_items", globalThis.crypto.randomUUID(), { work_order_id: wo.id, type: i.type, description: i.description, product_id: i.product_id, quantity_thousandths: i.quantity_thousandths, unit_price_cents: i.unit_price_cents, unit_cost_cents: i.unit_cost_cents, nature: i.nature ?? null }, ctx)),
+      ...items.map((i) => entityRow("work_order_items", workOrderItemId(wo.id, i.id), { work_order_id: wo.id, type: i.type, description: i.description, product_id: i.product_id, quantity_thousandths: i.quantity_thousandths, unit_price_cents: i.unit_price_cents, unit_cost_cents: i.unit_cost_cents, nature: i.nature ?? null }, ctx)),
       eventRow("work_order_status_history", wo.historyId, { work_order_id: wo.id, from_status: null, to_status: "APPROVED", user_id: p.userId, note: "OS criada a partir de orçamento aprovado" }, ctx),
       ...((p.reservations ?? []) as P[]).map((r) => entityRow("stock_reservations", r.id, { product_id: r.productId, quote_id: ctx.change.entityId, quantity_thousandths: r.quantityThousandths, active: 1, released_at: null }, ctx)),
       entityRow("financial_accounts", p.receivable.id, { customer_id: quote.customer_id, type: "RECEIVABLE", description: `OS ${wo.number}`, amount_cents: p.receivable.amountCents, due_date: p.approvedAt, status: "OPEN", origin_type: "WORK_ORDER", origin_id: wo.id }, ctx),
@@ -192,8 +202,8 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
     const statements: SqlStatement[] = [
       entityRow("part_sales", p.id, { number: p.number, customer_id: p.customerId ?? null, total_cents: p.totalCents, payment_method: p.paymentMethod, status: "COMPLETED", note: p.note ?? null, user_id: p.userId, parts_authorization: p.partsAuthorization ?? null }, ctx),
     ];
-    for (const item of (p.items ?? []) as P[]) {
-      statements.push(entityRow("part_sale_items", globalThis.crypto.randomUUID(), { part_sale_id: p.id, product_id: item.productId, description: item.description ?? "", quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: item.unitCostCents ?? 0, nature: item.nature ?? null }, ctx));
+    for (const [index, item] of ((p.items ?? []) as P[]).entries()) {
+      statements.push(entityRow("part_sale_items", partSaleItemId(p.id, index), { part_sale_id: p.id, product_id: item.productId, description: item.description ?? "", quantity_thousandths: item.quantityThousandths, unit_price_cents: item.unitPriceCents, unit_cost_cents: item.unitCostCents ?? 0, nature: item.nature ?? null }, ctx));
       statements.push(eventRow("stock_movements", item.movementId, { product_id: item.productId, work_order_id: null, type: "POS_SALE", quantity_thousandths: -item.quantityThousandths, unit_cost_cents: item.unitCostCents ?? 0, reference: p.number, note: null, user_id: p.userId, compensates_movement_id: null }, ctx));
     }
     statements.push(entityRow("financial_accounts", p.receivable.id, { customer_id: p.customerId ?? null, type: "RECEIVABLE", description: `Venda ${p.number}`, amount_cents: p.receivable.amountCents, due_date: ctx.change.createdAt, paid_at: p.receivable.paid ? ctx.change.createdAt : null, status: p.receivable.paid ? "PAID" : "OPEN", origin_type: "PART_SALE", origin_id: p.id }, ctx));

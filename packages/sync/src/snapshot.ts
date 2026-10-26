@@ -49,3 +49,15 @@ export type SyncSnapshot = {
 
 /** Id do "dispositivo" dono das linhas da carga inicial no SQLite (as linhas exigem device_id com FK). */
 export const SNAPSHOT_DEVICE_ID = "servidor-carga-inicial";
+
+/**
+ * Carga em lotes (GET /api/v1/sync/snapshot com `Accept: application/x-ndjson`): uma linha JSON por parte,
+ * nesta ordem — `start` (cursor e eventos cobertos, da mesma foto das linhas), vários `rows` (até mil linhas
+ * de UMA tabela, pai antes dos filhos) e `end` com o total de linhas. Sem o `end` a carga está incompleta
+ * (conexão caiu ou o servidor falhou no meio) e o PC não marca a carga como feita.
+ */
+export const SNAPSHOT_NDJSON = "application/x-ndjson";
+export type SnapshotPart =
+  | { type: "start"; cursor: number; covered: SnapshotCoveredEvent[]; generatedAt: string }
+  | { type: "rows"; table: SnapshotTableName; rows: SnapshotValue[][] }
+  | { type: "end"; rows: number };

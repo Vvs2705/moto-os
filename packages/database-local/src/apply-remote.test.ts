@@ -70,6 +70,34 @@ describe("applying remote changes locally", () => {
     expect(await listLocalSyncConflicts(b.executor, "org-1")).toEqual([]);
   });
 
+  it("observação: troca de status vinda antes não vira conflito; texto mexido nos dois lados vira", async () => {
+    const a = await device("A");
+    const b = await device("B");
+    const c = await device("C");
+    const customer = await createLocalCustomer(a.executor, { organizationId: "org-1", name: "C" }, a.ctx);
+    const vehicle = await createLocalVehicle(a.executor, { organizationId: "org-1", customerId: customer.customerId, brand: "H", model: "CG" }, a.ctx);
+    const { workOrderId } = await createLocalWorkOrder(a.executor, { organizationId: "org-1", customerId: customer.customerId, vehicleId: vehicle.vehicleId, entryKm: 10, userId: "u" }, a.ctx);
+    const created = await outboxAsRemote(a);
+    await applyRemoteChanges(b.executor, "org-1", created);
+    await applyRemoteChanges(c.executor, "org-1", created);
+    a.db.exec("DELETE FROM sync_outbox");
+
+    // B troca o status e C (que já recebeu) fica uma versão à frente de A
+    await changeLocalWorkOrderStatus(b.executor, { organizationId: "org-1", workOrderId, to: "DIAGNOSIS", userId: "b" }, b.ctx);
+    await applyRemoteChanges(c.executor, "org-1", await outboxAsRemote(b, 50));
+    // A escreve a observação partindo da versão 1; antes isso dava "Versão local 2 difere da base remota 1" em C
+    await updateLocalWorkOrderNotes(a.executor, { organizationId: "org-1", workOrderId, baseVersion: 1, userId: "u", mechanicNotes: "Folga no rolamento", mechanicName: "Caio" }, a.ctx);
+    const notesFromA = await outboxAsRemote(a, 100);
+    expect(await applyRemoteChanges(c.executor, "org-1", notesFromA)).toMatchObject({ applied: 1, conflicts: 0 });
+    expect(await getLocalWorkOrder(c.executor, "org-1", workOrderId)).toMatchObject({ status: "DIAGNOSIS", mechanic_notes: "Folga no rolamento", version: 3 });
+
+    // B escreveu outra observação sem ter recebido a de A: aí é conflito, e o texto local fica
+    b.db.exec("DELETE FROM sync_outbox");
+    await updateLocalWorkOrderNotes(b.executor, { organizationId: "org-1", workOrderId, baseVersion: 2, userId: "b", mechanicNotes: "Trocar pastilha", mechanicName: "Zé" }, b.ctx);
+    expect(await applyRemoteChanges(b.executor, "org-1", notesFromA)).toMatchObject({ applied: 0, conflicts: 1 });
+    expect(await getLocalWorkOrder(b.executor, "org-1", workOrderId)).toMatchObject({ mechanic_notes: "Trocar pastilha" });
+  });
+
   it("records a conflict instead of overwriting when a status change does not match the local state", async () => {
     const a = await device("A");
     const b = await device("B");

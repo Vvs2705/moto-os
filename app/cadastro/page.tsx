@@ -15,6 +15,7 @@ const ERRORS: Record<string, string> = {
   termos: "É preciso aceitar os termos de uso e a política de privacidade para continuar.",
   // Não confirma nem nega que o e-mail já existe (anti-enumeração).
   duplicado: "Não foi possível criar a conta com esses dados. Se já tem conta, entre.",
+  limite: "Muitos cadastros feitos desta rede na última hora. Tente de novo mais tarde.",
   token: "Link inválido ou expirado. Faça login e peça um novo link.",
 };
 const REENVIO: Record<string, { texto: string; classe: string }> = {
