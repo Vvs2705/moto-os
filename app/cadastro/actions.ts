@@ -7,7 +7,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { emailBoasVindasEPoliticas, emailConfirmacaoConta, enviarEmail } from "@/lib/email";
-import { createSession, requireSession } from "@/lib/session";
+import { hitRateLimit } from "@/lib/rate-limit-db";
+import { clientIp, createSession, requireSession } from "@/lib/session";
 import { passwordRejectionReason } from "@/packages/domain/src";
 import { SUBSCRIPTION_RULES } from "@/packages/domain/src/plans";
 import { uniqueOrgSlug } from "./slug";
@@ -48,6 +49,10 @@ export async function signupAction(formData: FormData) {
   if (passwordRejectionReason(password)) return back("senha");
   if (password !== confirm) return back("confirmacao");
   if (formData.get("terms") !== "on") return back("termos");
+  // Cada cadastro dispara 2 e-mails e cria uma oficina: 5 por hora por IP, contado no Postgres (vale entre
+  // instâncias; o limite do middleware é por processo). Só conta quem passou na validação.
+  const ip = clientIp(await headers());
+  if (ip && !(await hitRateLimit(`cadastro:ip:${ip}`, 5, 3600))) return back("limite");
 
   const slug = await uniqueOrgSlug(orgName, async (s) => !!(await db.organization.findUnique({ where: { slug: s }, select: { id: true } })));
   const passwordHash = await hash(password, 12);

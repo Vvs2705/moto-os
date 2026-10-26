@@ -104,6 +104,7 @@ Liberar o acesso da conta de serviço do servidor a cada segredo já vem do pape
 | `SUPABASE_URL` | URL do projeto Supabase |
 | `SUPABASE_STORAGE_BUCKET` | `moto-os` |
 | `API_CORS_ORIGINS` | origens extras, se houver |
+| `TRUSTED_PROXY_HOPS` | `1` sem Worker; `2` quando o Worker da Cloudflare estiver na frente (senão todo cliente aparece com o IP da Cloudflare e os limites por IP viram um só) |
 | `RESEND_FROM` | `Moto-OS <nao-responda@vstack-solutions.com.br>` |
 | `CLOUD_RUN_EXTRA_SECRETS` | opcional, ex.: `RESEND_API_KEY=RESEND_API_KEY:latest` |
 
@@ -114,7 +115,7 @@ Criar o environment **production** (Settings → Environments), usado pelo deplo
 
 Actions → **Deploy (Cloud Run)** → Run workflow: build da imagem, `prisma migrate deploy` no job, publicação
 com `min-instances=0`, `max-instances=1`, 1 vCPU, 1 GiB, e teste em `/login`. Depois disso, todo merge na
-`main` publica sozinho. Com 1 instância só, o rate limit em memória do `middleware.ts` vale para todos.
+`main` publica sozinho. Com 1 instância só, o rate limit em memória do `middleware.ts` vale para todos; os limites de login, cadastro e portal ficam no Postgres e continuam valendo se o máximo de instâncias subir.
 
 ## 6. Cloud Scheduler (rotina diária)
 
@@ -140,6 +141,7 @@ novo começa vazio, criado pelas migrações do passo 5. Se um dia houver dados 
 
 O Cloud Run em São Paulo não tem mapeamento de domínio próprio. Um Worker da Cloudflare repassa
 `api.<domínio>` (e o domínio do app) para o `run.app`. Depois:
+- variável `TRUSTED_PROXY_HOPS=2` no GitHub e novo deploy (o IP do cliente passa a ser o penúltimo salto do `X-Forwarded-For`);
 - `connect-src` da CSP em `apps/desktop/src-tauri/tauri.conf.json` com o domínio novo;
 - novo instalador no PC do dono: `VITE_API_BASE_URL=https://api.<domínio> npx tauri build` e `npm run desktop:publish`;
 - a Vercel só sai do ar depois que todos os PCs das oficinas estiverem com o instalador novo.

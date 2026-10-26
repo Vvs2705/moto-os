@@ -1,5 +1,6 @@
 import { guardChanged } from "./transaction";
 import type { PartNature } from "../../domain/src";
+import { quoteItemId } from "../../sync/src/ids";
 import type { LocalDbExecutor } from "./bootstrap";
 import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext, type SqlStatement, type SqlValue } from "./entity-write";
 import { buildWorkOrderCreateStatements } from "./work-orders";
@@ -111,11 +112,11 @@ export async function createLocalQuote(db: LocalDbExecutor, input: LocalQuoteInp
             VALUES (?, ?, ?, ?, ?, 'DRAFT', 1, ?, ?, ?, 0, 1, 'PENDING', ?, ?, ?, ?)`,
       params: [quoteId, input.organizationId, input.customerId, input.vehicleId, number, validUntil, input.notes ?? null, totalCents, ctx.deviceId, ctx.deviceId, nowIso, nowIso],
     },
-    ...items.map((item) => ({
+    ...items.map((item, index) => ({
       sql: `INSERT INTO quote_items (id, organization_id, quote_id, quote_version, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, discount_cents, nature,
               version, sync_status, device_id, created_by_device_id, created_at, updated_at)
             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
-      params: [globalThis.crypto.randomUUID(), input.organizationId, quoteId, item.type, item.description.trim(), item.productId ?? null, item.quantityThousandths,
+      params: [quoteItemId(quoteId, 1, index), input.organizationId, quoteId, item.type, item.description.trim(), item.productId ?? null, item.quantityThousandths,
         item.unitPriceCents, item.productId ? (costs.get(item.productId) ?? 0) : 0, item.discountCents ?? 0, item.nature ?? null, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
     })),
   ];
@@ -176,11 +177,11 @@ export async function addLocalQuoteVersion(db: LocalDbExecutor, input: AddQuoteV
       params: [quoteVersion, totalCents, nowIso, quote.id, input.organizationId, quote.version],
     },
     guardChanged(),
-    ...items.map((item) => ({
+    ...items.map((item, index) => ({
       sql: `INSERT INTO quote_items (id, organization_id, quote_id, quote_version, type, description, product_id, quantity_thousandths, unit_price_cents, unit_cost_cents, discount_cents, nature,
               version, sync_status, device_id, created_by_device_id, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'PENDING', ?, ?, ?, ?)`,
-      params: [globalThis.crypto.randomUUID(), input.organizationId, quote.id, quoteVersion, item.type, item.description.trim(), item.productId ?? null, item.quantityThousandths,
+      params: [quoteItemId(quote.id, quoteVersion, index), input.organizationId, quote.id, quoteVersion, item.type, item.description.trim(), item.productId ?? null, item.quantityThousandths,
         item.unitPriceCents, item.productId ? (costs.get(item.productId) ?? 0) : 0, item.discountCents ?? 0, item.nature ?? null, ctx.deviceId, ctx.deviceId, nowIso, nowIso] as SqlValue[],
     })),
   ];
@@ -224,7 +225,7 @@ export async function approveLocalQuote(db: LocalDbExecutor, input: ApproveQuote
       historyNote: "OS criada a partir de orçamento aprovado",
       partsAuthorization: input.partsAuthorization ?? null,
       // valida a autorização contra as naturezas da versão aprovada e propaga nature p/ os itens da OS
-      items: items.map((i) => ({ type: i.type, description: i.description, productId: i.product_id, quantityThousandths: i.quantity_thousandths, unitPriceCents: i.unit_price_cents, unitCostCents: i.unit_cost_cents, nature: i.nature })),
+      items: items.map((i) => ({ sourceKey: i.id, type: i.type, description: i.description, productId: i.product_id, quantityThousandths: i.quantity_thousandths, unitPriceCents: i.unit_price_cents, unitCostCents: i.unit_cost_cents, nature: i.nature })),
     },
     writeCtx,
   );

@@ -1,5 +1,6 @@
 import { assertPartNatureAuthorization, type PartNature } from "../../domain/src";
 import { auditInsert } from "./audit";
+import { partSaleItemId } from "../../sync/src/ids";
 import type { LocalDbExecutor } from "./bootstrap";
 import { getOpenLocalCashSession } from "./cash";
 import { buildOutboxEvent, outboxInsert, runStatements, type LocalWriteContext, type SqlStatement, type SqlValue } from "./entity-write";
@@ -111,10 +112,10 @@ export async function createLocalPartSale(db: LocalDbExecutor, input: LocalPartS
             VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ${entityVals})`,
       params: [saleId, input.organizationId, number, input.customerId ?? null, totalCents, input.paymentMethod, input.note ?? null, input.userId, input.partsAuthorization ?? null, ...entityParams],
     },
-    ...items.map((item) => ({
+    ...items.map((item, index) => ({
       sql: `INSERT INTO part_sale_items (id, organization_id, part_sale_id, product_id, description, quantity_thousandths, unit_price_cents, unit_cost_cents, nature, ${entityCols})
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${entityVals})`,
-      params: [globalThis.crypto.randomUUID(), input.organizationId, saleId, item.productId, item.description ?? products.get(item.productId)!.name,
+      params: [partSaleItemId(saleId, index), input.organizationId, saleId, item.productId, item.description ?? products.get(item.productId)!.name,
         item.quantityThousandths, item.unitPriceCents, products.get(item.productId)!.cost_cents, item.nature ?? null, ...entityParams] as SqlValue[],
     })),
     // BAIXA AUTOMÁTICA — movimento imutável negativo, um por item vendido

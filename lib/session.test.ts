@@ -181,6 +181,12 @@ describe("bloqueio por conta (senha)", () => {
     expect(lockedFor15(row.lockedUntil)).toBe(true);
     expect(await session.checkPassword(user(), "Senha@123")).toBe(false);
   });
+  it("um IP testando senha em muitas contas para no teto por IP, inclusive com e-mail inexistente", async () => {
+    for (let i = 0; i < session.IP_LOGIN_MAX_ATTEMPTS; i++) await session.checkPassword(i % 2 ? null : { id: `outra-${i}`, passwordHash: hash, active: true }, "errada", "6.6.6.6");
+    expect(await session.checkPassword(user(), "Senha@123", "6.6.6.6")).toBe(false);
+    expect(row.failedLoginCount).toBe(0); // recusado antes de tocar a conta: o dono não paga pelo ataque
+    expect(await session.checkPassword(user(), "Senha@123", "1.2.3.4")).toBe(true);
+  });
   it("em rajada paralela do mesmo IP só as 5 primeiras tentativas valem: a senha certa na 6ª não entra", async () => {
     const guesses = [...Array.from({ length: 5 }, () => "errada"), "Senha@123", ...Array.from({ length: 14 }, () => "errada")];
     const results = await Promise.all(guesses.map((g) => session.checkPassword(user(), g)));
