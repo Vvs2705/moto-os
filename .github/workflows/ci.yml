@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Mesma linha da Vercel (Node 24.x); os testes usam node:sqlite (Node >= 22.5).
+      # Mesma linha da imagem de produção (Node 24); os testes usam node:sqlite (Node >= 22.5).
       - uses: actions/setup-node@v4
         with:
           node-version: 24

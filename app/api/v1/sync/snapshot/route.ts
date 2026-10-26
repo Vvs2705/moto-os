@@ -7,8 +7,7 @@ import { buildSyncSnapshot, snapshotParts } from "@/lib/sync/snapshot";
 import { SNAPSHOT_NDJSON, type SnapshotPart } from "@/packages/sync/src";
 import type { RoleValue } from "@/packages/domain/src";
 
-// Na Vercel o teto do plano é 60 s; no Cloud Run vale o --timeout do serviço (300 s, ver docs/DEPLOY.md).
-export const maxDuration = 60;
+// No Cloud Run o teto é o --timeout do serviço (300 s, ver docs/DEPLOY.md).
 // A transação de leitura fica aberta enquanto o PC baixa (contrapressão), segurando uma conexão do pool.
 // Teto de tempo e UMA carga em lotes por instância: PCs lentos (ou um token lendo devagar de propósito) não
 // esgotam o pool e derrubam login, push e portal. Quem chega com outra em curso recebe 503 e o desktop tenta
@@ -24,9 +23,7 @@ export async function GET(request: Request) {
     const session = await authenticateDevice(request);
     const role = session.role as RoleValue;
     const gzip = (request.headers.get("accept-encoding") ?? "").includes("gzip");
-    // Na Vercel o maxDuration (60 s) cortaria a carga grande antes do fim e o PC repetiria para sempre: lá fica o
-    // JSON único, que responde 413 quando não cabe e o PC cai no pull do log (comportamento anterior).
-    if (!process.env.VERCEL && (request.headers.get("accept") ?? "").includes(SNAPSHOT_NDJSON)) {
+    if ((request.headers.get("accept") ?? "").includes(SNAPSHOT_NDJSON)) {
       if (streamsRunning >= MAX_STREAMS) return Response.json({ error: "Outro computador está baixando os dados da oficina agora. Tentaremos de novo automaticamente." }, { status: 503, headers: { "retry-after": "30" } });
       return streamSnapshot(session.organizationId, role, gzip);
     }

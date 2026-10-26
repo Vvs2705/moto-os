@@ -9,7 +9,7 @@ import path from "node:path";
 
 // Instalador do app da oficina: arquivo estático em public/ (atualizado por `npm run desktop:publish`).
 const INSTALLER_URL = "/Moto-OS-setup.exe";
-// Hash publicado junto do instalador (npm run desktop:publish). O caminho literal faz a Vercel empacotar o arquivo com a função.
+// Hash publicado junto do instalador (npm run desktop:publish).
 let installerSha256: string | null = null;
 try { installerSha256 = readFileSync(path.join(process.cwd(), "public", "Moto-OS-setup.exe.sha256"), "utf8").trim(); } catch { installerSha256 = null; }
 

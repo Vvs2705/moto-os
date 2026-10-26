@@ -1,4 +1,4 @@
-// Cron diário (vercel.json). Protegido por CRON_SECRET: a Vercel manda "Authorization: Bearer <CRON_SECRET>".
+// Cron diário (Cloud Scheduler, ver docs/DEPLOY.md). Protegido por CRON_SECRET: o Scheduler manda "Authorization: Bearer <CRON_SECRET>".
 // (a) Organizações canceladas com purgeAfter vencido, ou teste vencido há 90 dias → ANONIMIZA dados pessoais (LGPD, lib/lgpd.ts). OS,
 //     estoque e financeiro ficam: é o histórico contábil da oficina. (b) Apaga SyncEvent velho SÓ de organização encerrada.
 // (c) E-mails do teste vencido (lib/lembretes.ts) e poda da guarda do cupom de volta.

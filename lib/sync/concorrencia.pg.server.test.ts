@@ -9,7 +9,7 @@ import { isTransientDbError } from "./errors";
  * fakeTx nunca pegariam isto: deadlock, espera de lock e compare-and-set só existem no banco de verdade.
  *
  * Roda só com SYNC_TEST_DATABASE_URL apontando para um banco DESCARTÁVEL já com `prisma migrate deploy`
- * (nunca o Neon). Sem a variável a suíte é pulada, então `npx vitest --run` continua sem depender de banco.
+ * (nunca o de produção). Sem a variável a suíte é pulada, então `npx vitest --run` continua sem depender de banco.
  *   SYNC_TEST_DATABASE_URL=postgresql://postgres@localhost:5433/motoos_test npx vitest --run lib/sync/concorrencia
  */
 const url = process.env.SYNC_TEST_DATABASE_URL;

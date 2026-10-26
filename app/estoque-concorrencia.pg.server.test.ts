@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
  * Baixa de peça pela WEB em Postgres real (pendência da auditoria de 2026-10-23, app/actions.ts consumePart).
  * O saldo era somado fora da transação e sem lock: duas baixas simultâneas da última peça passavam e o
  * estoque ficava negativo. Mesmo esquema da suíte do sync: só roda com SYNC_TEST_DATABASE_URL (banco
- * descartável já com `prisma migrate deploy`, nunca o Neon).
+ * descartável já com `prisma migrate deploy`, nunca o de produção).
  *   SYNC_TEST_DATABASE_URL=postgresql://postgres@localhost:5433/motoos_test npx vitest --run app/estoque-concorrencia
  */
 const url = process.env.SYNC_TEST_DATABASE_URL;

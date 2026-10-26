@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { extByMime, mediaUrl, saveMedia, sniffMediaMime, storedFileName } from "@/lib/media-storage";
 import { safeJsonError } from "@/lib/sync/errors";
 
-// Limite real da Vercel para o corpo de uma função é 4,5 MB; 25 MB só fazia a foto grande morrer em erro no desktop.
+// Teto por foto: o desktop já comprime antes de enviar, e um corpo menor protege a única instância de 1 GiB.
 const MAX_BYTES = 4 * 1024 * 1024;
 
 // POST /api/v1/sync/files (multipart: mediaId, file). The Media row must already exist from a FileQueued event.

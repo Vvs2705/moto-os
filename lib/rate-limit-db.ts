@@ -2,7 +2,7 @@ import { db } from "./db";
 
 /**
  * Limite de requisições compartilhado entre instâncias (tabela RateLimit no Postgres). O `Map` do
- * middleware é por processo: na Vercel, rajadas paralelas caem em instâncias diferentes e passam.
+ * middleware é por processo: com mais de uma instância do Cloud Run, rajadas paralelas cairiam em instâncias diferentes e passariam.
  * Uma instrução atômica (INSERT ... ON CONFLICT) conta e renova a janela sem corrida.
  * Devolve true = permitido.
  * ponytail: fail-open — banco fora não derruba a rota; o limite por IP do middleware segue de pé.
