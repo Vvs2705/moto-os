@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { clientIpFromHeaders } from "@/lib/client-ip";
 import { hitRateLimit } from "@/lib/rate-limit-db";
 import { buildPortalTimeline, isPartNature, isValidCpf, maskCpf, maskName, maskPlate, onlyDigits, partNatureLabels, portalHeadline } from "@/packages/domain/src";
 
@@ -30,9 +31,8 @@ const bodySchema = z.object({
 const NOT_FOUND = { error: "Não encontramos uma ordem de serviço com esse CPF e número. Confira os dados com a oficina." };
 const TOO_MANY = { error: "Muitas consultas. Tente novamente mais tarde." };
 
-// Último salto do X-Forwarded-For: o IP que a borda (Vercel) realmente viu — o primeiro é forjável pelo cliente.
-const clientIp = (request: Request) =>
-  request.headers.get("x-forwarded-for")?.split(",").map((v) => v.trim()).filter(Boolean).pop() || request.headers.get("x-real-ip")?.trim() || "local";
+// IP que a borda confiável viu (lib/client-ip.ts) — o primeiro salto do X-Forwarded-For é forjável pelo cliente.
+const clientIp = (request: Request) => clientIpFromHeaders(request.headers) ?? "local";
 
 export async function POST(request: Request) {
   let parsed: z.infer<typeof bodySchema>;

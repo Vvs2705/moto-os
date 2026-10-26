@@ -67,6 +67,7 @@ jobs:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_STORAGE_BUCKET: ${{ vars.SUPABASE_STORAGE_BUCKET }}
           API_CORS_ORIGINS: ${{ vars.API_CORS_ORIGINS }}
+          TRUSTED_PROXY_HOPS: ${{ vars.TRUSTED_PROXY_HOPS }}
           RESEND_FROM: ${{ vars.RESEND_FROM }}
         run: |
           {
@@ -75,6 +76,7 @@ jobs:
             echo "SUPABASE_URL: \"${SUPABASE_URL}\""
             echo "SUPABASE_STORAGE_BUCKET: \"${SUPABASE_STORAGE_BUCKET:-moto-os}\""
             echo "API_CORS_ORIGINS: \"${API_CORS_ORIGINS}\""
+            echo "TRUSTED_PROXY_HOPS: \"${TRUSTED_PROXY_HOPS:-1}\""
             echo "RESEND_FROM: \"${RESEND_FROM}\""
           } > /tmp/env.yaml
           SECRETS="$REQUIRED_SECRETS"

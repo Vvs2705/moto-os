@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { clientIpFromHeaders } from "./lib/client-ip";
 
 // CORS for the desktop app only (Tauri WebView origins). Browser sessions keep using same-origin cookies.
 const allowedOrigins = new Set([
@@ -30,21 +31,8 @@ function rateLimited(key: string, limit: number, windowMs: number) {
   return bucket.count > limit;
 }
 
-/**
- * Chave do rate limit. O PRIMEIRO elemento de X-Forwarded-For é escrito pelo cliente — usar aquilo
- * dava bypass trivial (um XFF novo por requisição zera o contador). O ÚLTIMO elemento é o que o
- * proxy mais próximo anexou, ou seja, o IP que ele realmente viu.
- * ponytail: assume UM proxy confiável na frente (nginx/Vercel). Com dois saltos, pule mais um da
- * direita para a esquerda, ou fixe a contagem de proxies numa variável de ambiente.
- */
-function clientIp(request: NextRequest) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const hops = forwarded.split(",").map((v) => v.trim()).filter(Boolean);
-    if (hops.length > 0) return hops[hops.length - 1];
-  }
-  return request.headers.get("x-real-ip")?.trim() || "local";
-}
+// Chave do rate limit: IP que a borda confiável viu (lib/client-ip.ts, TRUSTED_PROXY_HOPS).
+const clientIp = (request: NextRequest) => clientIpFromHeaders(request.headers) ?? "local";
 
 export function middleware(request: NextRequest) {
   const origin = request.headers.get("origin");

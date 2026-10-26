@@ -3,6 +3,7 @@ import { compare } from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { notFound, redirect } from "next/navigation";
 import { db } from "./db";
+import { clientIpFromHeaders } from "./client-ip";
 import { hitRateLimit } from "./rate-limit-db";
 import { loadSessionSecret } from "./session-secret";
 import { matchRecoveryCode, verifyTotp } from "./totp";
@@ -172,10 +173,9 @@ export async function verifySecondFactor(user: TwoFactorUser, code: string): Pro
   return "invalid";
 }
 
-/** IP do último salto de X-Forwarded-For (o que o proxy da frente realmente viu), só para auditoria. */
+/** IP do cliente (lib/client-ip.ts): rate limit e auditoria. */
 export function clientIp(h: Headers): string | undefined {
-  const hops = (h.get("x-forwarded-for") ?? "").split(",").map((v) => v.trim()).filter(Boolean);
-  return hops.at(-1) ?? h.get("x-real-ip")?.trim() ?? undefined;
+  return clientIpFromHeaders(h);
 }
 
 const permissions: Record<string, string[]> = {
