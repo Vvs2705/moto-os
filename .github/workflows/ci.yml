@@ -36,7 +36,7 @@ jobs:
       DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
       SYNC_TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Mesma linha da imagem de produção (Node 24); os testes usam node:sqlite (Node >= 22.5).
       - uses: actions/setup-node@v4

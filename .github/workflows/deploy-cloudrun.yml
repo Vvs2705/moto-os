@@ -45,7 +45,7 @@ jobs:
       EXTRA_SECRETS: ${{ vars.CLOUD_RUN_EXTRA_SECRETS }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Autenticar no Google Cloud
         uses: google-github-actions/auth@v2
