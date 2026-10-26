@@ -17,7 +17,7 @@ import { ReportsPage } from "./pages/ReportsPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { listLocalOutboxErrors, listLocalSyncConflicts, readSyncState, resolveLocalSyncConflict, SYNC_INTERVAL_MS, syncNow, type SyncState } from "./sync";
-import { documentLabel, entityLabel, hasPermission, roleLabel, syncEventTypeLabel, type RoleValue } from "../../../packages/domain/src";
+import { documentLabel, entityLabel, hasPermission, roleLabel, SUPPORT_EMAIL, syncEventTypeLabel, type RoleValue } from "../../../packages/domain/src";
 import { EmptyState, ErrorLine, PageHead, SyncBadge, cleanText, documentMask, errorMessage, onlyDigits, parseDocument, parseEmail, type PageContext } from "./ui";
 
 type Theme = "dark" | "light";
@@ -154,6 +154,10 @@ function Login({ boot, stored, onLogin }: { boot: LocalBoot; stored: StoredAuth 
               : <>O primeiro acesso neste computador exige internet. Depois, a oficina trabalha mesmo sem conexão.</>}
             <br />Dispositivo <code>{boot.deviceId.slice(0, 8)}</code>
           </p>
+          <p className="mute-2" style={{ fontSize: 11.5, userSelect: "text" }}>
+            Esqueceu a senha? Crie uma nova pelo navegador em <code>{apiBaseUrl.replace(/\/$/, "")}/login/recuperar</code>.
+            <br />Suporte: <strong>{SUPPORT_EMAIL}</strong>
+          </p>
         </div>
         <p className="login-mark">Produzido por <strong>VSTACK Solutions</strong></p>
       </form>
@@ -279,6 +283,7 @@ function Shell({ db, deviceId, auth, onLogout }: { db: LocalDbExecutor; deviceId
         <div className="sidebar-foot">
           <div className="device-line"><IconShield size={12} /> {auth.session.name} · {roleLabel(auth.session.role)}</div>
           <div className="device-line" style={{ marginTop: 5 }}>Dispositivo <code>{deviceId.slice(0, 8)}</code></div>
+          <div className="device-line" style={{ marginTop: 5, userSelect: "text" }} title="E-mail do suporte">Suporte: {SUPPORT_EMAIL}</div>
           <div className="device-line vstack-mark">Produzido por <strong>VSTACK Solutions</strong></div>
         </div>
       </aside>

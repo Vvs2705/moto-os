@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CUPOM_VOLTA } from "@/packages/domain/src/cupom";
 import { PLANS, SUBSCRIPTION_RULES, formatBRL, type PlanCode } from "@/packages/domain/src/plans";
+import { SUPPORT_EMAIL } from "@/packages/domain/src/support";
 
-// Dono: confirmar o e-mail de suporte, a razão social/CNPJ e a comarca antes de publicar.
-const CONTATO = "suporte@vstack-solutions.com.br";
+// E-mail de suporte confirmado pelo dono (2026-10-25). Razão social/CNPJ e comarca: conferir com o contador.
+const CONTATO = SUPPORT_EMAIL;
 const EMPRESA = "VSTACK Solutions";
 const CNPJ = "40.204.602/0001-85";
 const SEDE = "Caieiras/SP";

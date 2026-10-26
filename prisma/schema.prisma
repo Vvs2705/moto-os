@@ -163,6 +163,9 @@ model User {
   emailVerifiedAt      DateTime?
   emailVerifyTokenHash String?   @unique
   emailVerifyExpiresAt DateTime?
+  // Recuperação de senha ("Esqueci minha senha"): token de uso único, 1 hora, guardado como hash sha256.
+  passwordResetTokenHash String?   @unique
+  passwordResetExpiresAt DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   memberships  OrganizationUser[]

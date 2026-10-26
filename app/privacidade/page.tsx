@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SUBSCRIPTION_RULES } from "@/packages/domain/src/plans";
+import { SUPPORT_EMAIL } from "@/packages/domain/src/support";
 
-// Dono: confirmar o e-mail de contato do encarregado (DPO) e a razão social/CNPJ antes de publicar.
-const CONTATO = "suporte@vstack-solutions.com.br";
+// Canal do encarregado (DPO) e do suporte: e-mail confirmado pelo dono (2026-10-25).
+const CONTATO = SUPPORT_EMAIL;
 const EMPRESA = "VSTACK Solutions";
 const CNPJ = "40.204.602/0001-85";
 const SEDE = "Caieiras/SP";

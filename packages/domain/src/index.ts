@@ -11,3 +11,4 @@ export * from "./plans";
 export * from "./number";
 export * from "./user-error";
 export * from "./cupom";
+export * from "./support";

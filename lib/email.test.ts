@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SUBSCRIPTION_RULES, formatBRL } from "@/packages/domain/src/plans";
-import { emailAvisoVencimento, emailBoasVindasEPoliticas, emailConfirmacaoConta, enviarEmail } from "./email";
+import { SUPPORT_EMAIL } from "@/packages/domain/src/support";
+import { emailAvisoVencimento, emailBoasVindasEPoliticas, emailConfirmacaoConta, emailRecuperarSenha, enviarEmail } from "./email";
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -27,6 +28,8 @@ describe("enviarEmail", () => {
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer re_teste");
     const body = JSON.parse(String(init.body));
     expect(body).toMatchObject({ from: "Moto-OS <nao-responda@exemplo.com>", to: ["x@y.com"], subject: "[Moto-OS] Teste", html: "<p>oi</p>", text: "oi" });
+    // resposta do cliente cai no suporte, não no remetente "não responda"
+    expect(body.reply_to).toBe(SUPPORT_EMAIL);
   });
 
   it("erro HTTP do Resend vira enviado:false, sem lançar", async () => {
@@ -38,6 +41,16 @@ describe("enviarEmail", () => {
 });
 
 describe("templates", () => {
+  it("recuperação de senha traz o link, o prazo de 1 hora, escapa o nome e mostra o suporte", () => {
+    const e = emailRecuperarSenha({ nome: "<b>Zé</b>", link: "https://app/login/redefinir?token=abc" });
+    expect(e.assunto).toContain("Redefinir");
+    expect(e.html).toContain("https://app/login/redefinir?token=abc");
+    expect(e.html).toContain("1 hora");
+    expect(e.html).not.toContain("<b>Zé</b>");
+    expect(e.html).toContain(SUPPORT_EMAIL);
+    expect(e.texto).toContain("https://app/login/redefinir?token=abc");
+  });
+
   it("confirmação traz o link, o prazo de 48 h e escapa o nome", () => {
     const e = emailConfirmacaoConta({ nome: "<b>Zé</b>", link: "https://app/verificar-email?token=abc" });
     expect(e.assunto).toContain("Confirme seu e-mail");
