@@ -5,6 +5,7 @@ import { makeNodeExecutor } from "../test/executor";
 import { applyRemoteChanges } from "./apply-remote";
 import { ensureDeviceId, initializeLocalDatabase } from "./bootstrap";
 import { createLocalCustomer } from "./customers";
+import { createLocalProduct } from "./products";
 import { bindDeviceToOrganization } from "./devices";
 import { applySyncSnapshot, bootstrapFromSnapshot, needsSnapshotBootstrap } from "./snapshot";
 
@@ -47,6 +48,15 @@ describe("carga inicial do PC novo", () => {
     await applySyncSnapshot(executor, "org-1", snapshot({ tables: { customers: [customer(local.customerId, "Nome do servidor")] } }));
     const [row] = await executor.select<{ name: string; sync_status: string }>("SELECT name, sync_status FROM customers WHERE id = ?", [local.customerId]);
     expect(row).toEqual({ name: "Nome local", sync_status: "PENDING" });
+  });
+
+  it("SKU repetido com produto feito neste PC não derruba a carga (antes o PC refazia a carga para sempre)", async () => {
+    const { executor, ctx } = await pc();
+    const local = await createLocalProduct(executor, { organizationId: "org-1", sku: "OLEO", name: "Óleo local", costCents: 100, priceCents: 200 }, ctx);
+    const product = ["p-servidor", "OLEO", null, null, null, "Óleo do servidor", null, null, "UN", null, 100, 200, 0, null, 1, null, 1, T, T];
+    await applySyncSnapshot(executor, "org-1", snapshot({ tables: { products: [product] } }));
+    expect(await executor.select("SELECT id, name FROM products ORDER BY id")).toEqual([{ id: local.productId, name: "Óleo local" }]);
+    expect(await needsSnapshotBootstrap(executor)).toBe(false);
   });
 
   it("linha fora do contrato é recusada e nada é dado como carregado", async () => {

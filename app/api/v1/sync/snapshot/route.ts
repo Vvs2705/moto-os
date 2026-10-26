@@ -9,8 +9,13 @@ import type { RoleValue } from "@/packages/domain/src";
 
 // Na Vercel o teto do plano é 60 s; no Cloud Run vale o --timeout do serviço (300 s, ver docs/DEPLOY.md).
 export const maxDuration = 60;
-// A transação de leitura fica aberta enquanto o PC baixa: abaixo do timeout de requisição do Cloud Run.
-const STREAM_TX_TIMEOUT_MS = 280_000;
+// A transação de leitura fica aberta enquanto o PC baixa (contrapressão), segurando uma conexão do pool.
+// Teto de tempo e UMA carga em lotes por instância: PCs lentos (ou um token lendo devagar de propósito) não
+// esgotam o pool e derrubam login, push e portal. Quem chega com outra em curso recebe 503 e o desktop tenta
+// no próximo ciclo (2º parecer do PR #31).
+const STREAM_TX_TIMEOUT_MS = 120_000;
+let streamsRunning = 0;
+const MAX_STREAMS = 1;
 
 // GET /api/v1/sync/snapshot — carga inicial de um PC novo (contrato em packages/sync/src/snapshot.ts).
 // Só lê; não grava nada. O desktop chama uma vez, antes do primeiro pull, e depois segue pelo cursor.
@@ -19,7 +24,12 @@ export async function GET(request: Request) {
     const session = await authenticateDevice(request);
     const role = session.role as RoleValue;
     const gzip = (request.headers.get("accept-encoding") ?? "").includes("gzip");
-    if ((request.headers.get("accept") ?? "").includes(SNAPSHOT_NDJSON)) return streamSnapshot(session.organizationId, role, gzip);
+    // Na Vercel o maxDuration (60 s) cortaria a carga grande antes do fim e o PC repetiria para sempre: lá fica o
+    // JSON único, que responde 413 quando não cabe e o PC cai no pull do log (comportamento anterior).
+    if (!process.env.VERCEL && (request.headers.get("accept") ?? "").includes(SNAPSHOT_NDJSON)) {
+      if (streamsRunning >= MAX_STREAMS) return Response.json({ error: "Outro computador está baixando os dados da oficina agora. Tentaremos de novo automaticamente." }, { status: 503, headers: { "retry-after": "30" } });
+      return streamSnapshot(session.organizationId, role, gzip);
+    }
 
     // App antigo: uma resposta JSON só, montada inteira na memória (limite prático: oficinas pequenas).
     const snapshot = await db.$transaction(
@@ -46,8 +56,21 @@ function streamSnapshot(organizationId: string, role: RoleValue, gzip: boolean) 
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
-  const send = (part: SnapshotPart) => writer.write(encoder.encode(`${JSON.stringify(part)}\n`));
+  // Cliente que para de ler sem desconectar não segura a conexão do banco além do teto
+  const deadline = Date.now() + STREAM_TX_TIMEOUT_MS;
+  const send = async (part: SnapshotPart) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        writer.write(encoder.encode(`${JSON.stringify(part)}\n`)),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("carga inicial passou do tempo")), Math.max(0, deadline - Date.now())); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
+  streamsRunning += 1;
   void db
     .$transaction(async (tx) => {
       let rows = 0;
@@ -61,7 +84,8 @@ function streamSnapshot(organizationId: string, role: RoleValue, gzip: boolean) 
     .catch((error: unknown) => {
       console.error("[sync/snapshot] carga interrompida", error instanceof Error ? error.message : error);
       return writer.abort(error).catch(() => undefined);
-    });
+    })
+    .finally(() => { streamsRunning -= 1; });
 
   const body = gzip ? readable.pipeThrough(new CompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>) : readable;
   const headers: Record<string, string> = { "content-type": `${SNAPSHOT_NDJSON}; charset=utf-8`, "cache-control": "no-store", vary: "accept, accept-encoding" };

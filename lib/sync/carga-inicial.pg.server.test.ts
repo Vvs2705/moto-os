@@ -170,5 +170,11 @@ describe.skipIf(!url)("carga inicial em Postgres real", () => {
     const row = await db.workOrder.findUniqueOrThrow({ where: { id: wo.id } });
     expect(row.mechanicNotes).toBe("Folga no rolamento; trocar pastilha");
     expect(row.mechanicUserId).toBe(userId);
+
+    // só o nome do responsável, sem texto: o servidor guarda igual ao PC, e a edição seguinte não conflita
+    const current = { mechanicNotes: "Folga no rolamento; trocar pastilha", mechanicName: "Caio" };
+    await push(deviceA, notes({ mechanicNotes: null, mechanicName: "João", previous: current }));
+    await push(deviceA, notes({ mechanicNotes: "Revisar freio", mechanicName: "João", previous: { mechanicNotes: null, mechanicName: "João" } }));
+    expect(await db.workOrder.findUniqueOrThrow({ where: { id: wo.id } })).toMatchObject({ mechanicNotes: "Revisar freio", mechanicName: "João" });
   });
 });

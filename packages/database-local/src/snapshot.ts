@@ -36,6 +36,9 @@ const snapshotDevice = (organizationId: string, now: string): SqlStatement => ({
  * de uma carga anterior que caiu no meio (device_id da carga e SYNCED) é substituída pela foto nova: a
  * carga em lotes grava cada lote na hora, e sem isso a 2ª tentativa deixava as linhas velhas da 1ª
  * enquanto o cursor novo pulava os eventos que as mudaram (2º parecer de 2026-10-25).
+ * INSERT OR IGNORE + UPDATE OR IGNORE, e não ON CONFLICT(id): esse só trata a chave primária, e qualquer
+ * outra UNIQUE (SKU, número, caixa aberto) que bata com uma linha feita neste PC derrubava o lote — o PC
+ * refazia a carga a cada ciclo e nunca mais puxava nada (2º parecer do PR #31).
  */
 function rowStatements(def: SnapshotTable, data: unknown, organizationId: string, now: string): SqlStatement[] {
   if (!Array.isArray(data) || data.length === 0) return [];
@@ -43,13 +46,17 @@ function rowStatements(def: SnapshotTable, data: unknown, organizationId: string
     ? { organization_id: organizationId, sync_status: "SYNCED", synced_at: now, device_id: SNAPSHOT_DEVICE_ID, created_by_device_id: SNAPSHOT_DEVICE_ID }
     : { organization_id: organizationId, sync_status: "SYNCED", synced_at: now, device_id: SNAPSHOT_DEVICE_ID };
   const columns = [...def.columns, ...Object.keys(sync)];
-  const sql = `INSERT INTO ${def.table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})
-    ON CONFLICT(id) DO UPDATE SET ${columns.filter((c) => c !== "id").map((c) => `${c} = excluded.${c}`).join(", ")}
-    WHERE ${def.table}.device_id = '${SNAPSHOT_DEVICE_ID}' AND ${def.table}.sync_status = 'SYNCED'`;
-  return data.map((row: unknown) => {
+  const insert = `INSERT OR IGNORE INTO ${def.table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
+  const updatable = columns.filter((c) => c !== "id");
+  const update = `UPDATE OR IGNORE ${def.table} SET ${updatable.map((c) => `${c} = ?`).join(", ")} WHERE id = ? AND device_id = '${SNAPSHOT_DEVICE_ID}' AND sync_status = 'SYNCED'`;
+  const idIndex = columns.indexOf("id");
+  return data.flatMap((row: unknown) => {
     if (!Array.isArray(row) || row.length !== def.columns.length) throw new Error(`Carga inicial inválida em ${def.table}.`);
-    const values = row.map((v: SnapshotValue) => (typeof v === "string" || typeof v === "number" || v === null ? v : null));
-    return { sql, params: [...values, ...Object.values(sync)] };
+    const values = [...row.map((v: SnapshotValue) => (typeof v === "string" || typeof v === "number" || v === null ? v : null)), ...Object.values(sync)];
+    return [
+      { sql: insert, params: values },
+      { sql: update, params: [...values.filter((_, i) => i !== idIndex), values[idIndex]] },
+    ];
   });
 }
 
@@ -70,7 +77,7 @@ export async function applySyncSnapshot(db: LocalDbExecutor, organizationId: str
   await db.execute(snapshotDevice(organizationId, now).sql, snapshotDevice(organizationId, now).params);
   const statements: SqlStatement[] = [];
   for (const def of snapshotTables) statements.push(...rowStatements(def, snapshot.tables[def.table], organizationId, now));
-  const rows = statements.length;
+  const rows = statements.length / 2;
   await runStatements(db, [...statements, ...finishStatements(organizationId, snapshot, now)]);
   return { rows, cursor: snapshot.cursor };
 }
@@ -96,7 +103,7 @@ export async function applySyncSnapshotStream(db: LocalDbExecutor, organizationI
       const def = tables.get(part.table);
       if (!def) continue; // tabela fora do contrato: ignorada (servidor mais novo que este app)
       const statements = rowStatements(def, part.rows, organizationId, now);
-      rows += statements.length;
+      rows += statements.length / 2;
       if (statements.length) await runStatements(db, statements);
     } else if (part.type === "end") {
       if (!start) throw new Error("Carga inicial inválida: terminou sem começar.");

@@ -325,7 +325,9 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const p = z.object({ ...versioned, ...notesFields, previous: z.object(notesFields).optional() }).parse(event.payload);
     const row = await assertOwned(tx.workOrder.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "OS não encontrada.");
     // O responsável pela observação é quem está autenticado (mechanicUserId do payload é descartado).
-    const data = { mechanicNotes: p.mechanicNotes ?? null, mechanicUserId: p.mechanicNotes ? ctx.userId : null, mechanicName: p.mechanicNotes ? (p.mechanicName ?? null) : null };
+    // Nome do responsável vale sozinho (sai no comprovante), igual ao que o PC grava: zerar o nome quando
+    // não há texto deixava servidor e PC diferentes e a próxima edição daquele PC conflitava para sempre.
+    const data = { mechanicNotes: p.mechanicNotes ?? null, mechanicName: p.mechanicName ?? null, mechanicUserId: p.mechanicNotes || p.mechanicName ? ctx.userId : null };
     // Antes era a última gravação que valia: duas bancadas editando a mesma observação, a que sincronizava
     // depois apagava a outra sem ninguém saber. Agora o dispositivo manda o texto de onde partiu (`previous`)
     // e a gravação é compare-and-set sobre ELE: só conflita quem mexeu na MESMA observação. Uma troca de
