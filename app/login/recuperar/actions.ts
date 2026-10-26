@@ -16,8 +16,14 @@ import { formatoTokenValido, novoTokenRecuperacao, tokenVigente } from "./reset-
 const text = (v: FormDataEntryValue | null) => String(v ?? "").trim();
 const emailSchema = z.string().email().max(254);
 
-async function baseUrl() {
+/**
+ * Origem do link. Em produção SÓ o APP_URL: cair no cabeçalho Host deixaria quem pede a recuperação da conta
+ * de outra pessoa forjar o domínio do link (Host: site-do-atacante) e receber o token quando a vítima clicasse.
+ * Sem APP_URL em produção, devolve null e o e-mail não sai (fica registrado como falha na auditoria).
+ */
+async function baseUrl(): Promise<string | null> {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
+  if (process.env.NODE_ENV === "production") return null;
   const h = await headers();
   return `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost:3000"}`;
 }
@@ -36,10 +42,15 @@ export async function pedirRecuperacaoAction(formData: FormData) {
     const user = await db.user.findUnique({ where: { email }, select: { id: true, name: true, active: true, memberships: { select: { organizationId: true }, take: 1 } } });
     const organizationId = user?.memberships[0]?.organizationId;
     if (user?.active && organizationId) {
+      const base = await baseUrl();
+      if (!base) {
+        await audit({ organizationId, userId: user.id, action: "email.falha", entity: "User", entityId: user.id, ip, after: { tipo: "recuperar_senha", motivo: "APP_URL não configurada" } });
+        redirect("/login/recuperar?enviado=1");
+      }
       const t = novoTokenRecuperacao();
       // Token novo invalida o anterior (coluna única por usuário).
       await db.user.update({ where: { id: user.id }, data: { passwordResetTokenHash: t.hash, passwordResetExpiresAt: t.expiraEm } });
-      const link = `${await baseUrl()}/login/redefinir?token=${t.token}`;
+      const link = `${base}/login/redefinir?token=${t.token}`;
       after(async () => {
         const r = await enviarEmail({ para: email, ...emailRecuperarSenha({ nome: user.name, link }) });
         await audit({ organizationId, userId: user.id, action: r.enviado ? "auth.password.reset_requested" : "email.falha", entity: "User", entityId: user.id, ip, after: r.enviado ? undefined : { tipo: "recuperar_senha", motivo: r.motivo } });
