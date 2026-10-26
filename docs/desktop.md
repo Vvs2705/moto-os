@@ -19,11 +19,11 @@ compila nas threads da nuvem.
 
 A URL do servidor é gravada no build (`VITE_API_BASE_URL`, lida em `apps/desktop/src/local-db.ts`).
 Sem ela o app aponta para `localhost:3000`. A CSP em `apps/desktop/src-tauri/tauri.conf.json` só libera
-`https://moto-os.vercel.app` em produção: ao mudar de servidor, troque o `connect-src` **e** a variável.
+`https://moto-os-mmi7aeuqoa-rj.a.run.app` em produção (Cloud Run): ao mudar de servidor, troque o `connect-src` **e** a variável.
 
 ```bash
 cd apps/desktop
-VITE_API_BASE_URL=https://moto-os.vercel.app npx tauri build
+VITE_API_BASE_URL=https://moto-os-mmi7aeuqoa-rj.a.run.app npx tauri build
 cd ../..
 npm run desktop:publish
 git add public/Moto-OS-setup.exe public/Moto-OS-setup.exe.sha256
