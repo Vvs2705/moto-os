@@ -67,7 +67,7 @@ export async function changePasswordAction(formData: FormData) {
   if (passwordRejectionReason(next)) return back("senha_politica");
   if (next !== confirm) return back("confirmacao");
   if (next === current) return back("senha_igual");
-  const updated = await db.user.update({ where: { id: s.userId }, data: { passwordHash: await hash(next, 12), sessionVersion: { increment: 1 } } });
+  const updated = await db.user.update({ where: { id: s.userId }, data: { passwordHash: await hash(next, 12), sessionVersion: { increment: 1 }, passwordResetTokenHash: null, passwordResetExpiresAt: null } }); // link de "esqueci a senha" pendente deixa de valer
   await createSession(s, updated.sessionVersion); // outras sessões/dispositivos caem; esta continua
   await audit({ organizationId: s.organizationId, userId: s.userId, action: "auth.password.changed", entity: "User", entityId: s.userId });
   redirect(`${PAGE}?saved=senha`);

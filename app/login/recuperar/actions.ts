@@ -42,16 +42,18 @@ export async function pedirRecuperacaoAction(formData: FormData) {
     const user = await db.user.findUnique({ where: { email }, select: { id: true, name: true, active: true, memberships: { select: { organizationId: true }, take: 1 } } });
     const organizationId = user?.memberships[0]?.organizationId;
     if (user?.active && organizationId) {
+      // Tudo o que só acontece com conta existente (gravar o token, montar o link, enviar) roda depois da
+      // resposta: o caminho com e sem conta custa o mesmo findUnique e o tempo não denuncia o e-mail.
       const base = await baseUrl();
-      if (!base) {
-        await audit({ organizationId, userId: user.id, action: "email.falha", entity: "User", entityId: user.id, ip, after: { tipo: "recuperar_senha", motivo: "APP_URL não configurada" } });
-        redirect("/login/recuperar?enviado=1");
-      }
-      const t = novoTokenRecuperacao();
-      // Token novo invalida o anterior (coluna única por usuário).
-      await db.user.update({ where: { id: user.id }, data: { passwordResetTokenHash: t.hash, passwordResetExpiresAt: t.expiraEm } });
-      const link = `${base}/login/redefinir?token=${t.token}`;
       after(async () => {
+        if (!base) {
+          await audit({ organizationId, userId: user.id, action: "email.falha", entity: "User", entityId: user.id, ip, after: { tipo: "recuperar_senha", motivo: "APP_URL não configurada" } });
+          return;
+        }
+        const t = novoTokenRecuperacao();
+        // Token novo invalida o anterior (coluna única por usuário).
+        await db.user.update({ where: { id: user.id }, data: { passwordResetTokenHash: t.hash, passwordResetExpiresAt: t.expiraEm } });
+        const link = `${base}/login/redefinir?token=${t.token}`;
         const r = await enviarEmail({ para: email, ...emailRecuperarSenha({ nome: user.name, link }) });
         await audit({ organizationId, userId: user.id, action: r.enviado ? "auth.password.reset_requested" : "email.falha", entity: "User", entityId: user.id, ip, after: r.enviado ? undefined : { tipo: "recuperar_senha", motivo: r.motivo } });
       });
