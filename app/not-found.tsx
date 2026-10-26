@@ -1,1 +1,3 @@
-export default function NotFound(){return <div className="login"><div className="card"><h1>Registro não encontrado</h1><a className="btn" href="/">Voltar ao dashboard</a></div></div>}
+import { SUPPORT_EMAIL, supportMailto } from "@/packages/domain/src/support";
+
+export default function NotFound(){return <div className="login"><div className="card"><div className="logo-big">Moto-<span>OS</span></div><h2 style={{marginTop:8}}>Página não encontrada</h2><p className="muted">O endereço não existe ou o registro foi removido.</p><div className="actions" style={{marginTop:16}}><a className="btn" href="/">Ir para o início</a></div><p className="muted tiny" style={{marginTop:12}}>Precisa de ajuda? <a href={supportMailto("Ajuda com o Moto-OS")} style={{color:"var(--accent)"}}>{SUPPORT_EMAIL}</a></p></div></div>}

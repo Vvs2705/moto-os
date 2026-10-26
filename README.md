@@ -14,8 +14,10 @@ serve o cadastro da oficina, a assinatura, o portal do cliente e a API de sincro
 - Relatórios, auditoria das operações sensíveis e perfis de acesso (dono, gerente, atendente, mecânico,
   estoque, financeiro, contador).
 - Recados ao cliente pelo WhatsApp (link `wa.me` com o texto pronto).
-- Cadastro self-serve da oficina, teste de 14 dias, assinatura pelo Mercado Pago, 2FA (TOTP) e
-  anonimização LGPD.
+- Cadastro self-serve da oficina, teste de 14 dias, assinatura pelo Mercado Pago, 2FA (TOTP),
+  recuperação de senha por e-mail e anonimização LGPD.
+- Suporte aos clientes: `suporte@vstack-solutions.com.br`, definido em `packages/domain/src/support.ts`
+  (menu, login, telas de erro, termos, privacidade, responder-para dos e-mails e app desktop).
 
 ## Arquitetura em uma frase
 

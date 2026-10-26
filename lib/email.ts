@@ -1,6 +1,7 @@
 // E-mails transacionais via Resend (API HTTP direta, sem SDK). Sem RESEND_API_KEY nunca lança:
 // devolve { enviado:false, motivo } e, FORA de produção, imprime o conteúdo no console para o dev
 // copiar o link. Templates em PT-BR, HTML simples com estilo inline, sem imagem externa.
+import { SUPPORT_EMAIL } from "@/packages/domain/src/support";
 import { PLANS, SUBSCRIPTION_RULES, formatBRL, type PlanCode } from "@/packages/domain/src/plans";
 
 const PREFIXO = "[Moto-OS] ";
@@ -21,7 +22,7 @@ export async function enviarEmail({ para, assunto, html, texto, headers }: Email
     const res = await fetch(RESEND_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: process.env.RESEND_FROM || FROM_PADRAO, to: [para], subject, html, text: texto, ...(headers ? { headers } : {}) }),
+      body: JSON.stringify({ from: process.env.RESEND_FROM || FROM_PADRAO, to: [para], subject, html, text: texto, reply_to: SUPPORT_EMAIL, ...(headers ? { headers } : {}) }),
     });
     if (!res.ok) return { enviado: false, motivo: `Resend respondeu HTTP ${res.status}` };
     const data = (await res.json().catch(() => ({}))) as { id?: string };
@@ -45,7 +46,7 @@ function moldura(titulo: string, corpo: string) {
 <div style="max-width:560px;margin:24px auto;background:#121923;border:1px solid #283444;border-radius:16px;overflow:hidden;">
 <div style="padding:20px 28px;border-bottom:1px solid #283444;"><span style="font-size:22px;font-weight:900;color:#eef3f8;">Moto<span style="color:#f59e0b;">-OS</span></span></div>
 <div style="padding:24px 28px;color:#eef3f8;font-size:15px;line-height:1.6;"><h1 style="margin:0 0 16px;font-size:20px;">${titulo}</h1>${corpo}</div>
-<div style="padding:14px 28px;border-top:1px solid #283444;font-size:12px;color:#94a3b8;">Moto-OS · Gestão para oficinas de motos · VSTACK Solutions<br>Mensagem automática; não responda a este e-mail.</div>
+<div style="padding:14px 28px;border-top:1px solid #283444;font-size:12px;color:#94a3b8;">Moto-OS · Gestão para oficinas de motos · VSTACK Solutions<br>Dúvidas ou dificuldades: responda este e-mail ou escreva para <a href="mailto:${SUPPORT_EMAIL}" style="color:#f59e0b;">${SUPPORT_EMAIL}</a>.</div>
 </div></body></html>`;
 }
 const botao = (href: string, rotulo: string) => `<p style="margin:20px 0;"><a href="${esc(href)}" style="display:inline-block;background:#f59e0b;color:#111827;font-weight:800;padding:12px 20px;border-radius:10px;text-decoration:none;">${rotulo}</a></p>`;
@@ -61,6 +62,18 @@ export function emailConfirmacaoConta({ nome, link }: { nome: string; link: stri
     muted(`O link vale por <strong>48 horas</strong>. Se você não criou uma conta no Moto-OS, ignore esta mensagem; nada será ativado.`),
   ].join(""));
   const texto = `Olá, ${nome}!\n\nConfirme seu e-mail para ativar sua conta no Moto-OS. Abra o link abaixo (vale por 48 horas):\n${link}\n\nSe você não criou uma conta, ignore esta mensagem.`;
+  return { assunto, html, texto };
+}
+
+export function emailRecuperarSenha({ nome, link }: { nome: string; link: string }): Email {
+  const assunto = "Redefinir sua senha do Moto-OS";
+  const html = moldura("Redefinir senha", [
+    p(`Olá, <strong>${esc(nome)}</strong>! Recebemos um pedido para criar uma senha nova para sua conta no Moto-OS.`),
+    botao(link, "Criar senha nova"),
+    p(`Se o botão não abrir, copie e cole este endereço no navegador:<br><span style="word-break:break-all;color:#94a3b8;">${esc(link)}</span>`),
+    muted(`O link vale por <strong>1 hora</strong> e funciona uma vez só. Ao trocar a senha, todos os computadores e navegadores conectados saem e precisam entrar de novo. Se não foi você, ignore esta mensagem: sua senha atual continua valendo.`),
+  ].join(""));
+  const texto = `Olá, ${nome}!\n\nRecebemos um pedido para criar uma senha nova no Moto-OS. Abra o link abaixo (vale por 1 hora, uso único):\n${link}\n\nSe não foi você, ignore esta mensagem: sua senha atual continua valendo.`;
   return { assunto, html, texto };
 }
 

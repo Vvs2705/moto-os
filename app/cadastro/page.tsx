@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { getSession } from "@/lib/session";
+import { getActiveSession } from "@/lib/session";
 import { PASSWORD_MIN_LENGTH } from "@/packages/domain/src";
 import { reenviarConfirmacaoForm, signupAction } from "./actions";
 
@@ -28,7 +28,7 @@ type Query = { error?: string; enviado?: string; reenvio?: string };
 
 export default async function Cadastro({ searchParams }: { searchParams: Promise<Query> }) {
   const q = await searchParams;
-  const session = await getSession();
+  const session = await getActiveSession();
   if (q.enviado === "1") return session ? <Sucesso userId={session.userId} reenvio={q.reenvio} /> : redirect("/login");
   if (session) redirect("/");
   const error = q.error ? ERRORS[q.error] ?? "Não foi possível criar a conta. Confira os dados e tente de novo." : null;

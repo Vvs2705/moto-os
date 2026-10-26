@@ -1,5 +1,6 @@
 "use client";
 import { userErrorMessage } from "@/packages/domain/src/user-error";
+import { SUPPORT_EMAIL, supportMailto } from "@/packages/domain/src/support";
 
 // Em produção o Next não repassa `error.message` de Server Action ao navegador: chega um aviso genérico em inglês.
 // As mensagens de negócio ("Estoque insuficiente.", "Abra o caixa primeiro.") são lançadas com `userError`, que
@@ -15,7 +16,7 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
           {message ?? "Ocorreu um erro inesperado."}
         </p>
         <p className="muted">
-          Nada foi perdido: volte e tente de novo. Se continuar, avise o suporte informando o horário e o que estava fazendo.
+          Nada foi perdido: volte e tente de novo. Se continuar, escreva para <a href={supportMailto("Erro no Moto-OS")} style={{ color: "var(--accent)" }}>{SUPPORT_EMAIL}</a> informando o horário e o que estava fazendo.
         </p>
         <div className="actions" style={{ marginTop: 16 }}>
           <button onClick={reset}>Tentar de novo</button>

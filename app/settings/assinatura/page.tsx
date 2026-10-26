@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { SUPPORT_EMAIL } from "@/packages/domain/src/support";
 import { AppShell } from "@/components/AppShell";
 import { requireSession } from "@/lib/session";
 import { getSubscription } from "@/lib/billing";
@@ -76,7 +77,7 @@ export default async function Assinatura({ searchParams }: { searchParams: Promi
 
       <section className="card span12">
         <h2>Planos</h2>
-        {!configurado && <p role="alert" className="badge warn">Pagamento em configuração; fale com o suporte.</p>}
+        {!configurado && <p role="alert" className="badge warn">Pagamento em configuração; fale com o suporte: {SUPPORT_EMAIL}.</p>}
         <div style={{ overflowX: "auto" }}>
           <table>
             <thead><tr><th>Plano</th><th>Para quem</th><th>Mensal</th><th>Anual (2 meses grátis)</th><th>Inclui</th>{dono && configurado && <th>Assinar</th>}</tr></thead>
