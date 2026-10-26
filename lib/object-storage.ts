@@ -9,6 +9,9 @@ export type ObjectBackend = "supabase" | "disk";
 
 export function objectBackend(): ObjectBackend {
   if (process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY) return "supabase";
+  // No Cloud Run (K_SERVICE) o disco é memória da instância: a foto "salva" sumiria no próximo restart.
+  // Melhor recusar o upload do que perder o arquivo em silêncio.
+  if (process.env.K_SERVICE) throw new Error("Armazenamento de arquivos não configurado no servidor (SUPABASE_URL e SUPABASE_SECRET_KEY).");
   return "disk";
 }
 

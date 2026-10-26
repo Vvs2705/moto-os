@@ -12,7 +12,7 @@ mesma ferramenta depois. As contas são as mesmas do FiscWise (ver "Contas e CLI
 | Rotina diária (retenção LGPD) | Cloud Scheduler → `GET /api/cron/retencao` | `southamerica-east1` |
 | Segredos | Google Secret Manager | `southamerica-east1` |
 | Banco + fotos/logos | Supabase (Postgres + Storage, bucket privado) | `sa-east-1` |
-| Domínio da API e do app | Cloudflare (DNS, Turnstile) + Worker repassando para o `run.app` | borda |
+| Endereço público | URL do Cloud Run (`run.app`, HTTPS do Google) | — |
 | Backup | GitHub Actions → `pg_dump` + `age` → Cloudflare R2 | — |
 | Erros e uptime | Error Reporting e uptime check do Google Cloud | — |
 

@@ -21,6 +21,13 @@ describe("armazenamento de objetos", () => {
     expect(objectBackend()).toBe("supabase");
   });
 
+  it("no Cloud Run sem Supabase recusa em vez de gravar no disco efêmero", () => {
+    vi.stubEnv("K_SERVICE", "moto-os");
+    vi.stubEnv("SUPABASE_URL", "https://ref.supabase.co");
+    vi.stubEnv("SUPABASE_SECRET_KEY", "");
+    expect(() => objectBackend()).toThrow("não configurado");
+  });
+
   it("grava no bucket privado com upsert e a chave só no cabeçalho", async () => {
     stubSupabase();
     const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
