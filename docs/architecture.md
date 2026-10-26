@@ -32,18 +32,18 @@ packages/domain, sync, device                     packages/domain (mesmas regras
 
 ## Infraestrutura
 
-| Camada | Hoje (produção) | Destino (em preparação) |
-|---|---|---|
-| Servidor Next.js | Vercel, região `gru1` | Google Cloud Run, `southamerica-east1` (`Dockerfile`) |
-| Banco | Neon Postgres (`sa-east-1`) | Supabase Postgres (`sa-east-1`) |
-| Fotos das OS e logos | Vercel Blob privado | Supabase Storage, bucket privado |
-| Rotina diária (`/api/cron/retencao`) | Cron da Vercel (`vercel.json`) | Cloud Scheduler |
-| Migrações | `prisma migrate deploy` no build de produção (`vercel-build`) | Cloud Run Job com a mesma imagem |
-| Instalador desktop | `public/Moto-OS-setup.exe`, servido pela Vercel | mesmo arquivo, novo build apontando para o domínio próprio |
+| Camada | Produção |
+|---|---|
+| Servidor Next.js | Google Cloud Run, `southamerica-east1` (`Dockerfile`), https://moto-os-mmi7aeuqoa-rj.a.run.app |
+| Banco | Supabase Postgres (`sa-east-1`), papel restrito `moto_os_app` |
+| Fotos das OS e logos | Supabase Storage, bucket privado |
+| Rotina diária (`/api/cron/retencao`) | Cloud Scheduler |
+| Migrações | Cloud Run Job `moto-os-migrate` com a mesma imagem, a cada deploy |
+| Segredos | Google Secret Manager (`southamerica-east1`) |
+| Instalador desktop | `public/Moto-OS-setup.exe`, servido pelo próprio servidor |
 
-Motivo da troca: o plano Hobby da Vercel proíbe uso comercial e o Neon gratuito não comporta o pull a cada
-30 s de mais de uma oficina. O guia da nova stack fica em [DEPLOY.md](DEPLOY.md). Até o corte, a produção segue
-na coluna "Hoje".
+Motivo da escolha: o plano Hobby da Vercel proíbe uso comercial e o Neon gratuito não comporta o pull a cada
+30 s de mais de uma oficina. Guia de operação em [DEPLOY.md](DEPLOY.md).
 
 ## Desenvolvimento local
 

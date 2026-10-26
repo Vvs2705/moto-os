@@ -3,7 +3,7 @@
 Stack escolhida pelo dono em 2026-10-25 (proposta: `/mnt/project-files/proposta-stack-2026-10-25.html`).
 Tudo que guarda ou processa dado fica em São Paulo; os serviços têm plano grátis agora e plano pago na
 mesma ferramenta depois. As contas são as mesmas do FiscWise (ver "Contas e CLIs compartilhadas" no
-`CLAUDE.md`). Até o corte, a produção continua na Vercel + Neon e nada aqui afeta ela.
+`CLAUDE.md`). No ar desde 2026-10-26 em https://moto-os-mmi7aeuqoa-rj.a.run.app.
 
 | Camada | Serviço | Região |
 |---|---|---|
@@ -137,14 +137,17 @@ novo começa vazio, criado pelas migrações do passo 5. Se um dia houver dados 
 `pg_restore --no-owner --no-privileges` **como `moto_os_app`** (assim as tabelas não ganham permissão para
 `anon`), e os objetos `media/...` e `logos/...` copiados para o bucket com as mesmas chaves.
 
-## 8. Domínio e app da oficina
+## 8. Endereço e app da oficina
 
-O Cloud Run em São Paulo não tem mapeamento de domínio próprio. Um Worker da Cloudflare repassa
-`api.<domínio>` (e o domínio do app) para o `run.app`. Depois:
-- variável `TRUSTED_PROXY_HOPS=2` no GitHub e novo deploy (o IP do cliente passa a ser o penúltimo salto do `X-Forwarded-For`);
-- `connect-src` da CSP em `apps/desktop/src-tauri/tauri.conf.json` com o domínio novo;
-- novo instalador no PC do dono: `VITE_API_BASE_URL=https://api.<domínio> npx tauri build` e `npm run desktop:publish`;
-- a Vercel só sai do ar depois que todos os PCs das oficinas estiverem com o instalador novo.
+O app usa a URL do Cloud Run (https://moto-os-mmi7aeuqoa-rj.a.run.app): é fixa enquanto o serviço existir, tem HTTPS do Google e não
+custa nada. Ela está na CSP (`connect-src`) de `apps/desktop/src-tauri/tauri.conf.json`, em `APP_URL` e
+no build do instalador (`VITE_API_BASE_URL=https://moto-os-mmi7aeuqoa-rj.a.run.app npx tauri build` e `npm run desktop:publish`, ver
+`docs/desktop.md`).
+
+Domínio próprio depois: o Cloud Run em São Paulo não mapeia domínio. Caminhos sem custo exigem a zona DNS na
+Cloudflare (Worker repassando para o `run.app`); hoje o DNS de `vstack-solutions.com.br` fica no registro.br.
+Ao trocar: `TRUSTED_PROXY_HOPS=2` no GitHub, CSP e `VITE_API_BASE_URL` com o domínio novo, `APP_URL`, e
+novo instalador.
 
 ## 9. Backup (GitHub Actions → R2)
 

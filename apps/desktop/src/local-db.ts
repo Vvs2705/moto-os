@@ -4,9 +4,9 @@ import { ensureDeviceId, initializeLocalDatabase, type LocalDbExecutor } from ".
 
 // Stored under the Tauri app config dir (Windows: %APPDATA%\br.com.motoos.desktop\oficina.db).
 export const LOCAL_DB_URL = "sqlite:oficina.db";
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "0.2.0";
 // Build-time default for the login screen. IMPORTANT: the CSP connect-src in src-tauri/tauri.conf.json
-// only allows https://moto-os.vercel.app (plus loopback in devCsp), so pointing a build at another server
+// only allows https://moto-os-mmi7aeuqoa-rj.a.run.app (plus loopback in devCsp), so pointing a build at another server
 // means changing both (VITE_API_BASE_URL and that connect-src) — see docs/desktop.md.
 export const DEFAULT_API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000";
 

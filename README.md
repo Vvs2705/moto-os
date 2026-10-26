@@ -36,13 +36,11 @@ web quanto pelo app desktop. Detalhes em [`docs/architecture.md`](docs/architect
 
 ## Onde roda
 
-**Hoje (produção):** servidor na Vercel (região `gru1`), banco Postgres no Neon, fotos e logos no Vercel
-Blob privado, rotina diária de retenção pelo cron da Vercel (`vercel.json`). O app desktop é baixado pela
-página de login (`public/Moto-OS-setup.exe`) e aponta para `https://moto-os.vercel.app`.
-
-**Destino (em preparação):** Google Cloud Run em São Paulo + Supabase em São Paulo (banco e fotos), com
-domínio próprio na Cloudflare. A troca exige um instalador novo do desktop, porque a URL do servidor fica
-gravada no app. O passo a passo da nova stack fica em [`docs/DEPLOY.md`](docs/DEPLOY.md).
+**Produção:** servidor no Google Cloud Run em São Paulo (https://moto-os-mmi7aeuqoa-rj.a.run.app), banco Postgres e fotos/logos no
+Supabase em São Paulo (bucket privado), rotina diária de retenção pelo Cloud Scheduler e segredos no
+Secret Manager. Cada merge na `main` publica sozinho (`.github/workflows/deploy-cloudrun.yml`). O app
+desktop é baixado pela página de login (`public/Moto-OS-setup.exe`) e aponta para essa URL. Detalhes em
+[`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Rodar localmente
 

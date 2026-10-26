@@ -186,7 +186,7 @@ describe("bloqueio por conta (senha)", () => {
     expect(await session.checkPassword(user(), "Senha@123", "6.6.6.6")).toBe(false);
     expect(row.failedLoginCount).toBe(0); // recusado antes de tocar a conta: o dono não paga pelo ataque
     expect(await session.checkPassword(user(), "Senha@123", "1.2.3.4")).toBe(true);
-  });
+  }, 20_000); // dezenas de bcrypt em sequência: no runner do CI passa perto dos 5 s padrão
   it("em rajada paralela do mesmo IP só as 5 primeiras tentativas valem: a senha certa na 6ª não entra", async () => {
     const guesses = [...Array.from({ length: 5 }, () => "errada"), "Senha@123", ...Array.from({ length: 14 }, () => "errada")];
     const results = await Promise.all(guesses.map((g) => session.checkPassword(user(), g)));

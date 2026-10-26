@@ -23,7 +23,7 @@
 
 ## Ambiente (dev local nesta máquina)
 - Postgres do projeto: container Docker `caio-motos-db-1` na porta **5433** (o cliente NÃO usa Docker;
-  Docker é só dev — o cliente instala o `.exe` com SQLite embutido; o Postgres de produção fica na nuvem: hoje Neon, destino Supabase SP — ver `docs/architecture.md`).
+  Docker é só dev — o cliente instala o `.exe` com SQLite embutido; o Postgres de produção fica no Supabase SP — ver `docs/DEPLOY.md`).
 - `next dev` precisa do `DATABASE_URL` **inline** (senão conecta no Postgres errado da 5432).
 - Validar: `npx vitest --run` (unit) · `npx tsc --noEmit` (raiz e `apps/desktop`) · e2e precisa do Postgres 5433 + `next dev -p 3000`.
 
@@ -38,7 +38,7 @@ Secret Manager / segredos do GitHub por pipe (ou ficam em `%USERPROFILE%\.<proje
 - **Google Cloud:** login `vinicius@vstack-solutions.com.br`; uma conta de faturamento para todos os
   projetos; projeto do FiscWise `fiscwise-prod-da9a` (Cloud Run, Scheduler, Secret Manager, Artifact
   Registry e Workload Identity em `southamerica-east1`). Cada produto tem projeto GCP próprio na mesma
-  conta de faturamento (Moto-OS: `moto-os-prod`, a criar). A cota grátis do Cloud Run e os 3 jobs grátis do
+  conta de faturamento (Moto-OS: `moto-os-prod`). A cota grátis do Cloud Run e os 3 jobs grátis do
   Scheduler são **por conta de faturamento**, divididos entre os produtos.
 - **Supabase:** organização "Vvs2705's Org" (login pelo GitHub Vvs2705). Free = 2 projetos **ativos** por
   organização; hoje o `fiscwise` ocupa um (sa-east-1). Projetos novos sempre em São Paulo (sa-east-1).
