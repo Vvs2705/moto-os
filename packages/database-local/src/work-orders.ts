@@ -259,6 +259,7 @@ export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: Cha
     historyInsert({ id: historyId, organizationId: input.organizationId, workOrderId: input.workOrderId, from: current.status, to: input.to, userId: input.userId, note: input.note ?? null, deviceId: ctx.deviceId, now }),
     outboxInsert(event),
     ...consumptions.flatMap((c) => c.statements),
+    ...(input.to === "CANCELED" ? workOrderCancellationStatements(input.organizationId, input.workOrderId, current.quote_id, now) : []),
   ]);
 
   const updated = await getLocalWorkOrder(db, input.organizationId, input.workOrderId);
@@ -269,7 +270,20 @@ export async function changeLocalWorkOrderStatus(db: LocalDbExecutor, input: Cha
   return { historyId, outboxEventId: event.id, status: updated.status, autoConsumed: autoParts.length };
 }
 
-export type ReopenWorkOrderInput = { organizationId: string; workOrderId: string; userId: string; reason: string };
+/**
+ * Efeito de cancelar a OS: solta as reservas do orçamento e cancela o recebível que ainda está em aberto
+ * (conta já paga fica: devolução é estorno). É efeito derivado do evento WorkOrderStatusChanged — o servidor
+ * (lib/sync/apply-event.ts) e o apply-remote fazem o mesmo —, por isso não gera evento próprio nem muda versão.
+ */
+export function workOrderCancellationStatements(organizationId: string, workOrderId: string, quoteId: string | null, when: string): SqlStatement[] {
+  const statements: SqlStatement[] = [
+    { sql: "UPDATE financial_accounts SET status = 'CANCELED', updated_at = ? WHERE organization_id = ? AND origin_type = 'WORK_ORDER' AND origin_id = ? AND status = 'OPEN'", params: [when, organizationId, workOrderId] },
+  ];
+  if (quoteId) statements.unshift({ sql: "UPDATE stock_reservations SET active = 0, released_at = ? WHERE organization_id = ? AND quote_id = ? AND active = 1", params: [when, organizationId, quoteId] });
+  return statements;
+}
+
+export type ReopenWorkOrderInput ={ organizationId: string; workOrderId: string; userId: string; reason: string };
 
 // Finished work orders never change silently: reopen requires a reason and leaves history + audit + sync event.
 export async function reopenLocalWorkOrder(db: LocalDbExecutor, input: ReopenWorkOrderInput, ctx: LocalWriteContext) {

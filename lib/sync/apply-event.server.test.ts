@@ -230,3 +230,23 @@ describe("mídia e dinheiro", () => {
     expect(find("payment", "create")).toBeDefined();
   });
 });
+
+// teste de uso de 2026-11-22: OS cancelada seguia cobrando o cliente e segurando as peças
+describe("cancelar OS", () => {
+  const cancel = (from: string, to: string) => event("WorkOrderStatusChanged", { from, to, historyId: "55555555-5555-4555-8555-555555555555" });
+
+  it("solta as reservas do orçamento e cancela só o recebível em aberto da OS", async () => {
+    const { tx, calls } = fakeTx({ "workOrder.findFirst": { id: "wo-1", status: "APPROVED", quoteId: "q-1" }, "workOrder.updateMany": { count: 1 } });
+    await applySyncEvent(tx, cancel("APPROVED", "CANCELED"), ctx);
+    const reservas = calls.find((c) => c.model === "stockReservation" && c.op === "updateMany");
+    expect(reservas?.args).toMatchObject({ where: { organizationId: "org-1", quoteId: "q-1", active: true }, data: { active: false } });
+    const conta = calls.find((c) => c.model === "financialAccount" && c.op === "updateMany");
+    expect(conta?.args).toMatchObject({ where: { organizationId: "org-1", originType: "WORK_ORDER", originId: "wo-1", status: "OPEN" }, data: { status: "CANCELED" } });
+  });
+
+  it("outras transições não mexem em reserva nem em conta", async () => {
+    const { tx, calls } = fakeTx({ "workOrder.findFirst": { id: "wo-1", status: "APPROVED", quoteId: "q-1" }, "workOrder.updateMany": { count: 1 } });
+    await applySyncEvent(tx, cancel("APPROVED", "IN_PROGRESS"), ctx);
+    expect(calls.some((c) => c.model === "stockReservation" || c.model === "financialAccount")).toBe(false);
+  });
+});

@@ -12,10 +12,12 @@ vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/session", () => ({
   requireSession: async () => ({ userId: "owner", organizationId: "org1", role: "OWNER", name: "Dona" }),
   assertPermission: () => {},
+  can: () => true,
 }));
 
-const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn();
+const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn(), cashFind = vi.fn();
 vi.mock("@/lib/db", () => ({ db: {
+  cashSession: { findFirst: (...a: unknown[]) => cashFind(...a) },
   financialAccount: { findFirst: (...a: unknown[]) => accountFind(...a) },
   workOrder: { findFirst: (...a: unknown[]) => orderFind(...a) },
   user: { findUnique: (...a: unknown[]) => userFindUnique(...a), create: (...a: unknown[]) => userCreate(...a) },
@@ -25,7 +27,7 @@ vi.mock("@/lib/db", () => ({ db: {
 // Escrita operacional da web vai pelo sync (lib/sync/web-events.ts); aqui só interessa o evento montado.
 vi.mock("@/lib/sync/web-events", async (orig) => ({ ...(await orig<typeof import("@/lib/sync/web-events")>()), applyWebEvents: (...a: unknown[]) => accountCreate(...a) }));
 
-const { createOrganizationUser, createFinancialAccount, createCustomer, markAccountPaid, transitionOrder } = await import("./actions");
+const { cashMovement, createOrganizationUser, createFinancialAccount, createCustomer, markAccountPaid, transitionOrder } = await import("./actions");
 const { userErrorMessage } = await import("@/packages/domain/src");
 
 const form = (over: Record<string, string> = {}) => {
@@ -34,7 +36,7 @@ const form = (over: Record<string, string> = {}) => {
   return fd;
 };
 
-beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind]) m.mockReset(); });
+beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind, cashFind]) m.mockReset(); });
 
 // A assinatura nao entra nestes testes: as acoes de escrita chamam assertWritable antes de tudo.
 vi.mock("@/lib/billing", () => ({ assertWritable: vi.fn(async () => undefined) }));
@@ -107,6 +109,35 @@ describe("escrita da web vira evento de sync", () => {
     await markAccountPaid(fd({ id: "acc-1", method: "PIX" }));
     const [, [event]] = accountCreate.mock.calls[0];
     expect(event).toMatchObject({ eventType: "PaymentReceived", payload: { accountId: "acc-1", amountCents: 35050, method: "PIX" } });
+  });
+
+  // teste de uso de 2026-11-22: dinheiro baixado no Financeiro não chegava ao caixa aberto
+  it("baixa em dinheiro com caixa aberto lança o movimento no caixa no mesmo lote", async () => {
+    accountFind.mockResolvedValue({ id: "acc-1", status: "OPEN", amount: "114.90", type: "RECEIVABLE", description: "OS OS-2026-000003" });
+    cashFind.mockResolvedValue({ id: "cx-1" });
+    await markAccountPaid(fd({ id: "acc-1", method: "DINHEIRO" }));
+    const [, events] = accountCreate.mock.calls[0];
+    expect(events.map((e: { eventType: string }) => e.eventType)).toEqual(["PaymentReceived", "CashMovementCreated"]);
+    expect(events[1].payload).toMatchObject({ cashSessionId: "cx-1", type: "RECEIPT", amountCents: 11490 });
+  });
+
+  it("conta a pagar quitada em dinheiro sai do caixa; PIX ou caixa fechado não mexem no caixa", async () => {
+    accountFind.mockResolvedValue({ id: "acc-2", status: "OPEN", amount: "98.70", type: "PAYABLE", description: "Água" });
+    cashFind.mockResolvedValue({ id: "cx-1" });
+    await markAccountPaid(fd({ id: "acc-2", method: "DINHEIRO" }));
+    expect(accountCreate.mock.calls[0][1][1].payload).toMatchObject({ type: "EXPENSE", amountCents: -9870 });
+    await markAccountPaid(fd({ id: "acc-2", method: "PIX" }));
+    expect(accountCreate.mock.calls[1][1]).toHaveLength(1);
+    cashFind.mockResolvedValue(null);
+    await markAccountPaid(fd({ id: "acc-2", method: "DINHEIRO" }));
+    expect(accountCreate.mock.calls[2][1]).toHaveLength(1);
+  });
+
+  // teste de uso de 2026-11-22: sangria de "300" somava 300 ao caixa
+  it.each([["WITHDRAWAL", "300,00", -30000], ["EXPENSE", "35,50", -3550], ["SUPPLY", "-100", 10000], ["CORRECTION", "-600,00", -60000]])("movimento %s digitado %s grava %d", async (type, amount, cents) => {
+    cashFind.mockResolvedValue({ id: "cx-1" });
+    await cashMovement(fd({ type, amount, description: "x" }));
+    expect(accountCreate.mock.calls[0][1][0].payload.amountCents).toBe(cents);
   });
 
   it("forma de pagamento fora da lista é recusada", async () => {
