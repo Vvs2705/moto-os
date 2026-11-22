@@ -15,9 +15,11 @@ vi.mock("@/lib/session", () => ({
   can: () => true,
 }));
 
-const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn(), cashFind = vi.fn();
+const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn(), cashFind = vi.fn(), customerFindMany = vi.fn(), customerFind = vi.fn(), vehicleFind = vi.fn();
 vi.mock("@/lib/db", () => ({ db: {
   cashSession: { findFirst: (...a: unknown[]) => cashFind(...a) },
+  customer: { findMany: (...a: unknown[]) => customerFindMany(...a), findFirst: (...a: unknown[]) => customerFind(...a) },
+  vehicle: { findFirst: (...a: unknown[]) => vehicleFind(...a) },
   financialAccount: { findFirst: (...a: unknown[]) => accountFind(...a) },
   workOrder: { findFirst: (...a: unknown[]) => orderFind(...a) },
   user: { findUnique: (...a: unknown[]) => userFindUnique(...a), create: (...a: unknown[]) => userCreate(...a) },
@@ -27,7 +29,7 @@ vi.mock("@/lib/db", () => ({ db: {
 // Escrita operacional da web vai pelo sync (lib/sync/web-events.ts); aqui só interessa o evento montado.
 vi.mock("@/lib/sync/web-events", async (orig) => ({ ...(await orig<typeof import("@/lib/sync/web-events")>()), applyWebEvents: (...a: unknown[]) => accountCreate(...a) }));
 
-const { cashMovement, createOrganizationUser, createFinancialAccount, createCustomer, markAccountPaid, transitionOrder } = await import("./actions");
+const { anonymizeCustomer, cashMovement, createOrganizationUser, createFinancialAccount, createCustomer, createVehicle, markAccountPaid, transitionOrder, updateCustomer } = await import("./actions");
 const { userErrorMessage } = await import("@/packages/domain/src");
 
 const form = (over: Record<string, string> = {}) => {
@@ -36,7 +38,7 @@ const form = (over: Record<string, string> = {}) => {
   return fd;
 };
 
-beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind, cashFind]) m.mockReset(); });
+beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind, cashFind, customerFindMany, customerFind, vehicleFind]) m.mockReset(); });
 
 // A assinatura nao entra nestes testes: as acoes de escrita chamam assertWritable antes de tudo.
 vi.mock("@/lib/billing", () => ({ assertWritable: vi.fn(async () => undefined) }));
@@ -155,5 +157,59 @@ describe("escrita da web vira evento de sync", () => {
     const err = await transitionOrder(fd({ id: "wo-1", to: "PAUSED" })).catch((e) => e);
     expect(userErrorMessage(err.digest)).toMatch(/em outro lugar/);
     expect(accountCreate.mock.calls[0][1][0]).toMatchObject({ eventType: "WorkOrderStatusChanged", payload: { from: "IN_PROGRESS", to: "PAUSED" } });
+  });
+});
+
+// teste de uso de 2026-11-22: CPF inválido, CPF repetido e placa repetida eram aceitos; não havia edição
+describe("cadastro com documento e placa conferidos", () => {
+  const fd = (v: Record<string, string>) => { const f = new FormData(); for (const [k, x] of Object.entries(v)) f.set(k, x); return f; };
+  const msg = (e: { digest?: string }) => userErrorMessage(e.digest);
+
+  it("CPF com dígito errado é recusado antes de gravar", async () => {
+    const err = await createCustomer(fd({ name: "Teste", document: "123.456.789-00" })).catch((e) => e);
+    expect(msg(err)).toMatch(/CPF inválido/);
+    expect(accountCreate).not.toHaveBeenCalled();
+  });
+
+  it("documento já cadastrado (com outra máscara) é recusado com o nome de quem tem", async () => {
+    customerFindMany.mockResolvedValue([{ name: "Carlos", document: "52998224725" }]);
+    const err = await createCustomer(fd({ name: "Outro", document: "529.982.247-25" })).catch((e) => e);
+    expect(msg(err)).toMatch(/já está cadastrado para Carlos/);
+  });
+
+  it("o endereço digitado vai no evento (antes era perdido)", async () => {
+    customerFindMany.mockResolvedValue([]);
+    await createCustomer(fd({ name: "Ana", address: "Rua A, 1" }));
+    expect(accountCreate.mock.calls[0][1][0].payload).toMatchObject({ address: "Rua A, 1" });
+  });
+
+  it("placa repetida é recusada; placa é gravada normalizada", async () => {
+    vehicleFind.mockResolvedValue({ brand: "Honda", model: "CG", customer: { name: "Ana" } });
+    const err = await createVehicle(fd({ customerId: "c1", brand: "Honda", model: "Biz", plate: "aaf-0a10" })).catch((e) => e);
+    expect(msg(err)).toMatch(/AAF0A10 já está cadastrada/);
+    vehicleFind.mockResolvedValue(null);
+    await createVehicle(fd({ customerId: "c1", brand: "Honda", model: "Biz", plate: "aaf-0a10" }));
+    expect(accountCreate.mock.calls[0][1][0].payload).toMatchObject({ plate: "AAF0A10" });
+  });
+
+  it("placa fora do padrão é recusada", async () => {
+    const err = await createVehicle(fd({ customerId: "c1", brand: "Honda", model: "Biz", plate: "12345" })).catch((e) => e);
+    expect(msg(err)).toMatch(/Placa inválida/);
+  });
+
+  it("editar cliente vira CustomerUpdated otimista sobre a versão atual", async () => {
+    customerFind.mockResolvedValue({ id: "c1", syncVersion: 3 });
+    customerFindMany.mockResolvedValue([]);
+    await updateCustomer(fd({ id: "c1", name: "Ana Paula", phone: "1199" })).catch(() => undefined); // redirect mockado
+    const [, [event]] = accountCreate.mock.calls[0];
+    expect(event).toMatchObject({ eventType: "CustomerUpdated", entityId: "c1", payload: { baseVersion: 3, resultVersion: 4, patch: { name: "Ana Paula", phone: "1199", email: null } } });
+  });
+
+  it("excluir cliente exige digitar EXCLUIR", async () => {
+    const err = await anonymizeCustomer(fd({ id: "c1", confirm: "sim" })).catch((e) => e);
+    expect(msg(err)).toMatch(/digite EXCLUIR/);
+    customerFind.mockResolvedValue({ id: "c1" });
+    await anonymizeCustomer(fd({ id: "c1", confirm: "excluir" }));
+    expect(accountCreate.mock.calls[0][1][0]).toMatchObject({ eventType: "CustomerAnonymized", entityId: "c1" });
   });
 });
