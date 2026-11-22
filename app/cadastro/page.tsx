@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { getActiveSession } from "@/lib/session";
 import { PASSWORD_MIN_LENGTH } from "@/packages/domain/src";
 import { reenviarConfirmacaoForm, signupAction } from "./actions";
+import { Logo } from "@/app/login/Logo";
+import { SubmitButton } from "@/app/login/SubmitButton";
 
 // Mensagens por código: a URL só carrega ?error=<codigo>. Código desconhecido cai na genérica.
 const ERRORS: Record<string, string> = {
@@ -34,11 +36,11 @@ export default async function Cadastro({ searchParams }: { searchParams: Promise
   if (session) redirect("/");
   const error = q.error ? ERRORS[q.error] ?? "Não foi possível criar a conta. Confira os dados e tente de novo." : null;
   return (
-    <div className="login">
+    <main className="login">
       <div className="card">
-        <div className="logo-big">Moto<span>-OS</span></div>
-        <p className="muted">Crie a conta da sua oficina</p>
-        {error && <p role="alert" className="badge danger">{error}</p>}
+        <Logo />
+        <h1 className="auth-title">Crie a conta da sua oficina</h1>
+        {error && <p role="alert" className="alert danger">{error}</p>}
         <form action={signupAction} className="stack">
           <div className="field"><label htmlFor="orgName">Nome da oficina</label><input id="orgName" name="orgName" required minLength={2} maxLength={80} autoComplete="organization" /></div>
           <div className="field"><label htmlFor="name">Seu nome</label><input id="name" name="name" required minLength={2} maxLength={80} autoComplete="name" /></div>
@@ -51,19 +53,19 @@ export default async function Cadastro({ searchParams }: { searchParams: Promise
           <div className="field"><label htmlFor="confirm">Confirmar senha</label><input id="confirm" name="confirm" type="password" required minLength={PASSWORD_MIN_LENGTH} autoComplete="new-password" /></div>
           {/* Honeypot anti-bot: fora da tela e fora da ordem de tabulação; humano nunca preenche. */}
           <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" style={{ position: "absolute", left: "-9999px", width: 1, height: 1, opacity: 0 }} />
-          <label className="tiny" style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-            <input type="checkbox" name="terms" required style={{ width: "auto", marginTop: 2 }} />
+          <label className="check">
+            <input type="checkbox" name="terms" required />
             <span>
-              Li e aceito os <Link href="/termos" target="_blank" rel="noopener" style={{ color: "var(--accent)" }}>termos de uso</Link> e a{" "}
-              <Link href="/privacidade" target="_blank" rel="noopener" style={{ color: "var(--accent)" }}>política de privacidade</Link>.
+              Li e aceito os <Link href="/termos" target="_blank" rel="noopener">termos de uso</Link> e a{" "}
+              <Link href="/privacidade" target="_blank" rel="noopener">política de privacidade</Link>.
               Teste grátis de 14 dias, sem cartão.
             </span>
           </label>
-          <button>Criar conta</button>
+          <SubmitButton pendingLabel="Criando conta...">Criar conta</SubmitButton>
         </form>
-        <p className="muted tiny" style={{ marginTop: 12 }}>Já tem conta? <Link href="/login" style={{ color: "var(--accent)" }}>Entrar</Link></p>
+        <p className="auth-foot muted">Já tem conta? <Link href="/login">Entrar</Link></p>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -73,24 +75,24 @@ async function Sucesso({ userId, reenvio }: { userId: string; reenvio?: string }
   if (!user) redirect("/login");
   const aviso = reenvio ? REENVIO[reenvio] : null;
   return (
-    <div className="login">
+    <main className="login">
       <div className="card stack">
-        <div className="logo-big">Moto<span>-OS</span></div>
-        <h2 style={{ margin: 0 }}>Conta criada!</h2>
+        <Logo />
+        <h1 className="auth-title" style={{ margin: 0 }}>Conta criada!</h1>
         {user.emailVerifiedAt ? (
-          <p className="badge ok">E-mail confirmado. Tudo certo.</p>
+          <p className="alert ok" style={{ margin: 0 }}>E-mail confirmado. Tudo certo.</p>
         ) : (
           <>
             <p style={{ margin: 0 }}>Enviamos um e-mail de confirmação para <strong>{user.email}</strong>. Abra a mensagem e clique em <em>Confirmar e-mail</em>. O link vale por 48 horas.</p>
             <p className="muted tiny" style={{ margin: 0 }}>Também enviamos as regras do teste grátis e da assinatura. Você já pode usar o sistema enquanto isso.</p>
           </>
         )}
-        {aviso && <p role="status" className={`badge ${aviso.classe}`}>{aviso.texto}</p>}
+        {aviso && <p role="status" className={`alert ${aviso.classe}`} style={{ margin: 0 }}>{aviso.texto}</p>}
         <a className="btn" href="/">Ir para o sistema</a>
         {!user.emailVerifiedAt && (
           <form action={reenviarConfirmacaoForm}><button type="submit" className="secondary" style={{ width: "100%" }}>Não recebi, reenviar e-mail</button></form>
         )}
       </div>
-    </div>
+    </main>
   );
 }

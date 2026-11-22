@@ -6,6 +6,8 @@ import { hashToken } from "@/app/cadastro/verify-token";
 import { PASSWORD_MIN_LENGTH } from "@/packages/domain/src";
 import { redefinirSenhaAction } from "../recuperar/actions";
 import { formatoTokenValido, tokenVigente } from "../recuperar/reset-token";
+import { Logo } from "../Logo";
+import { SubmitButton } from "../SubmitButton";
 
 // O token está na URL: sem Referer para nenhum link externo desta página.
 export const metadata: Metadata = { title: "Criar senha nova — Moto-OS", referrer: "no-referrer" };
@@ -23,11 +25,11 @@ export default async function Redefinir({ searchParams }: { searchParams: Promis
   if (!user?.active || !tokenVigente(user.passwordResetExpiresAt)) redirect("/login/recuperar?error=token");
   const error = q.error ? ERRORS[q.error] ?? null : null;
   return (
-    <div className="login">
+    <main className="login">
       <div className="card">
-        <div className="logo-big">Moto-<span>OS</span></div>
-        <p className="muted">Criar senha nova</p>
-        {error && <p role="alert" className="badge danger" style={{ display: "block", borderRadius: 12 }}>{error}</p>}
+        <Logo />
+        <h1 className="auth-title">Criar senha nova</h1>
+        {error && <p role="alert" className="alert danger">{error}</p>}
         <form action={redefinirSenhaAction} className="stack">
           <input type="hidden" name="token" value={token} />
           <div className="field">
@@ -36,10 +38,10 @@ export default async function Redefinir({ searchParams }: { searchParams: Promis
             <p id="password-help" className="muted tiny">Mínimo {PASSWORD_MIN_LENGTH} caracteres, com 1 letra maiúscula, 1 minúscula, 1 número e 1 caractere especial (ex.: ! @ # $ %).</p>
           </div>
           <div className="field"><label htmlFor="confirm">Confirmar senha nova</label><input id="confirm" name="confirm" type="password" required minLength={PASSWORD_MIN_LENGTH} autoComplete="new-password" /></div>
-          <button>Salvar senha nova</button>
+          <SubmitButton pendingLabel="Salvando...">Salvar senha nova</SubmitButton>
         </form>
-        <p className="muted tiny" style={{ marginTop: 12 }}>Ao salvar, todos os navegadores e computadores conectados saem e precisam entrar com a senha nova. <Link href="/login" style={{ color: "var(--accent)" }}>Voltar ao login</Link></p>
+        <p className="muted tiny" style={{ marginTop: 14 }}>Ao salvar, todos os navegadores e computadores conectados saem e precisam entrar com a senha nova. <Link href="/login">Voltar ao login</Link></p>
       </div>
-    </div>
+    </main>
   );
 }
