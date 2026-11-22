@@ -38,7 +38,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
             <form action={anonymizeCustomer} className="stack" style={{ marginTop: 24 }}>
               <input type="hidden" name="id" value={edit.id} />
               <h3>Excluir dados do cliente</h3>
-              <p className="muted tiny">Apaga nome, documento, contatos e a placa das motos dele (LGPD). As OS e o financeiro ficam, sem identificação. Não dá para desfazer.</p>
+              <p className="muted tiny">Apaga nome, documento, contatos, endereço e os dados das motos dele (placa, chassi e observações), como pede a LGPD. As OS e o financeiro ficam, sem identificação. Não dá para desfazer.</p>
               <Field label="Digite EXCLUIR para confirmar"><input name="confirm" autoComplete="off" required /></Field>
               <button className="danger">Excluir dados</button>
             </form>

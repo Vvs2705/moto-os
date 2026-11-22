@@ -78,7 +78,9 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       ...versioned,
       patch: z.object({ brand: z.string().min(1).optional(), model: z.string().min(1).optional(), plate: optionalText, chassis: optionalText, modelYear: int.nullish(), color: optionalText, currentKm: int.nonnegative().optional(), notes: optionalText }).strict(),
     }).parse(event.payload);
-    const row = await assertOwned(tx.vehicle.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Moto não encontrada.");
+    const row = await assertOwned(tx.vehicle.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId }, include: { customer: { select: { name: true } } } }), "Moto não encontrada.");
+    // LGPD: placa, chassi e observações identificam o dono; moto de cliente anonimizado não os recebe de volta
+    if (row.customer?.name === CLIENTE_ANONIMIZADO && (p.patch.plate || p.patch.chassis || p.patch.notes)) throw new Error("Os dados do dono desta moto foram excluídos; placa, chassi e observações não podem voltar.");
     if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: moto está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
     await tx.vehicle.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: row.syncVersion + 1 } });
   },
@@ -105,7 +107,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
 
   async VehicleCreated(tx, event, ctx) {
     const p = z.object({ id: uuid, customerId: z.string(), brand: z.string().min(1), model: z.string().min(1), plate: optionalText, chassis: optionalText, modelYear: int.nullish(), color: optionalText, displacementCc: int.positive().nullish(), currentKm: int.default(0), notes: optionalText }).parse(event.payload);
-    await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
+    const owner = await assertOwned(tx.customer.findFirst({ where: { id: p.customerId, organizationId: ctx.organizationId } }), "Cliente inválido.");
+    if (owner.name === CLIENTE_ANONIMIZADO) throw new Error("Os dados deste cliente foram excluídos; não dá para cadastrar moto para ele.");
     await tx.vehicle.create({ data: { id: p.id, organizationId: ctx.organizationId, customerId: p.customerId, brand: p.brand, model: p.model, plate: p.plate, chassis: p.chassis, modelYear: p.modelYear, color: p.color, displacementCc: p.displacementCc, currentKm: p.currentKm, notes: p.notes, createdAt: new Date(event.createdAt) } });
   },
 

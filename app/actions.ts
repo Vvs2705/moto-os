@@ -143,6 +143,8 @@ function assertVehicleData(data: ReturnType<typeof vehicleFields>) {
 export async function createVehicle(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"vehicles");
   const data={customerId:text(formData.get("customerId")),...vehicleFields(formData)};
+  const owner=await db.customer.findFirst({where:{id:data.customerId,organizationId:s.organizationId,deletedAt:null},select:{name:true}});
+  if(!owner||owner.name===CLIENTE_ANONIMIZADO) throw userError("Escolha um cliente ativo para a moto.");
   assertVehicleData(data); await assertVehiclePlate(s.organizationId,data.plate);
   const id=crypto.randomUUID();
   await applyWebEvents(s,[{eventType:"VehicleCreated",entityType:"Vehicle",entityId:id,operation:"CREATE",payload:{id,...data}}]);
@@ -150,7 +152,9 @@ export async function createVehicle(formData: FormData) {
 }
 export async function updateVehicle(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"vehicles");
-  const id=text(formData.get("id")); const row=await db.vehicle.findFirst({where:{id,organizationId:s.organizationId,deletedAt:null}}); if(!row) throw userError("Moto não encontrada.");
+  const id=text(formData.get("id")); const row=await db.vehicle.findFirst({where:{id,organizationId:s.organizationId,deletedAt:null},include:{customer:{select:{name:true}}}}); if(!row) throw userError("Moto não encontrada.");
+  // LGPD: moto de cliente com dados excluídos não recebe placa/chassi de volta
+  if(row.customer?.name===CLIENTE_ANONIMIZADO) throw userError("Os dados do dono desta moto foram excluídos; ela não pode ser editada.");
   const data=vehicleFields(formData); assertVehicleData(data);
   // placa só é conferida se mudou: placa antiga fora do padrão não impede atualizar o km
   if((data.plate??"")!==normalizePlate(row.plate)) await assertVehiclePlate(s.organizationId,data.plate,id);
@@ -242,6 +246,9 @@ export async function transitionOrder(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders"); const id=text(formData.get("id")), to=text(formData.get("to")) as WorkOrderStatus;
   const wo=await db.workOrder.findFirst({where:{id,organizationId:s.organizationId}}); if(!wo) throw userError("OS não encontrada.");
   if(!canTransition(wo.status,to)) throw userError(`Não é possível passar a OS de ${statusLabel(wo.status)} para ${statusLabel(to)}.`);
+  // Cancelar OS que já usou peça cancela também a cobrança: peça saiu da prateleira e ninguém paga. Por enquanto só
+  // Dono e Gerente fazem isso (achado do Conselho no PR #38; regra a confirmar com o dono).
+  if(to==="CANCELED"&&s.role!=="OWNER"&&s.role!=="MANAGER"&&await db.stockMovement.count({where:{organizationId:s.organizationId,workOrderId:id,type:"WORK_ORDER_CONSUMPTION"}})>0) throw userError("Esta OS já usou peças do estoque. Só o dono ou o gerente podem cancelá-la.");
   // compare-and-set no handler: se um PC mexeu na OS nesse meio-tempo, a troca é recusada (não sobrescreve)
   await applyWebEvents(s,[{eventType:"WorkOrderStatusChanged",entityType:"WorkOrder",entityId:id,operation:"EVENT",payload:{from:wo.status,to,historyId:crypto.randomUUID()}}]).catch((e:unknown)=>{
     if(e instanceof UserError&&e.message.startsWith("Conflito")) throw userError("A OS foi alterada em outro lugar enquanto você mexia. Recarregue a página e tente de novo.");

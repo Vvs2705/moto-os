@@ -4,15 +4,18 @@ import { Field } from "@/components/FormField";
 import { createVehicle, updateVehicle } from "@/app/actions";
 import { db } from "@/lib/db";
 import { requirePage } from "@/lib/session";
+import { CLIENTE_ANONIMIZADO } from "@/lib/lgpd";
 
 export default async function Vehicles({ searchParams }: { searchParams: Promise<{ editar?: string }> }) {
   const s = await requirePage("/vehicles");
   const { editar } = await searchParams;
   const [rows, customers] = await Promise.all([
     db.vehicle.findMany({ where: { organizationId: s.organizationId, deletedAt: null }, include: { customer: true, _count: { select: { workOrders: true } } }, orderBy: { createdAt: "desc" }, take: 200 }),
-    db.customer.findMany({ where: { organizationId: s.organizationId, deletedAt: null }, orderBy: { name: "asc" }, take: 200 }),
+    // cliente com dados excluídos (LGPD) não aparece para receber moto nova
+    db.customer.findMany({ where: { organizationId: s.organizationId, deletedAt: null, name: { not: CLIENTE_ANONIMIZADO } }, orderBy: { name: "asc" }, take: 200 }),
   ]);
-  const edit = editar ? rows.find((v) => v.id === editar) ?? null : null;
+  const found = editar ? rows.find((v) => v.id === editar) ?? null : null;
+  const edit = found && found.customer.name !== CLIENTE_ANONIMIZADO ? found : null;
   return (
     <AppShell title="Motos">
       <div className="grid">
@@ -51,7 +54,7 @@ export default async function Vehicles({ searchParams }: { searchParams: Promise
                   <td>{v.customer.name}</td>
                   <td>{v.currentKm.toLocaleString("pt-BR")}</td>
                   <td>{v._count.workOrders} OS</td>
-                  <td><Link className="tiny" href={`/vehicles?editar=${v.id}`} aria-label={`Editar ${v.brand} ${v.model} ${v.plate ?? ""}`}>Editar</Link></td>
+                  <td>{v.customer.name === CLIENTE_ANONIMIZADO ? <span className="muted tiny">Dados excluídos</span> : <Link className="tiny" href={`/vehicles?editar=${v.id}`} aria-label={`Editar ${v.brand} ${v.model} ${v.plate ?? ""}`}>Editar</Link>}</td>
                 </tr>
               ))}
             </tbody>
