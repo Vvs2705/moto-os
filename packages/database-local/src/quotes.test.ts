@@ -5,6 +5,7 @@ import { ensureDeviceId, initializeLocalDatabase } from "./bootstrap";
 import { createLocalCustomer } from "./customers";
 import { bindDeviceToOrganization } from "./devices";
 import { createLocalProduct } from "./products";
+import { receiveLocalPayment, reverseLocalPayment } from "./finance";
 import { approveLocalQuote, createLocalQuote, getLocalQuote, listLocalQuoteItems } from "./quotes";
 import { getLocalStockAvailability } from "./stock";
 import { createLocalVehicle } from "./vehicles";
@@ -92,6 +93,19 @@ describe("local quotes", () => {
     expect(await getLocalWorkOrder(executor, "org-1", workOrderId)).toMatchObject({ status: "CANCELED" });
     expect(await getLocalStockAvailability(executor, "org-1", productId)).toMatchObject([{ reserved: 0 }]);
     expect(db.prepare("SELECT status FROM financial_accounts WHERE origin_id = ?").get(workOrderId)).toEqual({ status: "CANCELED" });
+  });
+
+  it("estorno do pagamento de OS cancelada deixa a conta cancelada, não a receber", async () => {
+    const { db, executor, ctx, customerId, vehicleId } = await setup();
+    const { quoteId } = await createLocalQuote(executor, { organizationId: "org-1", customerId, vehicleId, userId: "u", items: [{ type: "SERVICE", description: "Revisão", quantityThousandths: 1_000, unitPriceCents: 10_000 }] }, ctx);
+    const { workOrderId } = await approveLocalQuote(executor, { organizationId: "org-1", quoteId, userId: "u", channel: "PRESENCIAL" }, ctx);
+    const { id: accountId } = db.prepare("SELECT id FROM financial_accounts WHERE origin_id = ?").get(workOrderId) as { id: string };
+    const { paymentId } = await receiveLocalPayment(executor, { organizationId: "org-1", accountId, amountCents: 10_000, method: "PIX", userId: "u" }, ctx);
+    await changeLocalWorkOrderStatus(executor, { organizationId: "org-1", workOrderId, to: "CANCELED", userId: "u" }, ctx);
+    expect(db.prepare("SELECT status FROM financial_accounts WHERE id = ?").get(accountId)).toEqual({ status: "PAID" });
+
+    await reverseLocalPayment(executor, { organizationId: "org-1", paymentId, userId: "u" }, ctx);
+    expect(db.prepare("SELECT status FROM financial_accounts WHERE id = ?").get(accountId)).toEqual({ status: "CANCELED" });
   });
 });
 

@@ -6,6 +6,10 @@ import { buildOutboxEvent, insertWithOutbox, outboxInsert, runStatements, type L
 export type AccountTypeValue = "RECEIVABLE" | "PAYABLE";
 export type AccountStatusValue = "OPEN" | "PAID" | "CANCELED" | "OVERDUE";
 
+/** Status da conta depois de um estorno: volta a OPEN, salvo se for o recebível de uma OS cancelada (aí CANCELED). */
+export const REVERSED_ACCOUNT_STATUS_SQL =
+  "CASE WHEN origin_type = 'WORK_ORDER' AND EXISTS (SELECT 1 FROM work_orders w WHERE w.id = financial_accounts.origin_id AND w.organization_id = financial_accounts.organization_id AND w.status = 'CANCELED') THEN 'CANCELED' ELSE 'OPEN' END";
+
 export type LocalFinancialAccountInput = {
   organizationId: string;
   type: AccountTypeValue;
@@ -146,7 +150,8 @@ export async function reverseLocalPayment(db: LocalDbExecutor, input: ReversePay
       params: [reversalId, input.organizationId, account.id, -payment.amount_cents, payment.method, payment.id, input.userId, input.note ?? null, ctx.deviceId, now],
     },
     {
-      sql: "UPDATE financial_accounts SET status = 'OPEN', paid_at = NULL, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?",
+      // estorno de conta de OS cancelada volta para CANCELADA, não para "a receber" (mesma regra no servidor e no apply-remote)
+      sql: `UPDATE financial_accounts SET status = ${REVERSED_ACCOUNT_STATUS_SQL}, paid_at = NULL, version = version + 1, sync_status = 'PENDING', updated_at = ? WHERE id = ? AND organization_id = ? AND version = ?`,
       params: [now, account.id, input.organizationId, account.version],
     },
     guardChanged(),

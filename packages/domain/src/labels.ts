@@ -30,6 +30,9 @@ export const paymentStatusLabels: Record<string, string> = {
   PENDING: "Pendente",
   PARTIAL: "Parcial",
   OPEN: "Em aberto",
+  // conta de OS cancelada (desde o PR #38) e vencida: sem rótulo, a tela mostrava "CANCELED" em inglês
+  CANCELED: "Cancelada",
+  OVERDUE: "Vencida",
 };
 
 export const paymentMethodLabels: Record<string, string> = {

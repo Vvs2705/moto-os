@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { canTransitionWorkOrder, hasPermission, partNatures, reopenableWorkOrderStatuses, workOrderStatuses, type PermissionValue, type RoleValue } from "@/packages/domain/src";
 import { mediaMimeTypes, partSaleItemId, quoteItemId, workOrderItemId } from "@/packages/sync/src";
-import { anonimizarCliente } from "@/lib/lgpd";
+import { anonimizarCliente, CLIENTE_ANONIMIZADO } from "@/lib/lgpd";
 import { deleteMedia } from "@/lib/media-storage";
 import { consumingWorkOrderStatuses, lockProducts } from "@/lib/stock-guard";
 
@@ -59,6 +59,8 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
       patch: z.object({ name: z.string().min(1).optional(), document: optionalText, phone: optionalText, whatsapp: optionalText, email: optionalText, address: optionalText, city: optionalText, notes: optionalText, marketingConsent: z.boolean().optional() }).strict(),
     }).parse(event.payload);
     const row = await assertOwned(tx.customer.findFirst({ where: { id: event.entityId, organizationId: ctx.organizationId } }), "Cliente não encontrado.");
+    // LGPD: depois de anonimizado, nenhum PC nem a web devolve dado pessoal a esse cliente
+    if (row.name === CLIENTE_ANONIMIZADO) throw new Error("Os dados deste cliente foram excluídos e não podem ser editados.");
     if (row.syncVersion !== p.baseVersion) throw new Error(`Conflito: cliente está na versão ${row.syncVersion}, evento partiu da ${p.baseVersion}.`);
     await tx.customer.update({ where: { id: row.id }, data: { ...p.patch, syncVersion: row.syncVersion + 1 } });
   },
@@ -322,7 +324,12 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     await lockFinancialAccount(tx, ctx.organizationId, original.financialAccountId);
     if (await tx.payment.findFirst({ where: { reversesPaymentId: original.id } })) throw new Error("Pagamento já estornado.");
     await tx.payment.create({ data: { id: p.id, organizationId: ctx.organizationId, financialAccountId: original.financialAccountId, amount: cents(p.amountCents), method: original.method, reversesPaymentId: original.id, userId: ctx.userId, note: p.note, createdAt: new Date(p.reversedAt) } });
-    await tx.financialAccount.update({ where: { id: original.financialAccountId }, data: { status: "OPEN", paidAt: null } });
+    // estorno de conta de OS cancelada não volta a ser "a receber" (o PC faz o mesmo: REVERSED_ACCOUNT_STATUS_SQL)
+    const account = await tx.financialAccount.findFirst({ where: { id: original.financialAccountId, organizationId: ctx.organizationId } });
+    const canceledOrder = account?.originType === "WORK_ORDER" && account.originId
+      ? await tx.workOrder.findFirst({ where: { id: account.originId, organizationId: ctx.organizationId, status: "CANCELED" } })
+      : null;
+    await tx.financialAccount.update({ where: { id: original.financialAccountId }, data: { status: canceledOrder ? "CANCELED" : "OPEN", paidAt: null } });
   },
 
   async WorkOrderNotesUpdated(tx, event, ctx) {
