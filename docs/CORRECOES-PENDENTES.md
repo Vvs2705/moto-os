@@ -12,8 +12,9 @@ Marque `[x]` ao concluir e anote o commit.
 - **Problema:** `navigator.onLine` só diz se a placa de rede está ativa. Ele não diz se o servidor responde.
   - Hoje, com `onLine === false` e sem acesso salvo neste computador (`stored === null`), o botão principal fica **desabilitado** até chegar o evento `online`.
   - Com VPN, portal cativo (Wi-Fi de hotel ou posto) ou um falso negativo do WebView2, quem tenta entrar pela primeira vez fica preso sem saída.
+- **Já feito no PR #37 (veto do Conselho):** passo 1 abaixo. Sem internet e sem acesso salvo, o principal agora é "Tentar mesmo assim" (login online), nunca desabilitado. Faltam os passos 2 e 3 e o teste.
 - **O que fazer:**
-  1. Nunca deixar o primeiro acesso sem botão. Com `stored === null` e `onLine === false`, mostrar **"Tentar mesmo assim"**, que chama o login online normal e mostra o erro real se falhar.
+  1. ~~Nunca deixar o primeiro acesso sem botão.~~ Com `stored === null` e `onLine === false`, mostrar **"Tentar mesmo assim"**, que chama o login online normal e mostra o erro real se falhar.
   2. Melhor ainda: trocar o sinal de conexão por um teste real. Fazer um `fetch` leve com timeout de ~3 s no servidor configurado (`apiBaseUrl`), por exemplo numa rota de saúde, se existir. Repetir ao voltar o foco da janela e no evento `online`. A pílula "conectado / sem internet" passa a refletir esse resultado.
   3. Não alterar `auth.ts` (`loginOnline`/`loginOffline`). A correção é só na decisão de qual botão mostrar.
 - **Como provar:**

@@ -13,8 +13,8 @@ const stages: { key: string; title: string; tone: string; statuses: readonly Sta
   { key: "entrada", title: "Entrada", tone: "tone-info", statuses: ["OPEN", "DIAGNOSIS"] },
   { key: "orcamento", title: "Orçamento", tone: "tone-warn", statuses: ["QUOTE", "WAITING_APPROVAL"] },
   { key: "parado", title: "Parado", tone: "tone-danger", statuses: ["WAITING_PARTS", "PAUSED"] },
-  { key: "servico", title: "Em serviço", tone: "tone-accent", statuses: ["APPROVED", "IN_PROGRESS", "QUALITY_CHECK", "COMPLETED"] },
-  { key: "pronto", title: "Pronto", tone: "tone-ok", statuses: ["READY"] },
+  { key: "servico", title: "Em serviço", tone: "tone-accent", statuses: ["APPROVED", "IN_PROGRESS", "QUALITY_CHECK"] },
+  { key: "pronto", title: "Pronto", tone: "tone-ok", statuses: ["COMPLETED", "READY"] },
 ];
 // cor do chip por estado detalhado
 const statusTone: Record<Status, string> = {

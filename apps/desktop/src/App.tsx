@@ -212,8 +212,10 @@ function Login({ boot, stored, onLogin, theme }: { boot: LocalBoot; stored: Stor
 
   // Regra dos botões: com internet, "Entrar" (online) é o principal e "Entrar sem internet" o secundário (precisa de acesso
   // anterior neste computador); sem internet e com acesso anterior, "Entrar sem internet" vira o principal;
-  // sem internet e sem acesso anterior não há como entrar.
-  const primaryMode: LoginMode | null = online ? "online" : stored ? "offline" : null;
+  // sem internet e sem acesso anterior, o principal vira "Tentar mesmo assim" (login online): navigator.onLine pode dar falso
+  // negativo (VPN, portal cativo, WebView2) e o primeiro acesso nunca pode ficar sem botão.
+  const firstAccessOffline = !online && !stored;
+  const primaryMode: LoginMode = online ? "online" : stored ? "offline" : "online";
   const secondaryMode: LoginMode = online ? "offline" : "online";
   const lastAccess = stored ? new Date(stored.lastOnlineLoginAt).toLocaleString("pt-BR") : null;
 
@@ -249,7 +251,7 @@ function Login({ boot, stored, onLogin, theme }: { boot: LocalBoot; stored: Stor
   // Enter dispara o botão principal; o clique usa o modo do botão que enviou o formulário.
   const modeOf = (event: FormEvent<HTMLFormElement>): LoginMode => {
     const sent = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("data-mode");
-    return sent === "online" || sent === "offline" ? sent : primaryMode ?? "online";
+    return sent === "online" || sent === "offline" ? sent : primaryMode;
   };
 
   const hint = online
@@ -320,9 +322,9 @@ function Login({ boot, stored, onLogin, theme }: { boot: LocalBoot; stored: Stor
             )}
 
             <div className="login-actions">
-              <button className={`btn btn-primary btn-lg ${busyMode === primaryMode && busy ? "is-busy" : ""}`} type="submit" data-mode={primaryMode ?? "online"} disabled={busy || primaryMode === null}>
+              <button className={`btn btn-primary btn-lg ${busyMode === primaryMode && busy ? "is-busy" : ""}`} type="submit" data-mode={primaryMode} disabled={busy}>
                 {busyMode !== null && busyMode === primaryMode ? <span className="spinner" /> : primaryMode === "offline" ? <IconWifiOff size={17} /> : <IconShield size={17} />}
-                {busyMode !== null && busyMode === primaryMode ? "Entrando…" : primaryMode === "offline" ? "Entrar sem internet" : "Entrar"}
+                {busyMode !== null && busyMode === primaryMode ? "Entrando…" : primaryMode === "offline" ? "Entrar sem internet" : firstAccessOffline ? "Tentar mesmo assim" : "Entrar"}
               </button>
               {(online || stored) && (
                 <button className={`btn btn-ghost btn-lg ${busyMode === secondaryMode ? "is-busy" : ""}`} type="submit" data-mode={secondaryMode} disabled={busy || (secondaryMode === "offline" && !stored)} aria-describedby="login-hint"
@@ -335,10 +337,10 @@ function Login({ boot, stored, onLogin, theme }: { boot: LocalBoot; stored: Stor
 
             <div role="alert" className="login-alert"><ErrorLine>{error}</ErrorLine></div>
 
-            {primaryMode === null && (
+            {firstAccessOffline && (
               <div className="panel panel-warn" role="status">
                 <strong>O primeiro acesso precisa de internet</strong>
-                <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Conecte este computador à internet para entrar pela primeira vez. Depois disso, a oficina funciona mesmo sem conexão.</p>
+                <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Este computador parece estar sem internet. Se a conexão estiver ok (VPN, Wi-Fi com página de acesso), use “Tentar mesmo assim”. Depois do primeiro acesso, a oficina funciona mesmo sem conexão.</p>
               </div>
             )}
             {hint && <p id="login-hint" className="login-hint"><IconInfo size={15} /><span>{hint}</span></p>}
