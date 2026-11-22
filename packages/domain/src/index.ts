@@ -13,3 +13,4 @@ export * from "./user-error";
 export * from "./cupom";
 export * from "./support";
 export * from "./cash";
+export * from "./document";
