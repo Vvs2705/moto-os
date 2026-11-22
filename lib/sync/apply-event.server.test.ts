@@ -250,3 +250,14 @@ describe("cancelar OS", () => {
     expect(calls.some((c) => c.model === "stockReservation" || c.model === "financialAccount")).toBe(false);
   });
 });
+
+describe("LGPD: moto de cliente anonimizado", () => {
+  it("recusa placa de volta e aceita só km", async () => {
+    const vehicle = { id: "v1", syncVersion: 1, customer: { name: "Cliente anonimizado" } };
+    const a = fakeTx({ "vehicle.findFirst": vehicle });
+    await expect(applySyncEvent(a.tx, event("VehicleUpdated", { baseVersion: 1, patch: { plate: "ABC1D23" } }), ctx)).rejects.toThrow(/foram excluídos/);
+    const b = fakeTx({ "vehicle.findFirst": vehicle });
+    await applySyncEvent(b.tx, event("VehicleUpdated", { baseVersion: 1, patch: { currentKm: 1000 } }), ctx);
+    expect(b.find("vehicle", "update")).toBeDefined();
+  });
+});

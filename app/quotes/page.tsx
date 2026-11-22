@@ -1,7 +1,7 @@
 import Link from "next/link";import { AppShell } from "@/components/AppShell";import { Field } from "@/components/FormField";import { createQuote } from "@/app/actions";import { db } from "@/lib/db";import { statusLabel } from "@/packages/domain/src";import { requirePage } from "@/lib/session";import { money,dateBR } from "@/lib/format";
 export default async function Quotes(){const s=await requirePage("/quotes");const [quotes,customers,vehicles,products]=await Promise.all([
  db.quote.findMany({where:{organizationId:s.organizationId},include:{customer:true,vehicle:true},orderBy:{createdAt:"desc"},take:200}),
- db.customer.findMany({where:{organizationId:s.organizationId,deletedAt:null},orderBy:{name:"asc"},take:200}),
+ db.customer.findMany({where:{organizationId:s.organizationId,deletedAt:null,name:{not:"Cliente anonimizado"}},orderBy:{name:"asc"},take:200}),
  db.vehicle.findMany({where:{organizationId:s.organizationId,deletedAt:null},include:{customer:true},orderBy:{createdAt:"desc"},take:200}),
  db.product.findMany({where:{organizationId:s.organizationId,active:true},orderBy:{name:"asc"},take:200})]);
 return <AppShell title="Orçamentos"><div className="grid"><section className="card span4"><h2>Novo orçamento</h2><form action={createQuote} className="stack"><Field label="Cliente"><select name="customerId" required><option value="">Selecione</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></Field><Field label="Moto"><select name="vehicleId" required><option value="">Selecione</option>{vehicles.map(v=><option key={v.id} value={v.id}>{v.plate||"s/ placa"} — {v.brand} {v.model} · {v.customer.name}</option>)}</select></Field>

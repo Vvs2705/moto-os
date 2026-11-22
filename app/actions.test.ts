@@ -10,15 +10,16 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/media-storage", () => ({ mediaUrl: vi.fn(), saveMedia: vi.fn(), storedFileName: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/session", () => ({
-  requireSession: async () => ({ userId: "owner", organizationId: "org1", role: "OWNER", name: "Dona" }),
+  requireSession: async () => ({ userId: "owner", organizationId: "org1", role: (globalThis as { __papel?: string }).__papel ?? "OWNER", name: "Dona" }),
   assertPermission: () => {},
   can: () => true,
 }));
 
-const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn(), cashFind = vi.fn(), customerFindMany = vi.fn(), customerFind = vi.fn(), vehicleFind = vi.fn(), vehicleFindMany = vi.fn();
+const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn(), cashFind = vi.fn(), customerFindMany = vi.fn(), customerFind = vi.fn(), vehicleFind = vi.fn(), vehicleFindMany = vi.fn(), consumoCount = vi.fn();
 vi.mock("@/lib/db", () => ({ db: {
   cashSession: { findFirst: (...a: unknown[]) => cashFind(...a) },
   customer: { findMany: (...a: unknown[]) => customerFindMany(...a), findFirst: (...a: unknown[]) => customerFind(...a) },
+  stockMovement: { count: (...a: unknown[]) => consumoCount(...a) },
   vehicle: { findFirst: (...a: unknown[]) => vehicleFind(...a), findMany: (...a: unknown[]) => vehicleFindMany(...a) },
   financialAccount: { findFirst: (...a: unknown[]) => accountFind(...a) },
   workOrder: { findFirst: (...a: unknown[]) => orderFind(...a) },
@@ -38,7 +39,7 @@ const form = (over: Record<string, string> = {}) => {
   return fd;
 };
 
-beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind, cashFind, customerFindMany, customerFind, vehicleFind, vehicleFindMany]) m.mockReset(); });
+beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind, cashFind, customerFindMany, customerFind, vehicleFind, vehicleFindMany, consumoCount]) m.mockReset(); });
 
 // A assinatura nao entra nestes testes: as acoes de escrita chamam assertWritable antes de tudo.
 vi.mock("@/lib/billing", () => ({ assertWritable: vi.fn(async () => undefined) }));
@@ -183,6 +184,8 @@ describe("cadastro com documento e placa conferidos", () => {
     expect(accountCreate.mock.calls[0][1][0].payload).toMatchObject({ address: "Rua A, 1" });
   });
 
+  beforeEach(() => customerFind.mockResolvedValue({ name: "Ana" }));
+
   it("placa repetida é recusada mesmo gravada com hífen; placa nova é gravada normalizada", async () => {
     vehicleFindMany.mockResolvedValue([{ plate: "AAF-0A10", brand: "Honda", model: "CG", customer: { name: "Ana" } }]);
     const err = await createVehicle(fd({ customerId: "c1", brand: "Honda", model: "Biz", plate: "aaf0a10" })).catch((e) => e);
@@ -232,5 +235,40 @@ describe("cadastro com documento e placa conferidos", () => {
     customerFind.mockResolvedValue({ id: "c1" });
     await anonymizeCustomer(fd({ id: "c1", confirm: "excluir" }));
     expect(accountCreate.mock.calls[0][1][0]).toMatchObject({ eventType: "CustomerAnonymized", entityId: "c1" });
+  });
+});
+
+// Conselho do PR #38/#40: cancelar OS que usou peça cancela a cobrança; LGPD na moto de cliente excluído
+describe("cancelamento com peça usada e moto de cliente excluído", () => {
+  const fd = (v: Record<string, string>) => { const f = new FormData(); for (const [k, x] of Object.entries(v)) f.set(k, x); return f; };
+  const papel = (r?: string) => { (globalThis as { __papel?: string }).__papel = r; };
+
+  it("mecânico não cancela OS que já usou peça; sem consumo, pode", async () => {
+    papel("MECHANIC");
+    orderFind.mockResolvedValue({ id: "wo-1", status: "PAUSED" });
+    accountCreate.mockResolvedValue(undefined);
+    consumoCount.mockResolvedValue(1);
+    const err = await transitionOrder(fd({ id: "wo-1", to: "CANCELED" })).catch((e) => e);
+    expect(userErrorMessage(err.digest)).toMatch(/Só o dono ou o gerente/);
+    expect(accountCreate).not.toHaveBeenCalled();
+    consumoCount.mockResolvedValue(0);
+    await transitionOrder(fd({ id: "wo-1", to: "CANCELED" }));
+    expect(accountCreate).toHaveBeenCalledTimes(1);
+    papel(undefined);
+  });
+
+  it("dono cancela mesmo com peça usada", async () => {
+    orderFind.mockResolvedValue({ id: "wo-1", status: "PAUSED" });
+    accountCreate.mockResolvedValue(undefined);
+    consumoCount.mockResolvedValue(2);
+    await transitionOrder(fd({ id: "wo-1", to: "CANCELED" }));
+    expect(accountCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("moto de cliente com dados excluídos não pode ser editada", async () => {
+    vehicleFind.mockResolvedValue({ id: "v1", syncVersion: 1, plate: null, customer: { name: "Cliente anonimizado" } });
+    const err = await updateVehicle(fd({ id: "v1", brand: "Honda", model: "CG", plate: "ABC1D23" })).catch((e) => e);
+    expect(userErrorMessage(err.digest)).toMatch(/foram excluídos/);
+    expect(accountCreate).not.toHaveBeenCalled();
   });
 });
