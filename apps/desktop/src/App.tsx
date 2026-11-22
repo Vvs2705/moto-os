@@ -6,6 +6,7 @@ import {
   IconAlert, IconBike, IconBolt, IconCash, IconChart, IconCheck, IconEdit, IconEye, IconEyeOff, IconFile, IconInfo, IconLogout,
   IconCart, IconGrid, IconMoon, IconPackage, IconPlus, IconShield, IconSun, IconSync, IconUsers, IconWallet, IconWifiOff, IconWrench, IconX,
 } from "./icons";
+import { loginButtons, type LoginMode } from "./login-mode";
 import { DEFAULT_API_BASE_URL, openLocalDb, type LocalBoot } from "./local-db";
 import { CashPage } from "./pages/CashPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -190,7 +191,6 @@ function LoginShowcase() {
   );
 }
 
-type LoginMode = "online" | "offline";
 
 function Login({ boot, stored, onLogin, theme }: { boot: LocalBoot; stored: StoredAuth | null; onLogin: (a: StoredAuth) => void; theme: ThemeControl }) {
   const [apiBaseUrl, setApiBaseUrl] = useState(stored?.apiBaseUrl ?? DEFAULT_API_BASE_URL);
@@ -210,13 +210,11 @@ function Login({ boot, stored, onLogin, theme }: { boot: LocalBoot; stored: Stor
   const passwordRef = useRef<HTMLInputElement>(null);
   const busy = busyMode !== null;
 
-  // Regra dos botões: com internet, "Entrar" (online) é o principal e "Entrar sem internet" o secundário (precisa de acesso
-  // anterior neste computador); sem internet e com acesso anterior, "Entrar sem internet" vira o principal;
-  // sem internet e sem acesso anterior, o principal vira "Tentar mesmo assim" (login online): navigator.onLine pode dar falso
-  // negativo (VPN, portal cativo, WebView2) e o primeiro acesso nunca pode ficar sem botão.
-  const firstAccessOffline = !online && !stored;
-  const primaryMode: LoginMode = online ? "online" : stored ? "offline" : "online";
-  const secondaryMode: LoginMode = online ? "offline" : "online";
+  // Regra dos botões em ./login-mode (testada): o primeiro acesso nunca fica sem botão.
+  const buttons = loginButtons(online, Boolean(stored));
+  const { firstAccessOffline } = buttons;
+  const primaryMode: LoginMode = buttons.primary;
+  const secondaryMode: LoginMode | null = buttons.secondary;
   const lastAccess = stored ? new Date(stored.lastOnlineLoginAt).toLocaleString("pt-BR") : null;
 
   async function submit(event: FormEvent, mode: LoginMode) {
@@ -324,11 +322,11 @@ function Login({ boot, stored, onLogin, theme }: { boot: LocalBoot; stored: Stor
             <div className="login-actions">
               <button className={`btn btn-primary btn-lg ${busyMode === primaryMode && busy ? "is-busy" : ""}`} type="submit" data-mode={primaryMode} disabled={busy}>
                 {busyMode !== null && busyMode === primaryMode ? <span className="spinner" /> : primaryMode === "offline" ? <IconWifiOff size={17} /> : <IconShield size={17} />}
-                {busyMode !== null && busyMode === primaryMode ? "Entrando…" : primaryMode === "offline" ? "Entrar sem internet" : firstAccessOffline ? "Tentar mesmo assim" : "Entrar"}
+                {busyMode !== null && busyMode === primaryMode ? "Entrando…" : primaryMode === "offline" ? "Entrar sem internet" : buttons.primaryLabel}
               </button>
-              {(online || stored) && (
-                <button className={`btn btn-ghost btn-lg ${busyMode === secondaryMode ? "is-busy" : ""}`} type="submit" data-mode={secondaryMode} disabled={busy || (secondaryMode === "offline" && !stored)} aria-describedby="login-hint"
-                  title={secondaryMode === "offline" && !stored ? "Disponível depois do primeiro acesso com internet neste computador" : undefined}>
+              {secondaryMode && (
+                <button className={`btn btn-ghost btn-lg ${busyMode === secondaryMode ? "is-busy" : ""}`} type="submit" data-mode={secondaryMode} disabled={busy || buttons.secondaryDisabled} aria-describedby="login-hint"
+                  title={buttons.secondaryDisabled ? "Disponível depois do primeiro acesso com internet neste computador" : undefined}>
                   {busyMode === secondaryMode ? <span className="spinner" /> : secondaryMode === "offline" ? <IconWifiOff size={17} /> : <IconShield size={17} />}
                   {busyMode === secondaryMode ? "Entrando…" : secondaryMode === "offline" ? "Entrar sem internet" : "Tentar entrar online"}
                 </button>
