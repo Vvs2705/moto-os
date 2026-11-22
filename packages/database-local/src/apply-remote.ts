@@ -3,6 +3,7 @@ import { partSaleItemId, quoteItemId, workOrderItemId } from "../../sync/src/ids
 import type { LocalDbExecutor } from "./bootstrap";
 import { runStatements, type SqlStatement, type SqlValue } from "./entity-write";
 import { anonymizeCustomerStatements } from "./customers";
+import { workOrderCancellationStatements } from "./work-orders";
 
 export type RemoteChange = {
   sequence: number;
@@ -110,12 +111,14 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
     ] };
   },
   async WorkOrderStatusChanged(db, p, ctx) {
-    const [wo] = await db.select<{ status: string; version: number }>("SELECT status, version FROM work_orders WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
+    const [wo] = await db.select<{ status: string; version: number; quote_id: string | null }>("SELECT status, version, quote_id FROM work_orders WHERE id = ? AND organization_id = ?", [ctx.change.entityId, ctx.organizationId]);
     if (!wo) return { conflict: { reason: "OS não existe localmente", localState: null } };
     if (wo.status !== p.from || !canTransitionWorkOrder(p.from, p.to)) return { conflict: { reason: `OS no computador está ${statusLabel(wo.status)}; a outra alteração esperava ${statusLabel(p.from)} → ${statusLabel(p.to)}`, localState: wo } };
     return { statements: [
       touched("work_orders", ctx.change.entityId, ctx, { status: p.to, completed_at: p.to === "COMPLETED" ? ctx.change.createdAt : null, delivered_at: p.to === "DELIVERED" ? ctx.change.createdAt : null }),
       eventRow("work_order_status_history", p.historyId, { work_order_id: ctx.change.entityId, from_status: p.from, to_status: p.to, user_id: p.userId, note: p.note ?? null }, ctx),
+      // mesmo efeito do servidor: OS cancelada solta as reservas e cancela o recebível em aberto
+      ...(p.to === "CANCELED" ? workOrderCancellationStatements(ctx.organizationId, ctx.change.entityId, wo.quote_id, ctx.change.createdAt) : []),
     ] };
   },
   async WorkOrderReopened(db, p, ctx) {

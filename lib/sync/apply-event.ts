@@ -134,6 +134,13 @@ const handlers: Record<string, (tx: Tx, event: IncomingSyncEvent, ctx: ApplyCont
     const when = new Date(event.createdAt);
     await compareAndSet(tx.workOrder.updateMany({ where: { id: wo.id, organizationId: ctx.organizationId, status: p.from }, data: { status: p.to, completedAt: p.to === "COMPLETED" ? when : wo.completedAt, deliveredAt: p.to === "DELIVERED" ? when : wo.deliveredAt } }), `Conflito: a OS saiu de ${p.from} enquanto o evento era aplicado.`);
     await tx.workOrderStatusHistory.create({ data: { id: p.historyId, workOrderId: wo.id, fromStatus: p.from, toStatus: p.to, userId: ctx.userId, note: p.note, createdAt: when } });
+    // OS cancelada não cobra nem segura peça (achado do teste de uso de 2026-11-22: o recebível seguia em
+    // aberto no Painel e as peças reservadas). Conta já paga fica como está: devolução é estorno, à parte.
+    // O PC aplica o mesmo efeito ao receber este evento (packages/database-local/src/apply-remote.ts).
+    if (p.to === "CANCELED") {
+      if (wo.quoteId) await tx.stockReservation.updateMany({ where: { organizationId: ctx.organizationId, quoteId: wo.quoteId, active: true }, data: { active: false, releasedAt: when } });
+      await tx.financialAccount.updateMany({ where: { organizationId: ctx.organizationId, originType: "WORK_ORDER", originId: wo.id, status: "OPEN" }, data: { status: "CANCELED" } });
+    }
   },
 
   async WorkOrderReopened(tx, event, ctx) {

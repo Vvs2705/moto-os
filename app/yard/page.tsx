@@ -10,16 +10,17 @@ const labels: Record<Status, string> = { OPEN: "Recepção", DIAGNOSIS: "Diagnó
 
 // 11 estados agrupados em 5 etapas legíveis; o chip do cartão mantém o estado detalhado.
 const stages: { key: string; title: string; tone: string; statuses: readonly Status[] }[] = [
-  { key: "entrada", title: "Entrada", tone: "tone-info", statuses: ["OPEN", "DIAGNOSIS"] },
+  // OS aprovada ainda não começou: fica na Entrada (antes aparecia em "Em serviço" sem ninguém mexendo nela)
+  { key: "entrada", title: "Entrada", tone: "tone-info", statuses: ["OPEN", "DIAGNOSIS", "APPROVED"] },
   { key: "orcamento", title: "Orçamento", tone: "tone-warn", statuses: ["QUOTE", "WAITING_APPROVAL"] },
   { key: "parado", title: "Parado", tone: "tone-danger", statuses: ["WAITING_PARTS", "PAUSED"] },
-  { key: "servico", title: "Em serviço", tone: "tone-accent", statuses: ["APPROVED", "IN_PROGRESS", "QUALITY_CHECK"] },
+  { key: "servico", title: "Em serviço", tone: "tone-accent", statuses: ["IN_PROGRESS", "QUALITY_CHECK"] },
   { key: "pronto", title: "Pronto", tone: "tone-ok", statuses: ["COMPLETED", "READY"] },
 ];
 // cor do chip por estado detalhado
 const statusTone: Record<Status, string> = {
   OPEN: "tone-info", DIAGNOSIS: "tone-info", QUOTE: "tone-warn", WAITING_APPROVAL: "tone-warn", WAITING_PARTS: "tone-danger", PAUSED: "tone-danger",
-  APPROVED: "tone-accent", IN_PROGRESS: "tone-accent", QUALITY_CHECK: "tone-accent", COMPLETED: "tone-ok", READY: "tone-ok",
+  APPROVED: "tone-info", IN_PROGRESS: "tone-accent", QUALITY_CHECK: "tone-accent", COMPLETED: "tone-ok", READY: "tone-ok",
 };
 
 export default async function Yard() {

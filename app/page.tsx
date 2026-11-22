@@ -13,7 +13,8 @@ export default async function Dashboard() {
   // valores a receber/pagar só para quem tem "finance": nem consulta para os outros papéis
   const [openOrders, readyOrders, quotes, recv, pay, customers] = await Promise.all([
     db.workOrder.count({ where: { organizationId: org, status: { notIn: ["DELIVERED", "CANCELED"] } } }),
-    db.workOrder.count({ where: { organizationId: org, status: "READY" } }),
+    // mesma regra da coluna "Pronto" do Pátio: concluída ou pronta, ainda não entregue
+    db.workOrder.count({ where: { organizationId: org, status: { in: ["COMPLETED", "READY"] } } }),
     db.quote.count({ where: { organizationId: org, status: { in: ["DRAFT", "SENT"] } } }),
     finance ? db.financialAccount.aggregate({ where: { organizationId: org, type: "RECEIVABLE", status: "OPEN" }, _sum: { amount: true } }) : null,
     finance ? db.financialAccount.aggregate({ where: { organizationId: org, type: "PAYABLE", status: "OPEN" }, _sum: { amount: true } }) : null,
@@ -61,10 +62,12 @@ export default async function Dashboard() {
         </>
       )}
 
-      <div className="card span12" style={{ marginTop: 16 }}>
-        <h2>Primeiros passos</h2>
-        <p className="muted" style={{ margin: 0 }}>Cadastre o cliente e a moto, monte o orçamento, aprove para gerar a Ordem de Serviço, acompanhe no Pátio e avise o cliente pelo WhatsApp quando a moto ficar pronta.</p>
-      </div>
+      {customers === 0 && (
+        <div className="card span12" style={{ marginTop: 16 }}>
+          <h2>Primeiros passos</h2>
+          <p className="muted" style={{ margin: 0 }}>Cadastre o cliente e a moto, monte o orçamento, aprove para gerar a Ordem de Serviço, acompanhe no Pátio e avise o cliente pelo WhatsApp quando a moto ficar pronta.</p>
+        </div>
+      )}
     </AppShell>
   );
 }

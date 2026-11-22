@@ -8,7 +8,7 @@ import { createLocalProduct } from "./products";
 import { approveLocalQuote, createLocalQuote, getLocalQuote, listLocalQuoteItems } from "./quotes";
 import { getLocalStockAvailability } from "./stock";
 import { createLocalVehicle } from "./vehicles";
-import { getLocalWorkOrder, listLocalWorkOrderHistory } from "./work-orders";
+import { changeLocalWorkOrderStatus, getLocalWorkOrder, listLocalWorkOrderHistory } from "./work-orders";
 
 async function setup() {
   const db = new DatabaseSync(":memory:");
@@ -76,6 +76,22 @@ describe("local quotes", () => {
     expect(db.prepare("SELECT event_type FROM sync_outbox WHERE entity_id = ? ORDER BY created_at").all(quoteId).map((r) => (r as { event_type: string }).event_type)).toEqual(["QuoteCreated", "QuoteApproved"]);
 
     await expect(approveLocalQuote(executor, { organizationId: "org-1", quoteId, userId: "user-1", channel: "PRESENCIAL" }, ctx)).rejects.toThrow(/não pode ser aprovado/);
+  });
+
+  it("cancelar a OS solta as reservas e cancela o recebível em aberto", async () => {
+    const { db, executor, ctx, customerId, vehicleId, productId } = await setup();
+    const { quoteId } = await createLocalQuote(
+      executor,
+      { organizationId: "org-1", customerId, vehicleId, userId: "user-1", items: [{ type: "PART", description: "Vela", productId, quantityThousandths: 2_000, unitPriceCents: 2_500 }] },
+      ctx,
+    );
+    const { workOrderId } = await approveLocalQuote(executor, { organizationId: "org-1", quoteId, userId: "user-1", channel: "PRESENCIAL" }, ctx);
+
+    await changeLocalWorkOrderStatus(executor, { organizationId: "org-1", workOrderId, to: "CANCELED", userId: "user-1" }, ctx);
+
+    expect(await getLocalWorkOrder(executor, "org-1", workOrderId)).toMatchObject({ status: "CANCELED" });
+    expect(await getLocalStockAvailability(executor, "org-1", productId)).toMatchObject([{ reserved: 0 }]);
+    expect(db.prepare("SELECT status FROM financial_accounts WHERE origin_id = ?").get(workOrderId)).toEqual({ status: "CANCELED" });
   });
 });
 

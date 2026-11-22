@@ -6,11 +6,12 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { assertWritable } from "@/lib/billing";
-import { createSession, destroySession, requireSession, assertPermission, createPendingTwoFactor, getPendingTwoFactor, destroyPendingTwoFactor, checkPassword, verifySecondFactor, clientIp } from "@/lib/session";
+import { can, createSession, destroySession, requireSession, assertPermission, createPendingTwoFactor, getPendingTwoFactor, destroyPendingTwoFactor, checkPassword, verifySecondFactor, clientIp } from "@/lib/session";
 import { audit } from "@/lib/audit";
 import { consumingWorkOrderStatuses } from "@/lib/stock-guard";
+import { checklistKeys } from "@/lib/checklist";
 import { applyWebEvents, toCents, toThousandths, type WebEvent } from "@/lib/sync/web-events";
-import { parseBRNumber, passwordRejectionReason, paymentMethodLabels, statusLabel, UserError, userError } from "@/packages/domain/src";
+import { parseBRNumber, passwordRejectionReason, paymentMethodLabels, signedCashAmountCents, statusLabel, UserError, userError } from "@/packages/domain/src";
 import { canTransition } from "@/lib/workflow";
 import { AccountType, CashMovementType, ItemType, QuoteStatus, WorkOrderStatus, Role } from "@prisma/client";
 import { z } from "zod";
@@ -168,8 +169,7 @@ export async function transitionOrder(formData: FormData) {
 }
 export async function saveChecklist(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"orders"); const workOrderId=text(formData.get("workOrderId"));
-  const keys=["combustivel","quilometragem","chave","retrovisores","manetes","carenagem","banco","farol","setas","lanterna","pneus","rodas","escapamento","placa","riscos","trincas"];
-  const payload=Object.fromEntries(keys.map(k=>[k,text(formData.get(k))||"NA"]));
+  const payload=Object.fromEntries(checklistKeys.map(k=>[k,text(formData.get(k))||"NA"]));
   const id=crypto.randomUUID();
   await applyWebEvents(s,[{eventType:"ChecklistCompleted",entityType:"ChecklistEntry",entityId:id,operation:"CREATE",payload:{id,workOrderId,payload,signedName:optional(formData.get("signedName"))}}]);
   revalidatePath(`/orders/${workOrderId}`);
@@ -199,8 +199,16 @@ export async function markAccountPaid(formData: FormData) {
   const row=await db.financialAccount.findFirst({where:{id,organizationId:s.organizationId}}); if(!row||row.status!=="OPEN") throw userError("Conta inválida.");
   // baixa = pagamento do valor da conta (antes só marcava PAID, sem Payment: o recebimento no PC era recusado)
   const paymentId=crypto.randomUUID();
-  await applyWebEvents(s,[{eventType:"PaymentReceived",entityType:"Payment",entityId:paymentId,operation:"EVENT",payload:{id:paymentId,accountId:id,amountCents:toCents(row.amount),method,receivedAt:new Date().toISOString()}}]);
-  revalidatePath("/finance");
+  const events:WebEvent[]=[{eventType:"PaymentReceived",entityType:"Payment",entityId:paymentId,operation:"EVENT",payload:{id:paymentId,accountId:id,amountCents:toCents(row.amount),method,receivedAt:new Date().toISOString()}}];
+  // Dinheiro passa pela gaveta: com caixa aberto, a baixa em espécie vira movimento do caixa no MESMO lote
+  // (antes ficava só no financeiro e o caixa fechava furado ou o operador lançava duas vezes).
+  const cash=method==="DINHEIRO"&&can(s.role,"cash")?await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}):null;
+  if(cash){
+    const movementId=crypto.randomUUID(), receivable=row.type==="RECEIVABLE";
+    events.push({eventType:"CashMovementCreated",entityType:"CashMovement",entityId:movementId,operation:"CREATE",payload:{id:movementId,cashSessionId:cash.id,type:receivable?"RECEIPT":"EXPENSE",description:`${receivable?"Recebimento":"Pagamento"}: ${row.description}`.slice(0,200),amountCents:signedCashAmountCents(receivable?"RECEIPT":"EXPENSE",toCents(row.amount))}});
+  }
+  await applyWebEvents(s,events);
+  revalidatePath("/finance"); if(cash) revalidatePath("/cash");
 }
 export async function openCash(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash");
@@ -213,7 +221,8 @@ export async function cashMovement(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"cash"); const active=await db.cashSession.findFirst({where:{organizationId:s.organizationId,closedAt:null}}); if(!active) throw userError("Abra o caixa primeiro.");
   const type=text(formData.get("type")) as CashMovementType, amount=num(formData.get("amount")), description=text(formData.get("description")); if(!Object.values(CashMovementType).includes(type)||amount===0||!description) throw userError("Movimento inválido.");
   const id=crypto.randomUUID();
-  await applyWebEvents(s,[{eventType:"CashMovementCreated",entityType:"CashMovement",entityId:id,operation:"CREATE",payload:{id,cashSessionId:active.id,type,description,amountCents:toCents(amount)}}]);
+  // sentido fixo por tipo: sangria/despesa saem mesmo digitadas sem "-" (só a correção aceita os dois sentidos)
+  await applyWebEvents(s,[{eventType:"CashMovementCreated",entityType:"CashMovement",entityId:id,operation:"CREATE",payload:{id,cashSessionId:active.id,type,description,amountCents:signedCashAmountCents(type,toCents(amount))}}]);
   revalidatePath("/cash");
 }
 export async function closeCash(formData: FormData) {
