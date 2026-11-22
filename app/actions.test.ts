@@ -15,11 +15,11 @@ vi.mock("@/lib/session", () => ({
   can: () => true,
 }));
 
-const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn(), cashFind = vi.fn(), customerFindMany = vi.fn(), customerFind = vi.fn(), vehicleFind = vi.fn();
+const userFindUnique = vi.fn(), userCreate = vi.fn(), membershipUpsert = vi.fn(), accountCreate = vi.fn(), accountFind = vi.fn(), orderFind = vi.fn(), cashFind = vi.fn(), customerFindMany = vi.fn(), customerFind = vi.fn(), vehicleFind = vi.fn(), vehicleFindMany = vi.fn();
 vi.mock("@/lib/db", () => ({ db: {
   cashSession: { findFirst: (...a: unknown[]) => cashFind(...a) },
   customer: { findMany: (...a: unknown[]) => customerFindMany(...a), findFirst: (...a: unknown[]) => customerFind(...a) },
-  vehicle: { findFirst: (...a: unknown[]) => vehicleFind(...a) },
+  vehicle: { findFirst: (...a: unknown[]) => vehicleFind(...a), findMany: (...a: unknown[]) => vehicleFindMany(...a) },
   financialAccount: { findFirst: (...a: unknown[]) => accountFind(...a) },
   workOrder: { findFirst: (...a: unknown[]) => orderFind(...a) },
   user: { findUnique: (...a: unknown[]) => userFindUnique(...a), create: (...a: unknown[]) => userCreate(...a) },
@@ -29,7 +29,7 @@ vi.mock("@/lib/db", () => ({ db: {
 // Escrita operacional da web vai pelo sync (lib/sync/web-events.ts); aqui só interessa o evento montado.
 vi.mock("@/lib/sync/web-events", async (orig) => ({ ...(await orig<typeof import("@/lib/sync/web-events")>()), applyWebEvents: (...a: unknown[]) => accountCreate(...a) }));
 
-const { anonymizeCustomer, cashMovement, createOrganizationUser, createFinancialAccount, createCustomer, createVehicle, markAccountPaid, transitionOrder, updateCustomer } = await import("./actions");
+const { anonymizeCustomer, cashMovement, createOrganizationUser, createFinancialAccount, createCustomer, createVehicle, markAccountPaid, transitionOrder, updateCustomer, updateVehicle } = await import("./actions");
 const { userErrorMessage } = await import("@/packages/domain/src");
 
 const form = (over: Record<string, string> = {}) => {
@@ -38,7 +38,7 @@ const form = (over: Record<string, string> = {}) => {
   return fd;
 };
 
-beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind, cashFind, customerFindMany, customerFind, vehicleFind]) m.mockReset(); });
+beforeEach(() => { for (const m of [userFindUnique, userCreate, membershipUpsert, accountCreate, accountFind, orderFind, cashFind, customerFindMany, customerFind, vehicleFind, vehicleFindMany]) m.mockReset(); });
 
 // A assinatura nao entra nestes testes: as acoes de escrita chamam assertWritable antes de tudo.
 vi.mock("@/lib/billing", () => ({ assertWritable: vi.fn(async () => undefined) }));
@@ -183,11 +183,11 @@ describe("cadastro com documento e placa conferidos", () => {
     expect(accountCreate.mock.calls[0][1][0].payload).toMatchObject({ address: "Rua A, 1" });
   });
 
-  it("placa repetida é recusada; placa é gravada normalizada", async () => {
-    vehicleFind.mockResolvedValue({ brand: "Honda", model: "CG", customer: { name: "Ana" } });
-    const err = await createVehicle(fd({ customerId: "c1", brand: "Honda", model: "Biz", plate: "aaf-0a10" })).catch((e) => e);
+  it("placa repetida é recusada mesmo gravada com hífen; placa nova é gravada normalizada", async () => {
+    vehicleFindMany.mockResolvedValue([{ plate: "AAF-0A10", brand: "Honda", model: "CG", customer: { name: "Ana" } }]);
+    const err = await createVehicle(fd({ customerId: "c1", brand: "Honda", model: "Biz", plate: "aaf0a10" })).catch((e) => e);
     expect(msg(err)).toMatch(/AAF0A10 já está cadastrada/);
-    vehicleFind.mockResolvedValue(null);
+    vehicleFindMany.mockResolvedValue([]);
     await createVehicle(fd({ customerId: "c1", brand: "Honda", model: "Biz", plate: "aaf-0a10" }));
     expect(accountCreate.mock.calls[0][1][0].payload).toMatchObject({ plate: "AAF0A10" });
   });
@@ -203,6 +203,27 @@ describe("cadastro com documento e placa conferidos", () => {
     await updateCustomer(fd({ id: "c1", name: "Ana Paula", phone: "1199" })).catch(() => undefined); // redirect mockado
     const [, [event]] = accountCreate.mock.calls[0];
     expect(event).toMatchObject({ eventType: "CustomerUpdated", entityId: "c1", payload: { baseVersion: 3, resultVersion: 4, patch: { name: "Ana Paula", phone: "1199", email: null } } });
+  });
+
+  it("documento antigo repetido não trava a edição de outro campo", async () => {
+    customerFind.mockResolvedValue({ id: "c1", syncVersion: 1, name: "Ana", document: "529.982.247-25" });
+    customerFindMany.mockResolvedValue([{ name: "Outra Ana", document: "52998224725" }]);
+    await updateCustomer(fd({ id: "c1", name: "Ana", document: "52998224725", phone: "11" })).catch(() => undefined);
+    expect(customerFindMany).not.toHaveBeenCalled();
+    expect(accountCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("cliente anonimizado não pode ser editado", async () => {
+    customerFind.mockResolvedValue({ id: "c1", syncVersion: 2, name: "Cliente anonimizado", document: null });
+    const err = await updateCustomer(fd({ id: "c1", name: "Fulano", document: "529.982.247-25" })).catch((e) => e);
+    expect(msg(err)).toMatch(/foram excluídos/);
+    expect(accountCreate).not.toHaveBeenCalled();
+  });
+
+  it("placa antiga fora do padrão não impede atualizar o km", async () => {
+    vehicleFind.mockResolvedValue({ id: "v1", syncVersion: 1, plate: "XYZ99" });
+    await updateVehicle(fd({ id: "v1", brand: "Honda", model: "CG", plate: "XYZ99", currentKm: "12000" })).catch(() => undefined);
+    expect(accountCreate.mock.calls[0][1][0]).toMatchObject({ eventType: "VehicleUpdated", payload: { patch: { currentKm: 12000, plate: "XYZ99" } } });
   });
 
   it("excluir cliente exige digitar EXCLUIR", async () => {

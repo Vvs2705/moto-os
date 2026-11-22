@@ -5,13 +5,16 @@ import { anonymizeCustomer, createCustomer, updateCustomer } from "@/app/actions
 import { db } from "@/lib/db";
 import { documentLabel } from "@/packages/domain/src";
 import { can, requirePage } from "@/lib/session";
+import { CLIENTE_ANONIMIZADO } from "@/lib/lgpd";
 
 export default async function Customers({ searchParams }: { searchParams: Promise<{ editar?: string }> }) {
   const s = await requirePage("/customers");
   const { editar } = await searchParams;
   const rows = await db.customer.findMany({ where: { organizationId: s.organizationId, deletedAt: null }, include: { _count: { select: { vehicles: true, workOrders: true } } }, orderBy: { createdAt: "desc" }, take: 200 });
   // edição na mesma tela: o formulário da esquerda vira "Editar cliente" com os dados atuais
-  const edit = editar ? await db.customer.findFirst({ where: { id: editar, organizationId: s.organizationId, deletedAt: null } }) : null;
+  const found = editar ? await db.customer.findFirst({ where: { id: editar, organizationId: s.organizationId, deletedAt: null } }) : null;
+  // cliente anonimizado (LGPD) não abre para edição
+  const edit = found && found.name !== CLIENTE_ANONIMIZADO ? found : null;
   const canDelete = can(s.role, "privacy");
   return (
     <AppShell title="Clientes">
@@ -35,7 +38,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
             <form action={anonymizeCustomer} className="stack" style={{ marginTop: 24 }}>
               <input type="hidden" name="id" value={edit.id} />
               <h3>Excluir dados do cliente</h3>
-              <p className="muted tiny">Apaga nome, documento e contatos (LGPD). As OS e o financeiro ficam, sem identificação. Não dá para desfazer.</p>
+              <p className="muted tiny">Apaga nome, documento, contatos e a placa das motos dele (LGPD). As OS e o financeiro ficam, sem identificação. Não dá para desfazer.</p>
               <Field label="Digite EXCLUIR para confirmar"><input name="confirm" autoComplete="off" required /></Field>
               <button className="danger">Excluir dados</button>
             </form>
@@ -52,7 +55,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
                   <td>{c.whatsapp || c.phone || "—"}<div className="muted tiny">{c.email}</div></td>
                   <td>{c._count.vehicles}</td>
                   <td>{c._count.workOrders}</td>
-                  <td><Link className="tiny" href={`/customers?editar=${c.id}`} aria-label={`Editar ${c.name}`}>Editar</Link></td>
+                  <td>{c.name === CLIENTE_ANONIMIZADO ? <span className="muted tiny">Dados excluídos</span> : <Link className="tiny" href={`/customers?editar=${c.id}`} aria-label={`Editar ${c.name}`}>Editar</Link>}</td>
                 </tr>
               ))}
             </tbody>

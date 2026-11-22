@@ -4,6 +4,7 @@ import type { LocalDbExecutor } from "./bootstrap";
 import { runStatements, type SqlStatement, type SqlValue } from "./entity-write";
 import { anonymizeCustomerStatements } from "./customers";
 import { workOrderCancellationStatements } from "./work-orders";
+import { REVERSED_ACCOUNT_STATUS_SQL } from "./finance";
 
 export type RemoteChange = {
   sequence: number;
@@ -244,7 +245,8 @@ const handlers: Record<string, (db: LocalDbExecutor, p: P, ctx: Ctx) => Promise<
   async PaymentReversed(_db, p, ctx) {
     return { statements: [
       eventRow("payments", p.id, { financial_account_id: p.accountId, amount_cents: p.amountCents, method: "ESTORNO", reverses_payment_id: p.paymentId, user_id: p.userId, note: p.note ?? null }, ctx),
-      touched("financial_accounts", p.accountId, ctx, { status: "OPEN", paid_at: null }),
+      touched("financial_accounts", p.accountId, ctx, { paid_at: null }),
+      { sql: `UPDATE financial_accounts SET status = ${REVERSED_ACCOUNT_STATUS_SQL} WHERE id = ? AND organization_id = ?`, params: [p.accountId, ctx.organizationId] },
     ] };
   },
   async CashOpened(_db, p, ctx) {

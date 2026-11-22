@@ -10,6 +10,7 @@ import { can, createSession, destroySession, requireSession, assertPermission, c
 import { audit } from "@/lib/audit";
 import { consumingWorkOrderStatuses } from "@/lib/stock-guard";
 import { checklistKeys } from "@/lib/checklist";
+import { CLIENTE_ANONIMIZADO } from "@/lib/lgpd";
 import { applyWebEvents, toCents, toThousandths, type WebEvent } from "@/lib/sync/web-events";
 import { documentError, normalizarDocumento, normalizePlate, plateError, parseBRNumber, passwordRejectionReason, paymentMethodLabels, signedCashAmountCents, statusLabel, UserError, userError } from "@/packages/domain/src";
 import { canTransition } from "@/lib/workflow";
@@ -94,7 +95,9 @@ async function assertCustomerDocument(organizationId: string, document: string |
 async function assertVehiclePlate(organizationId: string, plate: string | undefined, exceptId?: string) {
   const problem=plateError(plate); if(problem) throw userError(problem);
   if(!plate) return;
-  const same=await db.vehicle.findFirst({where:{organizationId,deletedAt:null,plate,...(exceptId?{id:{not:exceptId}}:{})},include:{customer:{select:{name:true}}}});
+  // compara na forma limpa dos dois lados: placa antiga podia estar gravada com hífen ("ABC-1234")
+  const others=await db.vehicle.findMany({where:{organizationId,deletedAt:null,plate:{not:null},...(exceptId?{id:{not:exceptId}}:{})},select:{plate:true,brand:true,model:true,customer:{select:{name:true}}}});
+  const same=others.find(v=>normalizePlate(v.plate)===plate);
   if(same) throw userError(`A placa ${plate} já está cadastrada (${same.brand} ${same.model} de ${same.customer.name}).`);
 }
 export async function createCustomer(formData: FormData) {
@@ -109,10 +112,13 @@ export async function createCustomer(formData: FormData) {
 export async function updateCustomer(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"customers");
   const id=text(formData.get("id")); const row=await db.customer.findFirst({where:{id,organizationId:s.organizationId,deletedAt:null}}); if(!row) throw userError("Cliente não encontrado.");
+  // cliente anonimizado (LGPD) não volta a receber dado pessoal pela edição
+  if(row.name===CLIENTE_ANONIMIZADO) throw userError("Os dados deste cliente foram excluídos e não podem ser editados.");
   const data=customerFields(formData); if(!data.name) throw userError("Nome obrigatório.");
-  await assertCustomerDocument(s.organizationId,data.document,id);
+  // só confere o documento se ele mudou: cadastro antigo repetido não pode travar a troca de um telefone
+  if(normalizarDocumento(data.document??"")!==normalizarDocumento(row.document??"")) await assertCustomerDocument(s.organizationId,data.document,id);
   const patch={...data,document:data.document??null,phone:data.phone??null,whatsapp:data.whatsapp??null,email:data.email??null,address:data.address??null,city:data.city??null,notes:data.notes??null};
-  await applyWebEvents(s,[{eventType:"CustomerUpdated",entityType:"Customer",entityId:id,operation:"UPDATE",payload:{baseVersion:row.syncVersion,resultVersion:row.syncVersion+1,patch}}]).catch(conflictMessage("cliente"));
+  await applyWebEvents(s,[{eventType:"CustomerUpdated",entityType:"Customer",entityId:id,operation:"UPDATE",payload:{baseVersion:row.syncVersion,resultVersion:row.syncVersion+1,patch}}]);
   revalidatePath("/customers"); redirect("/customers");
 }
 // Excluir = anonimizar (LGPD art. 18): some o dado pessoal, ficam OS e financeiro sem nome. Irreversível, por isso
@@ -145,13 +151,14 @@ export async function createVehicle(formData: FormData) {
 export async function updateVehicle(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"vehicles");
   const id=text(formData.get("id")); const row=await db.vehicle.findFirst({where:{id,organizationId:s.organizationId,deletedAt:null}}); if(!row) throw userError("Moto não encontrada.");
-  const data=vehicleFields(formData); assertVehicleData(data); await assertVehiclePlate(s.organizationId,data.plate,id);
+  const data=vehicleFields(formData); assertVehicleData(data);
+  // placa só é conferida se mudou: placa antiga fora do padrão não impede atualizar o km
+  if((data.plate??"")!==normalizePlate(row.plate)) await assertVehiclePlate(s.organizationId,data.plate,id);
   // VehicleUpdated não muda cliente nem cilindrada (o PC também não): só o que se corrige no dia a dia
   const patch={brand:data.brand,model:data.model,plate:data.plate??null,modelYear:data.modelYear??null,color:data.color??null,currentKm:data.currentKm,notes:data.notes??null};
-  await applyWebEvents(s,[{eventType:"VehicleUpdated",entityType:"Vehicle",entityId:id,operation:"UPDATE",payload:{baseVersion:row.syncVersion,resultVersion:row.syncVersion+1,patch}}]).catch(conflictMessage("moto"));
+  await applyWebEvents(s,[{eventType:"VehicleUpdated",entityType:"Vehicle",entityId:id,operation:"UPDATE",payload:{baseVersion:row.syncVersion,resultVersion:row.syncVersion+1,patch}}]);
   revalidatePath("/vehicles"); redirect("/vehicles");
 }
-const conflictMessage=(what:string)=>(e:unknown)=>{ if(e instanceof UserError&&e.message.startsWith("Conflito")) throw userError(`Esse ${what} foi alterado em outro lugar enquanto você editava. Abra de novo e refaça a edição.`); throw e; };
 export async function createProduct(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"inventory");
   const schema=z.object({sku:z.string().min(1),name:z.string().min(1),cost:z.number().nonnegative(),price:z.number().nonnegative(),minStock:z.number().nonnegative()});
@@ -170,13 +177,13 @@ export async function updateProduct(formData: FormData) {
   const v=schema.safeParse({name:text(formData.get("name")),cost:num(formData.get("cost")),price:num(formData.get("price")),minStock:num(formData.get("minStock"))});
   if(!v.success) throw userError("Preencha nome, custo e preço (sem valores negativos).");
   const patch={name:v.data.name,barcode:optional(formData.get("barcode"))??null,category:optional(formData.get("category"))??null,costCents:toCents(v.data.cost),priceCents:toCents(v.data.price),minStockThousandths:toThousandths(v.data.minStock)};
-  await applyWebEvents(s,[{eventType:"ProductUpdated",entityType:"Product",entityId:id,operation:"UPDATE",payload:{baseVersion:row.syncVersion,resultVersion:row.syncVersion+1,patch}}]).catch(conflictMessage("produto"));
+  await applyWebEvents(s,[{eventType:"ProductUpdated",entityType:"Product",entityId:id,operation:"UPDATE",payload:{baseVersion:row.syncVersion,resultVersion:row.syncVersion+1,patch}}]);
   revalidatePath("/inventory"); redirect("/inventory");
 }
 export async function deactivateProduct(formData: FormData) {
   const s=await requireSession(); await assertWritable(s.organizationId); assertPermission(s.role,"inventory");
   const id=text(formData.get("id")); const row=await db.product.findFirst({where:{id,organizationId:s.organizationId,active:true}}); if(!row) throw userError("Peça não encontrada.");
-  await applyWebEvents(s,[{eventType:"ProductUpdated",entityType:"Product",entityId:id,operation:"UPDATE",payload:{baseVersion:row.syncVersion,resultVersion:row.syncVersion+1,patch:{active:false}}}]).catch(conflictMessage("produto"));
+  await applyWebEvents(s,[{eventType:"ProductUpdated",entityType:"Product",entityId:id,operation:"UPDATE",payload:{baseVersion:row.syncVersion,resultVersion:row.syncVersion+1,patch:{active:false}}}]);
   revalidatePath("/inventory"); redirect("/inventory");
 }
 export async function addStock(formData: FormData) {
